@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   blocksToMarkdown,
   detectSourceFormat,
+  emuToPdfPoints,
   formatConvertedImageFileName,
   formatFileSize,
   formatPageImageFileName,
@@ -12,8 +13,10 @@ import {
   groupPdfTextItemsToTableRows,
   htmlToBlocks,
   linesToMarkdown,
+  parseHexRgbColor,
   parsePageRanges,
   parseSpreadsheetCellValue,
+  resolvePptxTargetPath,
   sanitizeWinAnsiText,
 } from './formatters';
 
@@ -73,8 +76,9 @@ test('linesToMarkdown promotes short isolated titles and bullets', () => {
   );
 });
 
-test('detectSourceFormat and getAvailableTargets map supported types including Excel and CSV', () => {
+test('detectSourceFormat and getAvailableTargets map supported types including PPTX, Excel, and CSV', () => {
   assert.equal(detectSourceFormat('report.PDF'), 'pdf');
+  assert.equal(detectSourceFormat('deck.pptx'), 'pptx');
   assert.equal(detectSourceFormat('notes.markdown'), 'md');
   assert.equal(detectSourceFormat('photo.webp'), 'webp');
   assert.equal(detectSourceFormat('budget.xlsx'), 'xlsx');
@@ -84,6 +88,7 @@ test('detectSourceFormat and getAvailableTargets map supported types including E
 
   assert.deepEqual(getAvailableTargets('pdf'), ['png', 'jpg', 'txt', 'md', 'docx', 'xlsx']);
   assert.deepEqual(getAvailableTargets('docx'), ['pdf', 'html', 'txt', 'md']);
+  assert.deepEqual(getAvailableTargets('pptx'), ['pdf']);
   assert.deepEqual(getAvailableTargets('xlsx'), ['pdf']);
   assert.deepEqual(getAvailableTargets('xls'), ['pdf']);
   assert.deepEqual(getAvailableTargets('csv'), ['pdf']);
@@ -151,5 +156,20 @@ test('groupPdfTextItemsToTableRows groups coordinates into aligned rows and colu
     ['Office Paper', 12, '$48.00'],
     ['Stapler', '', '$15.00'],
   ]);
+});
+
+test('PPTX OOXML helpers convert EMUs, resolve relative media paths, and parse hex RGB', () => {
+  assert.equal(emuToPdfPoints(914400), 72);
+  assert.equal(emuToPdfPoints(12192000), 960);
+  assert.equal(resolvePptxTargetPath('ppt/slides', '../media/image1.png'), 'ppt/media/image1.png');
+  assert.equal(resolvePptxTargetPath('ppt', 'slides/slide2.xml'), 'ppt/slides/slide2.xml');
+  assert.equal(resolvePptxTargetPath('ppt', '/ppt/slides/slide3.xml'), 'ppt/slides/slide3.xml');
+
+  const color = parseHexRgbColor('#FF8000');
+  assert.ok(color);
+  assert.equal(color.r, 1);
+  assert.ok(Math.abs(color.g - 128 / 255) < 0.001);
+  assert.equal(color.b, 0);
+  assert.equal(parseHexRgbColor('invalid'), null);
 });
 

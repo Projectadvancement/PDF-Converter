@@ -1,6 +1,7 @@
 export type SourceFormat =
   | 'pdf'
   | 'docx'
+  | 'pptx'
   | 'xlsx'
   | 'xls'
   | 'csv'
@@ -25,6 +26,12 @@ export const FORMAT_META: Record<SourceFormat | TargetFormat, FormatOption> = {
     label: 'Word Document (.docx)',
     extension: '.docx',
     accept: '.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  },
+  pptx: {
+    id: 'pptx',
+    label: 'PowerPoint Presentation (.pptx)',
+    extension: '.pptx',
+    accept: '.pptx,application/vnd.openxmlformats-officedocument.presentationml.presentation',
   },
   xlsx: {
     id: 'xlsx',
@@ -58,6 +65,7 @@ export const CONVERSION_MATRIX: Record<SourceFormat, TargetFormat[]> = {
   jpg: ['pdf', 'png'],
   webp: ['pdf'],
   docx: ['pdf', 'html', 'txt', 'md'],
+  pptx: ['pdf'],
   xlsx: ['pdf'],
   xls: ['pdf'],
   csv: ['pdf'],
@@ -77,6 +85,12 @@ export function detectSourceFormat(fileName: string, mimeType = ''): SourceForma
     mimeType === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
   ) {
     return 'docx';
+  }
+  if (
+    lower.endsWith('.pptx') ||
+    mimeType === 'application/vnd.openxmlformats-officedocument.presentationml.presentation'
+  ) {
+    return 'pptx';
   }
   if (
     lower.endsWith('.xlsx') ||
@@ -561,5 +575,40 @@ export function groupPdfTextItemsToTableRows(
 
   return rows;
 }
+
+export function emuToPdfPoints(emu: number): number {
+  if (!Number.isFinite(emu)) return 0;
+  return emu / 12700;
+}
+
+export function resolvePptxTargetPath(baseDir: string, target: string): string {
+  const cleanedTarget = target.replace(/\\/g, '/').trim();
+  if (cleanedTarget.startsWith('/')) {
+    return cleanedTarget.replace(/^\/+/, '');
+  }
+  const parts = baseDir
+    .replace(/\\/g, '/')
+    .split('/')
+    .filter(Boolean);
+  for (const segment of cleanedTarget.split('/')) {
+    if (!segment || segment === '.') continue;
+    if (segment === '..') {
+      parts.pop();
+    } else {
+      parts.push(segment);
+    }
+  }
+  return parts.join('/');
+}
+
+export function parseHexRgbColor(hex: string): { r: number; g: number; b: number } | null {
+  const clean = hex.replace(/^#/, '').trim();
+  if (!/^[0-9a-fA-F]{6}$/.test(clean)) return null;
+  const r = Number.parseInt(clean.slice(0, 2), 16) / 255;
+  const g = Number.parseInt(clean.slice(2, 4), 16) / 255;
+  const b = Number.parseInt(clean.slice(4, 6), 16) / 255;
+  return { r, g, b };
+}
+
 
 

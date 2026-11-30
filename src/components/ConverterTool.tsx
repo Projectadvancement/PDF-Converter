@@ -44,6 +44,7 @@ interface ConverterToolProps {
 const SOURCE_OPTIONS: SourceFormat[] = [
   'pdf',
   'docx',
+  'pptx',
   'xlsx',
   'xls',
   'csv',
@@ -138,7 +139,7 @@ export const ConverterTool: React.FC<ConverterToolProps> = ({
     const firstDetected = detectSourceFormat(picked[0].name, picked[0].type);
     if (!firstDetected) {
       setError(
-        `Unsupported file type for "${picked[0].name}". Supported formats: PDF, DOCX, Excel (.xlsx, .xls), CSV, Markdown (.md), TXT, PNG, JPG, and WebP.`
+        `Unsupported file type for "${picked[0].name}". Supported formats: PDF, DOCX, PowerPoint (.pptx), Excel (.xlsx, .xls), CSV, Markdown (.md), TXT, PNG, JPG, and WebP.`
       );
       return;
     }
@@ -227,7 +228,7 @@ export const ConverterTool: React.FC<ConverterToolProps> = ({
     <section className="mx-auto max-w-4xl px-4 py-8 sm:px-6">
       <StepHeader
         title="Document & Image Converter"
-        description="Convert PDFs, Word documents (.docx), Excel (.xlsx, .xls, .csv), Markdown, plain text, and images completely offline."
+        description="Convert PDFs, Word (.docx), PowerPoint (.pptx), Excel (.xlsx, .xls, .csv), Markdown, plain text, and images completely offline."
         currentStep={currentStep}
         step2Label="Pick Target Format & Convert"
         onBack={onBack}
@@ -425,7 +426,7 @@ export const ConverterTool: React.FC<ConverterToolProps> = ({
                 fromFormat === 'png' || fromFormat === 'jpg' || fromFormat === 'webp'
               }
               title={`Drop your ${FORMAT_META[fromFormat].extension.toUpperCase()} or any supported file`}
-              subtitle="Accepts PDF, DOCX, Excel (.xlsx, .xls, .csv), Markdown (.md), TXT, PNG, JPG, and WebP — auto-detects on drop"
+              subtitle="Accepts PDF, DOCX, PowerPoint (.pptx), Excel (.xlsx, .xls, .csv), Markdown (.md), TXT, PNG, JPG, and WebP — auto-detects on drop"
               onFilesSelected={handleFilesSelected}
             />
 

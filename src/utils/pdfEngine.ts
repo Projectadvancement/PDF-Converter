@@ -12,6 +12,7 @@ import {
   blocksToMarkdown,
   type DevicePerformance,
   type DocBlock,
+  emuToPdfPoints,
   formatConvertedImageFileName,
   formatPageImageFileName,
   getPdfImageRenderScale,
@@ -20,6 +21,8 @@ import {
   htmlToBlocks,
   type ImageOutputMode,
   linesToMarkdown,
+  parseHexRgbColor,
+  resolvePptxTargetPath,
   sanitizeWinAnsiText,
   type SourceFormat,
   stripExtension,
@@ -1544,6 +1547,716 @@ ${rendered}
       fileName: `${baseName}.pdf`,
       mimeType: 'application/pdf',
       pageCount,
+    };
+  }
+
+  // 7. PowerPoint (.pptx) -> PDF via JSZip + native DOMParser + pdf-lib
+  if (sourceFormat === 'pptx' && targetFormat === 'pdf') {
+    onProgress?.(12, 'Unzipping PowerPoint (.pptx)...');
+    let rawBuf: ArrayBuffer | null = await primary.arrayBuffer();
+    const zip = await JSZip.loadAsync(rawBuf);
+    rawBuf = null;
+
+    const parser = new DOMParser();
+
+    const getDirectChildrenByLocal = (parent: Element, localName: string): Element[] => {
+      const out: Element[] = [];
+      for (let i = 0; i < parent.children.length; i++) {
+        const child = parent.children[i];
+        if (child.localName === localName) out.push(child);
+      }
+      return out;
+    };
+
+    const getDirectChildByLocal = (parent: Element, localName: string): Element | null => {
+      for (let i = 0; i < parent.children.length; i++) {
+        const child = parent.children[i];
+        if (child.localName === localName) return child;
+      }
+      return null;
+    };
+
+    const getFirstDescendantByLocal = (parent: Element, localName: string): Element | null => {
+      const list = parent.getElementsByTagNameNS('*', localName);
+      if (list.length > 0) return list[0];
+      const fallback = parent.getElementsByTagName(localName);
+      return fallback.length > 0 ? fallback[0] : null;
+    };
+
+    const getDescendantsByLocal = (parent: Element, localName: string): Element[] => {
+      const nsList = parent.getElementsByTagNameNS('*', localName);
+      if (nsList.length > 0) return Array.from(nsList);
+      return Array.from(parent.getElementsByTagName(localName));
+    };
+
+    const readZipXml = async (path: string): Promise<XMLDocument | null> => {
+      const entry = zip.file(path);
+      if (!entry) return null;
+      const xmlText = await entry.async('string');
+      return parser.parseFromString(xmlText, 'application/xml');
+    };
+
+    const readRelsMap = async (relsPath: string, baseDir: string): Promise<Map<string, string>> => {
+      const map = new Map<string, string>();
+      const relDoc = await readZipXml(relsPath);
+      if (!relDoc) return map;
+      const relEls = getDescendantsByLocal(relDoc.documentElement, 'Relationship');
+      for (const rel of relEls) {
+        const id = rel.getAttribute('Id');
+        const target = rel.getAttribute('Target');
+        if (id && target) {
+          map.set(id, resolvePptxTargetPath(baseDir, target));
+        }
+      }
+      return map;
+    };
+
+    // 1. Read slide dimensions and ordered slide paths from ppt/presentation.xml
+    const presDoc = await readZipXml('ppt/presentation.xml');
+    if (!presDoc) {
+      throw new Error('Invalid .pptx archive: missing ppt/presentation.xml.');
+    }
+
+    let slideWidthPt = 960; // default 16:9 (12192000 EMU)
+    let slideHeightPt = 540; // default 16:9 (6858000 EMU)
+    const sldSzEl = getFirstDescendantByLocal(presDoc.documentElement, 'sldSz');
+    if (sldSzEl) {
+      const cx = Number(sldSzEl.getAttribute('cx'));
+      const cy = Number(sldSzEl.getAttribute('cy'));
+      if (Number.isFinite(cx) && cx > 0 && Number.isFinite(cy) && cy > 0) {
+        slideWidthPt = Math.max(200, emuToPdfPoints(cx));
+        slideHeightPt = Math.max(150, emuToPdfPoints(cy));
+      }
+    }
+
+    const presRels = await readRelsMap('ppt/_rels/presentation.xml.rels', 'ppt');
+    const orderedSlidePaths: string[] = [];
+    const sldIdEls = getDescendantsByLocal(presDoc.documentElement, 'sldId');
+    for (const sldId of sldIdEls) {
+      const rId =
+        sldId.getAttributeNS(
+          'http://schemas.openxmlformats.org/officeDocument/2006/relationships',
+          'id'
+        ) ||
+        sldId.getAttribute('r:id') ||
+        sldId.getAttribute('id');
+      if (rId && presRels.has(rId)) {
+        const slidePath = presRels.get(rId)!;
+        if (zip.file(slidePath) && !orderedSlidePaths.includes(slidePath)) {
+          orderedSlidePaths.push(slidePath);
+        }
+      }
+    }
+
+    if (orderedSlidePaths.length === 0) {
+      const fallbackSlides = Object.keys(zip.files)
+        .filter((name) => /^ppt\/slides\/slide\d+\.xml$/i.test(name))
+        .sort((a, b) => {
+          const na = Number(a.match(/(\d+)\.xml$/i)?.[1] ?? 0);
+          const nb = Number(b.match(/(\d+)\.xml$/i)?.[1] ?? 0);
+          return na - nb;
+        });
+      orderedSlidePaths.push(...fallbackSlides);
+    }
+
+    if (orderedSlidePaths.length === 0) {
+      throw new Error('No slides were found inside this PowerPoint (.pptx) file.');
+    }
+
+    const pdfDoc = await PDFDocument.create();
+    pdfDoc.setTitle(sanitizeWinAnsiText(baseName));
+    const regularFont = await pdfDoc.embedFont(StandardFonts.Helvetica);
+    const boldFont = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
+
+    const wrapBoxText = (
+      text: string,
+      font: typeof regularFont,
+      size: number,
+      availWidth: number
+    ): string[] => {
+      const clean = sanitizeWinAnsiText(text);
+      const words = clean.split(/\s+/).filter(Boolean);
+      if (words.length === 0) return [];
+      const lines: string[] = [];
+      let current = '';
+      const safeWidth = Math.max(24, availWidth);
+
+      for (const word of words) {
+        const candidate = current ? `${current} ${word}` : word;
+        if (font.widthOfTextAtSize(candidate, size) <= safeWidth) {
+          current = candidate;
+        } else {
+          if (current) lines.push(current);
+          if (font.widthOfTextAtSize(word, size) <= safeWidth) {
+            current = word;
+          } else {
+            let slice = '';
+            for (const ch of word) {
+              if (font.widthOfTextAtSize(slice + ch, size) > safeWidth) {
+                if (slice) lines.push(slice);
+                slice = ch;
+              } else {
+                slice += ch;
+              }
+            }
+            current = slice;
+          }
+        }
+      }
+      if (current) lines.push(current);
+      return lines;
+    };
+
+    const embedSlideMedia = async (mediaPath: string) => {
+      const entry = zip.file(mediaPath);
+      if (!entry) return null;
+      let mediaBytes: Uint8Array | null = await entry.async('uint8array');
+      const lower = mediaPath.toLowerCase();
+
+      try {
+        if (lower.endsWith('.png')) {
+          return await pdfDoc.embedPng(mediaBytes);
+        }
+        if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) {
+          return await pdfDoc.embedJpg(mediaBytes);
+        }
+
+        // Convert WebP / GIF / BMP / SVG via temporary Canvas + Object URL
+        const mimeGuess = lower.endsWith('.svg')
+          ? 'image/svg+xml'
+          : lower.endsWith('.webp')
+            ? 'image/webp'
+            : lower.endsWith('.gif')
+              ? 'image/gif'
+              : 'image/png';
+        const blob = new Blob([mediaBytes.buffer as ArrayBuffer], { type: mimeGuess });
+        const url = URL.createObjectURL(blob);
+        const canvas = document.createElement('canvas');
+        try {
+          const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+            const el = new Image();
+            el.onload = () => resolve(el);
+            el.onerror = () => reject(new Error(`Unsupported slide image: ${mediaPath}`));
+            el.src = url;
+          });
+          canvas.width = Math.max(1, img.naturalWidth || img.width);
+          canvas.height = Math.max(1, img.naturalHeight || img.height);
+          const ctx = canvas.getContext('2d');
+          if (!ctx) return null;
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          const pngBlob = await canvasToBlob(canvas, 'image/png');
+          const pngBytes = await pngBlob.arrayBuffer();
+          return await pdfDoc.embedPng(pngBytes);
+        } finally {
+          releaseCanvas(canvas);
+          URL.revokeObjectURL(url);
+        }
+      } catch {
+        return null;
+      } finally {
+        mediaBytes = null;
+      }
+    };
+
+    interface SlideBox {
+      x: number;
+      y: number;
+      w: number;
+      h: number;
+    }
+
+    const parseXfrm = (
+      spPr: Element | null,
+      offsetX = 0,
+      offsetY = 0,
+      scaleX = 1,
+      scaleY = 1
+    ): SlideBox | null => {
+      if (!spPr) return null;
+      const xfrm = getDirectChildByLocal(spPr, 'xfrm') ?? getFirstDescendantByLocal(spPr, 'xfrm');
+      if (!xfrm) return null;
+      const off = getDirectChildByLocal(xfrm, 'off');
+      const ext = getDirectChildByLocal(xfrm, 'ext');
+      if (!off || !ext) return null;
+      const x = emuToPdfPoints(Number(off.getAttribute('x') ?? 0)) * scaleX + offsetX;
+      const y = emuToPdfPoints(Number(off.getAttribute('y') ?? 0)) * scaleY + offsetY;
+      const w = emuToPdfPoints(Number(ext.getAttribute('cx') ?? 0)) * scaleX;
+      const h = emuToPdfPoints(Number(ext.getAttribute('cy') ?? 0)) * scaleY;
+      if (!Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) return null;
+      return { x, y, w, h };
+    };
+
+    const getPlaceholderFallbackBox = (phType: string | null): SlideBox => {
+      if (phType === 'ctrTitle') {
+        return {
+          x: slideWidthPt * 0.08,
+          y: slideHeightPt * 0.25,
+          w: slideWidthPt * 0.84,
+          h: slideHeightPt * 0.26,
+        };
+      }
+      if (phType === 'title') {
+        return {
+          x: slideWidthPt * 0.06,
+          y: slideHeightPt * 0.06,
+          w: slideWidthPt * 0.88,
+          h: slideHeightPt * 0.15,
+        };
+      }
+      if (phType === 'subTitle') {
+        return {
+          x: slideWidthPt * 0.12,
+          y: slideHeightPt * 0.54,
+          w: slideWidthPt * 0.76,
+          h: slideHeightPt * 0.2,
+        };
+      }
+      if (phType === 'ftr' || phType === 'sldNum' || phType === 'dt') {
+        return {
+          x: slideWidthPt * 0.06,
+          y: slideHeightPt * 0.9,
+          w: slideWidthPt * 0.88,
+          h: slideHeightPt * 0.07,
+        };
+      }
+      return {
+        x: slideWidthPt * 0.06,
+        y: slideHeightPt * 0.24,
+        w: slideWidthPt * 0.88,
+        h: slideHeightPt * 0.66,
+      };
+    };
+
+    interface ExtractedPara {
+      text: string;
+      fontSize: number;
+      bold: boolean;
+      align: 'l' | 'ctr' | 'r';
+      level: number;
+      bullet: boolean;
+      color: { r: number; g: number; b: number } | null;
+    }
+
+    const extractParagraphs = (
+      txBody: Element,
+      phType: string | null,
+      defaultDarkBg: boolean
+    ): ExtractedPara[] => {
+      const defaultSize =
+        phType === 'ctrTitle'
+          ? 32
+          : phType === 'title'
+            ? 24
+            : phType === 'subTitle'
+              ? 18
+              : phType === 'ftr' || phType === 'sldNum' || phType === 'dt'
+                ? 10
+                : 14;
+      const defaultBold = phType === 'ctrTitle' || phType === 'title';
+
+      const pEls = getDirectChildrenByLocal(txBody, 'p');
+      const paras: ExtractedPara[] = [];
+
+      for (const pEl of pEls) {
+        const pPr = getDirectChildByLocal(pEl, 'pPr');
+        const lvl = Number(pPr?.getAttribute('lvl') ?? 0) || 0;
+        const algnRaw = pPr?.getAttribute('algn') ?? (phType === 'ctrTitle' || phType === 'subTitle' ? 'ctr' : 'l');
+        const align: 'l' | 'ctr' | 'r' =
+          algnRaw === 'ctr' ? 'ctr' : algnRaw === 'r' ? 'r' : 'l';
+
+        const hasBuNone = pPr ? Boolean(getDirectChildByLocal(pPr, 'buNone')) : false;
+        const hasExplicitBullet = pPr
+          ? Boolean(getDirectChildByLocal(pPr, 'buChar') || getDirectChildByLocal(pPr, 'buAutoNum'))
+          : false;
+        const bullet =
+          !hasBuNone &&
+          (hasExplicitBullet ||
+            (lvl > 0 && phType !== 'title' && phType !== 'ctrTitle' && phType !== 'subTitle'));
+
+        let textBuffer = '';
+        let fontSize = defaultSize;
+        let bold = defaultBold;
+        let textColor: { r: number; g: number; b: number } | null = null;
+        let hasRunProps = false;
+
+        for (let i = 0; i < pEl.children.length; i++) {
+          const child = pEl.children[i];
+          if (child.localName === 'r' || child.localName === 'fld') {
+            const rPr = getDirectChildByLocal(child, 'rPr');
+            if (rPr && !hasRunProps) {
+              const szAttr = Number(rPr.getAttribute('sz'));
+              if (Number.isFinite(szAttr) && szAttr > 0) {
+                fontSize = Math.max(7, Math.min(72, szAttr / 100));
+              }
+              if (rPr.getAttribute('b') === '1' || rPr.getAttribute('b') === 'true') {
+                bold = true;
+              } else if (rPr.getAttribute('b') === '0' && !defaultBold) {
+                bold = false;
+              }
+              const solidFill = getDirectChildByLocal(rPr, 'solidFill');
+              const srgb = solidFill ? getDirectChildByLocal(solidFill, 'srgbClr') : null;
+              if (srgb) {
+                textColor = parseHexRgbColor(srgb.getAttribute('val') ?? '');
+              }
+              hasRunProps = true;
+            }
+            const tEl = getDirectChildByLocal(child, 't');
+            if (tEl?.textContent) {
+              textBuffer += tEl.textContent;
+            }
+          } else if (child.localName === 'br') {
+            textBuffer += '\n';
+          }
+        }
+
+        const cleaned = textBuffer.replace(/\r/g, '').trim();
+        if (!cleaned) continue;
+
+        if (!textColor && defaultDarkBg) {
+          textColor = { r: 0.96, g: 0.97, b: 0.99 };
+        }
+
+        paras.push({
+          text: cleaned,
+          fontSize,
+          bold,
+          align,
+          level: lvl,
+          bullet,
+          color: textColor,
+        });
+      }
+
+      return paras;
+    };
+
+    const previewSnippets: string[] = [];
+
+    for (let sIdx = 0; sIdx < orderedSlidePaths.length; sIdx++) {
+      const slidePath = orderedSlidePaths[sIdx];
+      onProgress?.(
+        Math.round(18 + (sIdx / orderedSlidePaths.length) * 72),
+        `Rendering slide ${sIdx + 1} of ${orderedSlidePaths.length}...`
+      );
+
+      const slideDoc = await readZipXml(slidePath);
+      const page = pdfDoc.addPage([slideWidthPt, slideHeightPt]);
+
+      if (!slideDoc) continue;
+
+      const slideFileName = slidePath.split('/').pop() ?? '';
+      const slideRelsPath = `ppt/slides/_rels/${slideFileName}.rels`;
+      const slideRels = await readRelsMap(slideRelsPath, 'ppt/slides');
+
+      // Slide background fill (if solid hex color present)
+      let darkBg = false;
+      const cSld = getFirstDescendantByLocal(slideDoc.documentElement, 'cSld');
+      const bgEl = cSld ? getDirectChildByLocal(cSld, 'bg') : null;
+      const bgPr = bgEl ? getDirectChildByLocal(bgEl, 'bgPr') : null;
+      const bgFill = bgPr ? getDirectChildByLocal(bgPr, 'solidFill') : null;
+      const bgSrgb = bgFill ? getDirectChildByLocal(bgFill, 'srgbClr') : null;
+      const bgRgb = bgSrgb ? parseHexRgbColor(bgSrgb.getAttribute('val') ?? '') : null;
+
+      if (bgRgb) {
+        page.drawRectangle({
+          x: 0,
+          y: 0,
+          width: slideWidthPt,
+          height: slideHeightPt,
+          color: rgb(bgRgb.r, bgRgb.g, bgRgb.b),
+        });
+        const luminance = 0.299 * bgRgb.r + 0.587 * bgRgb.g + 0.114 * bgRgb.b;
+        darkBg = luminance < 0.45;
+      } else {
+        page.drawRectangle({
+          x: 0,
+          y: 0,
+          width: slideWidthPt,
+          height: slideHeightPt,
+          color: rgb(1, 1, 1),
+        });
+      }
+
+      const spTree = getFirstDescendantByLocal(slideDoc.documentElement, 'spTree');
+      if (!spTree) continue;
+
+      const renderNode = async (
+        node: Element,
+        offsetX: number,
+        offsetY: number,
+        scaleX: number,
+        scaleY: number
+      ): Promise<void> => {
+        if (node.localName === 'grpSp') {
+          const grpPr = getDirectChildByLocal(node, 'grpSpPr');
+          const grpXfrm = grpPr ? getDirectChildByLocal(grpPr, 'xfrm') : null;
+          let nextOffX = offsetX;
+          let nextOffY = offsetY;
+          let nextScaleX = scaleX;
+          let nextScaleY = scaleY;
+
+          if (grpXfrm) {
+            const off = getDirectChildByLocal(grpXfrm, 'off');
+            const ext = getDirectChildByLocal(grpXfrm, 'ext');
+            const chOff = getDirectChildByLocal(grpXfrm, 'chOff');
+            const chExt = getDirectChildByLocal(grpXfrm, 'chExt');
+            if (off && ext && chOff && chExt) {
+              const gx = emuToPdfPoints(Number(off.getAttribute('x') ?? 0)) * scaleX + offsetX;
+              const gy = emuToPdfPoints(Number(off.getAttribute('y') ?? 0)) * scaleY + offsetY;
+              const gw = emuToPdfPoints(Number(ext.getAttribute('cx') ?? 0)) * scaleX;
+              const gh = emuToPdfPoints(Number(ext.getAttribute('cy') ?? 0)) * scaleY;
+              const cx = emuToPdfPoints(Number(chOff.getAttribute('x') ?? 0));
+              const cy = emuToPdfPoints(Number(chOff.getAttribute('y') ?? 0));
+              const cw = emuToPdfPoints(Number(chExt.getAttribute('cx') ?? 0));
+              const ch = emuToPdfPoints(Number(chExt.getAttribute('cy') ?? 0));
+              if (cw > 0 && ch > 0 && gw > 0 && gh > 0) {
+                nextScaleX = gw / cw;
+                nextScaleY = gh / ch;
+                nextOffX = gx - cx * nextScaleX;
+                nextOffY = gy - cy * nextScaleY;
+              }
+            }
+          }
+
+          for (let i = 0; i < node.children.length; i++) {
+            await renderNode(node.children[i], nextOffX, nextOffY, nextScaleX, nextScaleY);
+          }
+          return;
+        }
+
+        if (node.localName === 'pic') {
+          const spPr = getDirectChildByLocal(node, 'spPr');
+          const box = parseXfrm(spPr, offsetX, offsetY, scaleX, scaleY);
+          const blipFill = getDirectChildByLocal(node, 'blipFill');
+          const blip = blipFill ? getDirectChildByLocal(blipFill, 'blip') : null;
+          const rId =
+            blip?.getAttributeNS(
+              'http://schemas.openxmlformats.org/officeDocument/2006/relationships',
+              'embed'
+            ) ||
+            blip?.getAttribute('r:embed') ||
+            blip?.getAttribute('embed');
+          if (box && rId && slideRels.has(rId)) {
+            const mediaPath = slideRels.get(rId)!;
+            const embedded = await embedSlideMedia(mediaPath);
+            if (embedded) {
+              page.drawImage(embedded, {
+                x: box.x,
+                y: slideHeightPt - (box.y + box.h),
+                width: box.w,
+                height: box.h,
+              });
+            }
+          }
+          return;
+        }
+
+        if (node.localName === 'sp') {
+          const spPr = getDirectChildByLocal(node, 'spPr');
+          const nvSpPr = getDirectChildByLocal(node, 'nvSpPr');
+          const nvPr = nvSpPr ? getDirectChildByLocal(nvSpPr, 'nvPr') : null;
+          const phEl = nvPr ? getDirectChildByLocal(nvPr, 'ph') : null;
+          const phType = phEl?.getAttribute('type') ?? null;
+
+          const box =
+            parseXfrm(spPr, offsetX, offsetY, scaleX, scaleY) ??
+            (phType ? getPlaceholderFallbackBox(phType) : null);
+          if (!box) return;
+
+          // Optional shape background fill
+          if (spPr) {
+            const shapeFill = getDirectChildByLocal(spPr, 'solidFill');
+            const shapeSrgb = shapeFill ? getDirectChildByLocal(shapeFill, 'srgbClr') : null;
+            const shapeRgb = shapeSrgb ? parseHexRgbColor(shapeSrgb.getAttribute('val') ?? '') : null;
+            if (shapeRgb) {
+              page.drawRectangle({
+                x: box.x,
+                y: slideHeightPt - (box.y + box.h),
+                width: box.w,
+                height: box.h,
+                color: rgb(shapeRgb.r, shapeRgb.g, shapeRgb.b),
+              });
+            }
+          }
+
+          const txBody = getDirectChildByLocal(node, 'txBody');
+          if (!txBody) return;
+
+          const paras = extractParagraphs(txBody, phType, darkBg);
+          if (paras.length === 0) return;
+
+          if (previewSnippets.length < 8) {
+            previewSnippets.push(
+              `[Slide ${sIdx + 1}] ${paras.map((p) => p.text).join(' / ').slice(0, 120)}`
+            );
+          }
+
+          // Compute layout scale factor if text overflows box height
+          const padX = 6;
+          const padY = 6;
+          const measureTotalHeight = (fontScale: number) => {
+            let totalH = 0;
+            for (const para of paras) {
+              const size = Math.max(7, para.fontSize * fontScale);
+              const lineH = size * 1.32;
+              const indent = para.level * 14 + (para.bullet ? 12 : 0);
+              const font = para.bold ? boldFont : regularFont;
+              const availW = Math.max(24, box.w - padX * 2 - indent);
+              const subLines = para.text.split('\n');
+              for (const sub of subLines) {
+                const wrapped = wrapBoxText(sub, font, size, availW);
+                totalH += Math.max(1, wrapped.length) * lineH;
+              }
+              totalH += size * 0.25;
+            }
+            return totalH;
+          };
+
+          const availBoxH = Math.max(20, box.h - padY * 2);
+          let fontScale = 1;
+          const neededH = measureTotalHeight(1);
+          if (neededH > availBoxH) {
+            fontScale = Math.max(0.55, availBoxH / neededH);
+          }
+
+          let cursorY = slideHeightPt - box.y - padY;
+          const minY = slideHeightPt - (box.y + box.h) + 2;
+
+          for (const para of paras) {
+            const size = Math.max(7, para.fontSize * fontScale);
+            const lineH = size * 1.32;
+            const indent = para.level * 14 + (para.bullet ? 12 : 0);
+            const font = para.bold ? boldFont : regularFont;
+            const availW = Math.max(24, box.w - padX * 2 - indent);
+            const drawColor = para.color
+              ? rgb(para.color.r, para.color.g, para.color.b)
+              : rgb(0.08, 0.1, 0.14);
+
+            const subLines = para.text.split('\n');
+            let drawnBullet = false;
+
+            for (const sub of subLines) {
+              const wrapped = wrapBoxText(sub, font, size, availW);
+              for (const line of wrapped) {
+                if (cursorY - size < minY) break;
+                const drawY = cursorY - size;
+                let drawX = box.x + padX + indent;
+
+                if (para.align === 'ctr') {
+                  const textW = font.widthOfTextAtSize(line, size);
+                  drawX = box.x + Math.max(padX, (box.w - textW) / 2);
+                } else if (para.align === 'r') {
+                  const textW = font.widthOfTextAtSize(line, size);
+                  drawX = box.x + Math.max(padX, box.w - padX - textW);
+                }
+
+                if (para.bullet && !drawnBullet && para.align === 'l') {
+                  page.drawCircle({
+                    x: box.x + padX + para.level * 14 + 4,
+                    y: drawY + size * 0.34,
+                    size: Math.max(1.5, size * 0.14),
+                    color: drawColor,
+                  });
+                  drawnBullet = true;
+                }
+
+                page.drawText(line, {
+                  x: drawX,
+                  y: drawY,
+                  size,
+                  font,
+                  color: drawColor,
+                });
+                cursorY -= lineH;
+              }
+            }
+            cursorY -= size * 0.25;
+          }
+          return;
+        }
+
+        if (node.localName === 'graphicFrame') {
+          const xfrm = getFirstDescendantByLocal(node, 'xfrm');
+          const off = xfrm ? getDirectChildByLocal(xfrm, 'off') : null;
+          const ext = xfrm ? getDirectChildByLocal(xfrm, 'ext') : null;
+          const tbl = getFirstDescendantByLocal(node, 'tbl');
+          if (!tbl || !off || !ext) return;
+
+          const box: SlideBox = {
+            x: emuToPdfPoints(Number(off.getAttribute('x') ?? 0)) * scaleX + offsetX,
+            y: emuToPdfPoints(Number(off.getAttribute('y') ?? 0)) * scaleY + offsetY,
+            w: emuToPdfPoints(Number(ext.getAttribute('cx') ?? 0)) * scaleX,
+            h: emuToPdfPoints(Number(ext.getAttribute('cy') ?? 0)) * scaleY,
+          };
+          if (box.w <= 0 || box.h <= 0) return;
+
+          const trEls = getDirectChildrenByLocal(tbl, 'tr');
+          if (trEls.length === 0) return;
+          const numCols = Math.max(
+            1,
+            ...trEls.map((tr) => getDirectChildrenByLocal(tr, 'tc').length)
+          );
+          const colW = box.w / numCols;
+          const rowH = Math.max(16, box.h / trEls.length);
+
+          for (let rIdx = 0; rIdx < trEls.length; rIdx++) {
+            const tcEls = getDirectChildrenByLocal(trEls[rIdx], 'tc');
+            const cellTopY = box.y + rIdx * rowH;
+            const cellBottomPdfY = slideHeightPt - (cellTopY + rowH);
+            for (let cIdx = 0; cIdx < tcEls.length; cIdx++) {
+              const cellX = box.x + cIdx * colW;
+              page.drawRectangle({
+                x: cellX,
+                y: cellBottomPdfY,
+                width: colW,
+                height: rowH,
+                borderColor: rgb(0.75, 0.8, 0.86),
+                borderWidth: 0.6,
+                color: rIdx === 0 ? rgb(0.93, 0.95, 0.98) : rgb(1, 1, 1),
+              });
+              const cellText = sanitizeWinAnsiText(
+                getDescendantsByLocal(tcEls[cIdx], 't')
+                  .map((t) => t.textContent ?? '')
+                  .join(' ')
+                  .replace(/\s+/g, ' ')
+                  .trim()
+              );
+              if (cellText) {
+                const font = rIdx === 0 ? boldFont : regularFont;
+                const lines = wrapBoxText(cellText, font, 9.5, colW - 8);
+                let ty = slideHeightPt - cellTopY - 12;
+                for (const l of lines.slice(0, Math.max(1, Math.floor((rowH - 4) / 12)))) {
+                  page.drawText(l, {
+                    x: cellX + 4,
+                    y: ty,
+                    size: 9.5,
+                    font,
+                    color: rgb(0.08, 0.1, 0.14),
+                  });
+                  ty -= 12;
+                }
+              }
+            }
+          }
+        }
+      };
+
+      for (let c = 0; c < spTree.children.length; c++) {
+        await renderNode(spTree.children[c], 0, 0, 1, 1);
+      }
+      await yieldToMain();
+    }
+
+    onProgress?.(95, 'Saving PDF...');
+    const pdfBytes = await pdfDoc.save({ useObjectStreams: true });
+    const pdfBlob = new Blob([pdfBytes.buffer as ArrayBuffer], { type: 'application/pdf' });
+    onProgress?.(100, 'Done');
+    return {
+      blob: pdfBlob,
+      fileName: `${baseName}.pdf`,
+      mimeType: 'application/pdf',
+      pageCount: orderedSlidePaths.length,
+      previewText: previewSnippets.join('\n').slice(0, 600) || undefined,
     };
   }
 
