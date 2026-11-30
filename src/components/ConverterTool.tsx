@@ -1,10 +1,22 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowRight, FileText, RefreshCw, Sparkles, Trash2 } from 'lucide-react';
+import {
+  ArrowRight,
+  Cpu,
+  FileArchive,
+  FileText,
+  Images,
+  RefreshCw,
+  Sparkles,
+  Trash2,
+  Zap,
+} from 'lucide-react';
 import {
   detectSourceFormat,
+  type DevicePerformance,
   FORMAT_META,
   formatFileSize,
   getAvailableTargets,
+  type ImageOutputMode,
   type SourceFormat,
   type TargetFormat,
 } from '../utils/formatters';
@@ -30,6 +42,37 @@ interface ConverterToolProps {
 }
 
 const SOURCE_OPTIONS: SourceFormat[] = ['pdf', 'docx', 'md', 'txt', 'png', 'jpg', 'webp'];
+const PERF_STORAGE_KEY = 'pdfconverter-perf-mode';
+
+function readStoredPerformance(): DevicePerformance {
+  try {
+    const saved = window.localStorage.getItem(PERF_STORAGE_KEY);
+    return saved === 'strong' ? 'strong' : 'standard';
+  } catch {
+    return 'standard';
+  }
+}
+
+function triggerImmediateDownloads(out: ConversionOutput) {
+  const items =
+    out.individualFiles && out.individualFiles.length > 0
+      ? out.individualFiles.map((f) => ({ blob: f.blob, fileName: f.fileName }))
+      : [{ blob: out.blob, fileName: out.fileName }];
+
+  items.forEach((item, index) => {
+    window.setTimeout(() => {
+      const url = URL.createObjectURL(item.blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = item.fileName;
+      link.style.display = 'none';
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    }, index * 180);
+  });
+}
 
 export const ConverterTool: React.FC<ConverterToolProps> = ({
   initialFrom = 'pdf',
@@ -40,6 +83,8 @@ export const ConverterTool: React.FC<ConverterToolProps> = ({
   const [toFormat, setToFormat] = useState<TargetFormat>(initialTo);
   const [files, setFiles] = useState<File[]>([]);
   const [imagePageSize, setImagePageSize] = useState<ImagePageSize>('a4');
+  const [performanceMode, setPerformanceMode] = useState<DevicePerformance>(readStoredPerformance);
+  const [imageOutputMode, setImageOutputMode] = useState<ImageOutputMode>('individual');
 
   const [processing, setProcessing] = useState(false);
   const [progress, setProgress] = useState(0);
@@ -52,6 +97,15 @@ export const ConverterTool: React.FC<ConverterToolProps> = ({
     const allowed = getAvailableTargets(initialFrom);
     setToFormat(allowed.includes(initialTo) ? initialTo : allowed[0]);
   }, [initialFrom, initialTo]);
+
+  const handlePerformanceChange = (mode: DevicePerformance) => {
+    setPerformanceMode(mode);
+    try {
+      window.localStorage.setItem(PERF_STORAGE_KEY, mode);
+    } catch {
+      // Ignore storage quota / private mode issues
+    }
+  };
 
   const availableTargets = getAvailableTargets(fromFormat);
 
@@ -96,6 +150,9 @@ export const ConverterTool: React.FC<ConverterToolProps> = ({
     }
   };
 
+  const isPdfToImage =
+    fromFormat === 'pdf' && (toFormat === 'png' || toFormat === 'jpg');
+
   const handleConvert = async () => {
     if (files.length === 0) return;
     setProcessing(true);
@@ -109,13 +166,20 @@ export const ConverterTool: React.FC<ConverterToolProps> = ({
         files,
         fromFormat,
         toFormat,
-        { imagePageSize },
+        {
+          imagePageSize,
+          performanceMode,
+          imageOutputMode,
+        },
         (pct, msg) => {
           setProgress(pct);
           setStatusMsg(msg);
         }
       );
       setResult(out);
+      if (performanceMode === 'strong' && isPdfToImage && imageOutputMode === 'individual') {
+        triggerImmediateDownloads(out);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Conversion failed.');
     } finally {
@@ -202,6 +266,135 @@ export const ConverterTool: React.FC<ConverterToolProps> = ({
               ))}
             </select>
           </div>
+        </div>
+
+        {/* Computer Performance & Direct Image Output Preferences */}
+        <div className="mt-4 grid grid-cols-1 gap-4 border-t border-slate-100 pt-4 md:grid-cols-2 dark:border-slate-800">
+          <fieldset>
+            <legend className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+              Computer Performance
+            </legend>
+            <div className="mt-2 grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                aria-pressed={performanceMode === 'standard'}
+                onClick={() => handlePerformanceChange('standard')}
+                className={`flex items-start gap-2 rounded-lg border p-2.5 text-left transition-colors ${
+                  performanceMode === 'standard'
+                    ? 'border-rose-600 bg-rose-50/70 text-slate-900 dark:border-rose-500 dark:bg-rose-950/30 dark:text-white'
+                    : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800'
+                }`}
+              >
+                <Cpu
+                  className={`mt-0.5 h-4 w-4 shrink-0 ${
+                    performanceMode === 'standard'
+                      ? 'text-rose-600 dark:text-rose-400'
+                      : 'text-slate-400'
+                  }`}
+                  aria-hidden="true"
+                />
+                <span className="min-w-0">
+                  <span className="block text-xs font-bold">Standard PC (Low RAM)</span>
+                  <span className="mt-0.5 block text-[11px] leading-snug text-slate-500 dark:text-slate-400">
+                    Lighter memory (1.75×), save files on click
+                  </span>
+                </span>
+              </button>
+
+              <button
+                type="button"
+                aria-pressed={performanceMode === 'strong'}
+                onClick={() => handlePerformanceChange('strong')}
+                className={`flex items-start gap-2 rounded-lg border p-2.5 text-left transition-colors ${
+                  performanceMode === 'strong'
+                    ? 'border-rose-600 bg-rose-50/70 text-slate-900 dark:border-rose-500 dark:bg-rose-950/30 dark:text-white'
+                    : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800'
+                }`}
+              >
+                <Zap
+                  className={`mt-0.5 h-4 w-4 shrink-0 ${
+                    performanceMode === 'strong'
+                      ? 'text-rose-600 dark:text-rose-400'
+                      : 'text-slate-400'
+                  }`}
+                  aria-hidden="true"
+                />
+                <span className="min-w-0">
+                  <span className="block text-xs font-bold">Strong Computer</span>
+                  <span className="mt-0.5 block text-[11px] leading-snug text-slate-500 dark:text-slate-400">
+                    Sharp 2.5× HD &amp; instant auto-download
+                  </span>
+                </span>
+              </button>
+            </div>
+          </fieldset>
+
+          {isPdfToImage && (
+            <fieldset>
+              <legend className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+                Multi-Page Image Output
+              </legend>
+              <div className="mt-2 grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  aria-pressed={imageOutputMode === 'individual'}
+                  onClick={() => {
+                    setImageOutputMode('individual');
+                    setResult(null);
+                  }}
+                  className={`flex items-start gap-2 rounded-lg border p-2.5 text-left transition-colors ${
+                    imageOutputMode === 'individual'
+                      ? 'border-rose-600 bg-rose-50/70 text-slate-900 dark:border-rose-500 dark:bg-rose-950/30 dark:text-white'
+                      : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <Images
+                    className={`mt-0.5 h-4 w-4 shrink-0 ${
+                      imageOutputMode === 'individual'
+                        ? 'text-rose-600 dark:text-rose-400'
+                        : 'text-slate-400'
+                    }`}
+                    aria-hidden="true"
+                  />
+                  <span className="min-w-0">
+                    <span className="block text-xs font-bold">Direct Images (No ZIP)</span>
+                    <span className="mt-0.5 block text-[11px] leading-snug text-slate-500 dark:text-slate-400">
+                      Save .{toFormat} files directly right away
+                    </span>
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  aria-pressed={imageOutputMode === 'zip'}
+                  onClick={() => {
+                    setImageOutputMode('zip');
+                    setResult(null);
+                  }}
+                  className={`flex items-start gap-2 rounded-lg border p-2.5 text-left transition-colors ${
+                    imageOutputMode === 'zip'
+                      ? 'border-rose-600 bg-rose-50/70 text-slate-900 dark:border-rose-500 dark:bg-rose-950/30 dark:text-white'
+                      : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <FileArchive
+                    className={`mt-0.5 h-4 w-4 shrink-0 ${
+                      imageOutputMode === 'zip'
+                        ? 'text-rose-600 dark:text-rose-400'
+                        : 'text-slate-400'
+                    }`}
+                    aria-hidden="true"
+                  />
+                  <span className="min-w-0">
+                    <span className="block text-xs font-bold">ZIP Archive (.zip)</span>
+                    <span className="mt-0.5 block text-[11px] leading-snug text-slate-500 dark:text-slate-400">
+                      Bundle all pages in one .zip file
+                    </span>
+                  </span>
+                </button>
+              </div>
+            </fieldset>
+          )}
         </div>
       </div>
 
@@ -310,7 +503,7 @@ export const ConverterTool: React.FC<ConverterToolProps> = ({
               ))}
             </ul>
 
-            {/* Target Format Pills */}
+            {/* Target Format Buttons */}
             <div className="mt-5 border-t border-slate-100 pt-5 dark:border-slate-800">
               <div className="text-xs font-semibold text-slate-600 dark:text-slate-300">
                 Convert To
@@ -398,3 +591,4 @@ export const ConverterTool: React.FC<ConverterToolProps> = ({
     </section>
   );
 };
+

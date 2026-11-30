@@ -327,3 +327,23 @@ export function blocksToMarkdown(blocks: DocBlock[]): string {
     })
     .join('\n\n');
 }
+
+export type DevicePerformance = 'standard' | 'strong';
+export type ImageOutputMode = 'individual' | 'zip';
+
+export function getPdfImageRenderScale(performance: DevicePerformance): number {
+  return performance === 'strong' ? 2.5 : 1.75;
+}
+
+export function formatPageImageFileName(
+  baseName: string,
+  pageNumber: number,
+  totalPages: number,
+  ext: 'png' | 'jpg'
+): string {
+  if (totalPages <= 1) {
+    return `${baseName}.${ext}`;
+  }
+  return `${baseName}-page-${String(pageNumber).padStart(3, '0')}.${ext}`;
+}
+

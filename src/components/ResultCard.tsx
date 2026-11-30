@@ -31,11 +31,27 @@ export const ResultCard: React.FC<ResultCardProps> = ({
     return URL.createObjectURL(result.blob);
   }, [result]);
 
+  const individualItems = useMemo(() => {
+    if (!result?.individualFiles || result.individualFiles.length <= 1) {
+      return [];
+    }
+    return result.individualFiles.map((file) => ({
+      ...file,
+      url: URL.createObjectURL(file.blob),
+    }));
+  }, [result]);
+
   useEffect(() => {
     return () => {
       if (downloadUrl) URL.revokeObjectURL(downloadUrl);
     };
   }, [downloadUrl]);
+
+  useEffect(() => {
+    return () => {
+      individualItems.forEach((item) => URL.revokeObjectURL(item.url));
+    };
+  }, [individualItems]);
 
   useEffect(() => {
     return () => {
@@ -107,6 +123,22 @@ export const ResultCard: React.FC<ResultCardProps> = ({
   if (!result || !downloadUrl) return null;
 
   const isCompression = 'originalSize' in result;
+  const hasMultipleDirectFiles = individualItems.length > 1;
+  const totalDirectSize = individualItems.reduce((sum, item) => sum + item.blob.size, 0);
+
+  const handleDownloadAllDirect = () => {
+    individualItems.forEach((item, index) => {
+      window.setTimeout(() => {
+        const link = document.createElement('a');
+        link.href = item.url;
+        link.download = item.fileName;
+        link.style.display = 'none';
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+      }, index * 180);
+    });
+  };
 
   return (
     <div
@@ -122,43 +154,68 @@ export const ResultCard: React.FC<ResultCardProps> = ({
             <h3 className="text-base font-bold text-slate-900 dark:text-white">
               Ready to Download
             </h3>
-            <p className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-sm text-slate-600 dark:text-slate-300">
-              <span className="truncate max-w-xs sm:max-w-sm font-mono font-medium">
-                {result.fileName}
-              </span>
-              <span className="text-slate-400" aria-hidden="true">
-                ·
-              </span>
-              <span className="font-mono tabular-nums whitespace-nowrap">
-                {formatFileSize(result.blob.size)}
-              </span>
-              {result.pageCount ? (
-                <>
-                  <span className="text-slate-400" aria-hidden="true">
-                    ·
-                  </span>
-                  <span className="tabular-nums whitespace-nowrap">
-                    {result.pageCount} {result.pageCount === 1 ? 'page' : 'pages'}
-                  </span>
-                </>
-              ) : null}
-            </p>
+            {hasMultipleDirectFiles ? (
+              <p className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-sm text-slate-600 dark:text-slate-300">
+                <span className="font-medium tabular-nums">
+                  {individualItems.length} direct image files (no ZIP)
+                </span>
+                <span className="text-slate-400" aria-hidden="true">
+                  ·
+                </span>
+                <span className="font-mono tabular-nums whitespace-nowrap">
+                  {formatFileSize(totalDirectSize)} total
+                </span>
+              </p>
+            ) : (
+              <p className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-sm text-slate-600 dark:text-slate-300">
+                <span className="truncate max-w-xs sm:max-w-sm font-mono font-medium">
+                  {result.fileName}
+                </span>
+                <span className="text-slate-400" aria-hidden="true">
+                  ·
+                </span>
+                <span className="font-mono tabular-nums whitespace-nowrap">
+                  {formatFileSize(result.blob.size)}
+                </span>
+                {result.pageCount ? (
+                  <>
+                    <span className="text-slate-400" aria-hidden="true">
+                      ·
+                    </span>
+                    <span className="tabular-nums whitespace-nowrap">
+                      {result.pageCount} {result.pageCount === 1 ? 'page' : 'pages'}
+                    </span>
+                  </>
+                ) : null}
+              </p>
+            )}
           </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-          <a
-            href={downloadUrl}
-            download={result.fileName}
-            className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700 transition-colors whitespace-nowrap shrink-0 shadow-xs"
-          >
-            {result.isZip ? (
-              <FileArchive className="h-4 w-4" aria-hidden="true" />
-            ) : (
+          {hasMultipleDirectFiles ? (
+            <button
+              type="button"
+              onClick={handleDownloadAllDirect}
+              className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700 transition-colors whitespace-nowrap shrink-0 shadow-xs"
+            >
               <Download className="h-4 w-4" aria-hidden="true" />
-            )}
-            {result.isZip ? 'Download ZIP' : 'Download Result'}
-          </a>
+              Download All {individualItems.length} Images
+            </button>
+          ) : (
+            <a
+              href={downloadUrl}
+              download={result.fileName}
+              className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700 transition-colors whitespace-nowrap shrink-0 shadow-xs"
+            >
+              {result.isZip ? (
+                <FileArchive className="h-4 w-4" aria-hidden="true" />
+              ) : (
+                <Download className="h-4 w-4" aria-hidden="true" />
+              )}
+              {result.isZip ? 'Download ZIP' : 'Download Result'}
+            </a>
+          )}
 
           <button
             type="button"
@@ -170,6 +227,51 @@ export const ResultCard: React.FC<ResultCardProps> = ({
           </button>
         </div>
       </div>
+
+      {hasMultipleDirectFiles && (
+        <div className="mt-5 border-t border-slate-100 pt-4 dark:border-slate-800">
+          <div className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+            Individual Pages — Download Directly
+          </div>
+          <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3">
+            {individualItems.map((item) => {
+              const extLabel = item.mimeType === 'image/png' ? 'PNG' : 'JPG';
+              return (
+                <div
+                  key={item.fileName}
+                  className="flex flex-col overflow-hidden rounded-lg border border-slate-200 bg-slate-50 dark:border-slate-700 dark:bg-slate-900"
+                >
+                  <div className="flex h-36 items-center justify-center bg-white p-2 dark:bg-slate-950">
+                    <img
+                      src={item.url}
+                      alt={`Page ${item.pageNumber} preview`}
+                      className="max-h-full max-w-full object-contain"
+                    />
+                  </div>
+                  <div className="flex flex-1 flex-col justify-between gap-2 p-3">
+                    <div className="min-w-0">
+                      <div className="truncate font-mono text-xs font-semibold text-slate-900 dark:text-white">
+                        {item.fileName}
+                      </div>
+                      <div className="mt-0.5 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                        Page {item.pageNumber} · {formatFileSize(item.blob.size)}
+                      </div>
+                    </div>
+                    <a
+                      href={item.url}
+                      download={item.fileName}
+                      className="inline-flex w-full items-center justify-center gap-1.5 rounded-md bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 transition-colors whitespace-nowrap"
+                    >
+                      <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                      Download {extLabel}
+                    </a>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {isCompression && (
         <div className="mt-5 grid grid-cols-3 gap-4 border-t border-slate-100 pt-4 dark:border-slate-800">
@@ -218,7 +320,7 @@ export const ResultCard: React.FC<ResultCardProps> = ({
         </div>
       )}
 
-      {result.previewImageUrls && result.previewImageUrls.length > 0 && (
+      {!hasMultipleDirectFiles && result.previewImageUrls && result.previewImageUrls.length > 0 && (
         <div className="mt-4 border-t border-slate-100 pt-4 dark:border-slate-800">
           <div className="text-xs font-semibold text-slate-500 dark:text-slate-400">
             Rendered Image Preview
@@ -242,3 +344,4 @@ export const ResultCard: React.FC<ResultCardProps> = ({
     </div>
   );
 };
+

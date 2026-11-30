@@ -4,7 +4,9 @@ import {
   blocksToMarkdown,
   detectSourceFormat,
   formatFileSize,
+  formatPageImageFileName,
   getAvailableTargets,
+  getPdfImageRenderScale,
   groupPdfTextItemsToLines,
   htmlToBlocks,
   linesToMarkdown,
@@ -92,3 +94,15 @@ test('htmlToBlocks and blocksToMarkdown convert structured HTML cleanly', () => 
 test('sanitizeWinAnsiText replaces curly quotes and dashes safely', () => {
   assert.equal(sanitizeWinAnsiText('“Hello” — world…'), '"Hello" -- world...');
 });
+
+test('getPdfImageRenderScale maps standard vs strong performance tiers', () => {
+  assert.equal(getPdfImageRenderScale('standard'), 1.75);
+  assert.equal(getPdfImageRenderScale('strong'), 2.5);
+});
+
+test('formatPageImageFileName formats single and multi-page image names cleanly', () => {
+  assert.equal(formatPageImageFileName('report', 1, 1, 'jpg'), 'report.jpg');
+  assert.equal(formatPageImageFileName('report', 2, 5, 'jpg'), 'report-page-002.jpg');
+  assert.equal(formatPageImageFileName('slides', 12, 12, 'png'), 'slides-page-012.png');
+});
+

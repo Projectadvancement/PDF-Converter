@@ -7,9 +7,13 @@ import mammoth from 'mammoth';
 import { marked } from 'marked';
 import {
   blocksToMarkdown,
+  type DevicePerformance,
   type DocBlock,
+  formatPageImageFileName,
+  getPdfImageRenderScale,
   groupPdfTextItemsToLines,
   htmlToBlocks,
+  type ImageOutputMode,
   linesToMarkdown,
   sanitizeWinAnsiText,
   type SourceFormat,
@@ -35,6 +39,13 @@ export interface PageThumbnail {
   height: number;
 }
 
+export interface IndividualFileOutput {
+  fileName: string;
+  blob: Blob;
+  mimeType: string;
+  pageNumber: number;
+}
+
 export interface ConversionOutput {
   blob: Blob;
   fileName: string;
@@ -44,6 +55,7 @@ export interface ConversionOutput {
   note?: string;
   previewText?: string;
   previewImageUrls?: string[];
+  individualFiles?: IndividualFileOutput[];
 }
 
 export interface CompressionOutput extends ConversionOutput {
@@ -65,6 +77,8 @@ export interface SplitOptions {
 export interface ConvertOptions {
   imagePageSize?: ImagePageSize;
   imageQuality?: number;
+  performanceMode?: DevicePerformance;
+  imageOutputMode?: ImageOutputMode;
 }
 
 function yieldToMain(): Promise<void> {
@@ -864,12 +878,14 @@ export async function convertFiles(
     const mime = targetFormat === 'png' ? 'image/png' : 'image/jpeg';
     const ext = targetFormat;
     const quality = targetFormat === 'jpg' ? options.imageQuality ?? 0.9 : undefined;
+    const renderScale = getPdfImageRenderScale(options.performanceMode ?? 'standard');
+    const outputMode: ImageOutputMode = options.imageOutputMode ?? 'individual';
 
     try {
       if (total === 1) {
         onProgress?.(40, 'Rendering page 1...');
         const page = await pdfDoc.getPage(1);
-        const viewport = page.getViewport({ scale: 2.0 });
+        const viewport = page.getViewport({ scale: renderScale });
         const canvas = document.createElement('canvas');
         canvas.width = Math.max(1, Math.round(viewport.width));
         canvas.height = Math.max(1, Math.round(viewport.height));
@@ -885,10 +901,51 @@ export async function convertFiles(
         onProgress?.(100, 'Done');
         return {
           blob,
-          fileName: `${baseName}.${ext}`,
+          fileName: formatPageImageFileName(baseName, 1, 1, ext),
           mimeType: mime,
           pageCount: 1,
           previewImageUrls: [previewUrl],
+        };
+      }
+
+      if (outputMode === 'individual') {
+        const individualFiles: IndividualFileOutput[] = [];
+
+        for (let i = 1; i <= total; i++) {
+          onProgress?.(
+            Math.round(10 + ((i - 1) / total) * 85),
+            `Rendering page ${i} of ${total}...`
+          );
+          const page = await pdfDoc.getPage(i);
+          const viewport = page.getViewport({ scale: renderScale });
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.max(1, Math.round(viewport.width));
+          canvas.height = Math.max(1, Math.round(viewport.height));
+          const ctx = canvas.getContext('2d', { alpha: false });
+          if (!ctx) throw new Error('Canvas unavailable.');
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          await page.render({ canvas, canvasContext: ctx, viewport }).promise;
+          const blob = await canvasToBlob(canvas, mime, quality);
+          individualFiles.push({
+            fileName: formatPageImageFileName(baseName, i, total, ext),
+            blob,
+            mimeType: mime,
+            pageNumber: i,
+          });
+          releaseCanvas(canvas);
+          page.cleanup();
+          await yieldToMain();
+        }
+
+        onProgress?.(100, 'Done');
+        return {
+          blob: individualFiles[0].blob,
+          fileName: individualFiles[0].fileName,
+          mimeType: mime,
+          isZip: false,
+          pageCount: total,
+          individualFiles,
         };
       }
 
@@ -901,7 +958,7 @@ export async function convertFiles(
           `Rendering page ${i} of ${total}...`
         );
         const page = await pdfDoc.getPage(i);
-        const viewport = page.getViewport({ scale: 2.0 });
+        const viewport = page.getViewport({ scale: renderScale });
         const canvas = document.createElement('canvas');
         canvas.width = Math.max(1, Math.round(viewport.width));
         canvas.height = Math.max(1, Math.round(viewport.height));
@@ -914,7 +971,7 @@ export async function convertFiles(
         if (previewUrls.length < 4) {
           previewUrls.push(URL.createObjectURL(blob));
         }
-        zip.file(`${baseName}-page-${String(i).padStart(3, '0')}.${ext}`, blob);
+        zip.file(formatPageImageFileName(baseName, i, total, ext), blob);
         releaseCanvas(canvas);
         page.cleanup();
         await yieldToMain();
