@@ -41,7 +41,18 @@ interface ConverterToolProps {
   onBack: () => void;
 }
 
-const SOURCE_OPTIONS: SourceFormat[] = ['pdf', 'docx', 'md', 'txt', 'png', 'jpg', 'webp'];
+const SOURCE_OPTIONS: SourceFormat[] = [
+  'pdf',
+  'docx',
+  'xlsx',
+  'xls',
+  'csv',
+  'md',
+  'txt',
+  'png',
+  'jpg',
+  'webp',
+];
 const PERF_STORAGE_KEY = 'pdfconverter-perf-mode';
 
 function readStoredPerformance(): DevicePerformance {
@@ -69,7 +80,7 @@ function triggerImmediateDownloads(out: ConversionOutput) {
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
-      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      window.setTimeout(() => URL.revokeObjectURL(url), 1500);
     }, index * 180);
   });
 }
@@ -127,7 +138,7 @@ export const ConverterTool: React.FC<ConverterToolProps> = ({
     const firstDetected = detectSourceFormat(picked[0].name, picked[0].type);
     if (!firstDetected) {
       setError(
-        `Unsupported file type for "${picked[0].name}". Supported formats: PDF, DOCX, Markdown (.md), TXT, PNG, JPG, and WebP.`
+        `Unsupported file type for "${picked[0].name}". Supported formats: PDF, DOCX, Excel (.xlsx, .xls), CSV, Markdown (.md), TXT, PNG, JPG, and WebP.`
       );
       return;
     }
@@ -152,6 +163,9 @@ export const ConverterTool: React.FC<ConverterToolProps> = ({
 
   const isPdfToImage =
     fromFormat === 'pdf' && (toFormat === 'png' || toFormat === 'jpg');
+  const isImageToImage =
+    (fromFormat === 'png' || fromFormat === 'jpg' || fromFormat === 'webp') &&
+    (toFormat === 'png' || toFormat === 'jpg');
 
   const handleConvert = async () => {
     if (files.length === 0) return;
@@ -177,7 +191,11 @@ export const ConverterTool: React.FC<ConverterToolProps> = ({
         }
       );
       setResult(out);
-      if (performanceMode === 'strong' && isPdfToImage && imageOutputMode === 'individual') {
+      if (
+        performanceMode === 'strong' &&
+        (isPdfToImage || isImageToImage) &&
+        imageOutputMode === 'individual'
+      ) {
         triggerImmediateDownloads(out);
       }
     } catch (err) {
@@ -209,7 +227,7 @@ export const ConverterTool: React.FC<ConverterToolProps> = ({
     <section className="mx-auto max-w-4xl px-4 py-8 sm:px-6">
       <StepHeader
         title="Document & Image Converter"
-        description="Convert PDFs, Word documents (.docx), Markdown, plain text, and images completely offline."
+        description="Convert PDFs, Word documents (.docx), Excel (.xlsx, .xls, .csv), Markdown, plain text, and images completely offline."
         currentStep={currentStep}
         step2Label="Pick Target Format & Convert"
         onBack={onBack}
@@ -329,10 +347,10 @@ export const ConverterTool: React.FC<ConverterToolProps> = ({
             </div>
           </fieldset>
 
-          {isPdfToImage && (
+          {(isPdfToImage || isImageToImage) && (
             <fieldset>
               <legend className="text-xs font-semibold text-slate-600 dark:text-slate-300">
-                Multi-Page Image Output
+                {isImageToImage ? 'Multiple Image Output' : 'Multi-Page Image Output'}
               </legend>
               <div className="mt-2 grid grid-cols-2 gap-2">
                 <button
@@ -407,7 +425,7 @@ export const ConverterTool: React.FC<ConverterToolProps> = ({
                 fromFormat === 'png' || fromFormat === 'jpg' || fromFormat === 'webp'
               }
               title={`Drop your ${FORMAT_META[fromFormat].extension.toUpperCase()} or any supported file`}
-              subtitle="Accepts PDF, DOCX, Markdown (.md), TXT, PNG, JPG, and WebP — auto-detects on drop"
+              subtitle="Accepts PDF, DOCX, Excel (.xlsx, .xls, .csv), Markdown (.md), TXT, PNG, JPG, and WebP — auto-detects on drop"
               onFilesSelected={handleFilesSelected}
             />
 

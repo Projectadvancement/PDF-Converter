@@ -18,6 +18,18 @@ interface ResultCardProps {
   onReset: () => void;
 }
 
+function triggerCleanDownload(blob: Blob, fileName: string) {
+  const tempUrl = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = tempUrl;
+  link.download = fileName;
+  link.style.display = 'none';
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  window.setTimeout(() => URL.revokeObjectURL(tempUrl), 1500);
+}
+
 export const ResultCard: React.FC<ResultCardProps> = ({
   processing,
   progress,
@@ -129,13 +141,7 @@ export const ResultCard: React.FC<ResultCardProps> = ({
   const handleDownloadAllDirect = () => {
     individualItems.forEach((item, index) => {
       window.setTimeout(() => {
-        const link = document.createElement('a');
-        link.href = item.url;
-        link.download = item.fileName;
-        link.style.display = 'none';
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
+        triggerCleanDownload(item.blob, item.fileName);
       }, index * 180);
     });
   };
@@ -206,6 +212,10 @@ export const ResultCard: React.FC<ResultCardProps> = ({
             <a
               href={downloadUrl}
               download={result.fileName}
+              onClick={(e) => {
+                e.preventDefault();
+                triggerCleanDownload(result.blob, result.fileName);
+              }}
               className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700 transition-colors whitespace-nowrap shrink-0 shadow-xs"
             >
               {result.isZip ? (
@@ -231,7 +241,7 @@ export const ResultCard: React.FC<ResultCardProps> = ({
       {hasMultipleDirectFiles && (
         <div className="mt-5 border-t border-slate-100 pt-4 dark:border-slate-800">
           <div className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-            Individual Pages — Download Directly
+            Converted Images — Download Directly
           </div>
           <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3">
             {individualItems.map((item) => {
@@ -244,7 +254,7 @@ export const ResultCard: React.FC<ResultCardProps> = ({
                   <div className="flex h-36 items-center justify-center bg-white p-2 dark:bg-slate-950">
                     <img
                       src={item.url}
-                      alt={`Page ${item.pageNumber} preview`}
+                      alt={`${item.fileName} preview`}
                       className="max-h-full max-w-full object-contain"
                     />
                   </div>
@@ -254,12 +264,16 @@ export const ResultCard: React.FC<ResultCardProps> = ({
                         {item.fileName}
                       </div>
                       <div className="mt-0.5 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-                        Page {item.pageNumber} · {formatFileSize(item.blob.size)}
+                        #{item.pageNumber} · {formatFileSize(item.blob.size)}
                       </div>
                     </div>
                     <a
                       href={item.url}
                       download={item.fileName}
+                      onClick={(e) => {
+                        e.preventDefault();
+                        triggerCleanDownload(item.blob, item.fileName);
+                      }}
                       className="inline-flex w-full items-center justify-center gap-1.5 rounded-md bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 transition-colors whitespace-nowrap"
                     >
                       <Download className="h-3.5 w-3.5" aria-hidden="true" />

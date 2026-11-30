@@ -3,14 +3,17 @@ import assert from 'node:assert/strict';
 import {
   blocksToMarkdown,
   detectSourceFormat,
+  formatConvertedImageFileName,
   formatFileSize,
   formatPageImageFileName,
   getAvailableTargets,
   getPdfImageRenderScale,
   groupPdfTextItemsToLines,
+  groupPdfTextItemsToTableRows,
   htmlToBlocks,
   linesToMarkdown,
   parsePageRanges,
+  parseSpreadsheetCellValue,
   sanitizeWinAnsiText,
 } from './formatters';
 
@@ -70,13 +73,22 @@ test('linesToMarkdown promotes short isolated titles and bullets', () => {
   );
 });
 
-test('detectSourceFormat and getAvailableTargets map supported types', () => {
+test('detectSourceFormat and getAvailableTargets map supported types including Excel and CSV', () => {
   assert.equal(detectSourceFormat('report.PDF'), 'pdf');
   assert.equal(detectSourceFormat('notes.markdown'), 'md');
   assert.equal(detectSourceFormat('photo.webp'), 'webp');
+  assert.equal(detectSourceFormat('budget.xlsx'), 'xlsx');
+  assert.equal(detectSourceFormat('legacy.xls'), 'xls');
+  assert.equal(detectSourceFormat('export.csv'), 'csv');
   assert.equal(detectSourceFormat('archive.zip'), null);
 
+  assert.deepEqual(getAvailableTargets('pdf'), ['png', 'jpg', 'txt', 'md', 'docx', 'xlsx']);
   assert.deepEqual(getAvailableTargets('docx'), ['pdf', 'html', 'txt', 'md']);
+  assert.deepEqual(getAvailableTargets('xlsx'), ['pdf']);
+  assert.deepEqual(getAvailableTargets('xls'), ['pdf']);
+  assert.deepEqual(getAvailableTargets('csv'), ['pdf']);
+  assert.deepEqual(getAvailableTargets('png'), ['pdf', 'jpg']);
+  assert.deepEqual(getAvailableTargets('jpg'), ['pdf', 'png']);
   assert.deepEqual(getAvailableTargets('webp'), ['pdf']);
 });
 
@@ -104,5 +116,40 @@ test('formatPageImageFileName formats single and multi-page image names cleanly'
   assert.equal(formatPageImageFileName('report', 1, 1, 'jpg'), 'report.jpg');
   assert.equal(formatPageImageFileName('report', 2, 5, 'jpg'), 'report-page-002.jpg');
   assert.equal(formatPageImageFileName('slides', 12, 12, 'png'), 'slides-page-012.png');
+});
+
+test('formatConvertedImageFileName swaps extensions and deduplicates colliding names', () => {
+  const used = new Set<string>();
+  assert.equal(formatConvertedImageFileName('photo.png', 'jpg', used), 'photo.jpg');
+  assert.equal(formatConvertedImageFileName('photo.webp', 'jpg', used), 'photo-2.jpg');
+  assert.equal(formatConvertedImageFileName('banner.jpeg', 'png'), 'banner.png');
+});
+
+test('parseSpreadsheetCellValue converts numbers while preserving leading-zero codes', () => {
+  assert.equal(parseSpreadsheetCellValue('42'), 42);
+  assert.equal(parseSpreadsheetCellValue(' -19.5 '), -19.5);
+  assert.equal(parseSpreadsheetCellValue('00412'), '00412');
+  assert.equal(parseSpreadsheetCellValue('Revenue'), 'Revenue');
+});
+
+test('groupPdfTextItemsToTableRows groups coordinates into aligned rows and columns', () => {
+  const rows = groupPdfTextItemsToTableRows([
+    { str: 'Item', x: 50, y: 700, height: 11, width: 25 },
+    { str: 'Qty', x: 220, y: 700, height: 11, width: 20 },
+    { str: 'Total', x: 340, y: 700, height: 11, width: 30 },
+    { str: 'Office', x: 50, y: 680, height: 11, width: 30 },
+    { str: 'Paper', x: 84, y: 680, height: 11, width: 30 },
+    { str: '12', x: 222, y: 680, height: 11, width: 14 },
+    { str: '$48.00', x: 342, y: 680, height: 11, width: 36 },
+    // Missing middle column should remain empty rather than shifting Total left
+    { str: 'Stapler', x: 50, y: 660, height: 11, width: 36 },
+    { str: '$15.00', x: 341, y: 660, height: 11, width: 36 },
+  ]);
+
+  assert.deepEqual(rows, [
+    ['Item', 'Qty', 'Total'],
+    ['Office Paper', 12, '$48.00'],
+    ['Stapler', '', '$15.00'],
+  ]);
 });
 

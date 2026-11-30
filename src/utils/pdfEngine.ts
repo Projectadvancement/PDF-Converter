@@ -5,13 +5,18 @@ import JSZip from 'jszip';
 import { Document, HeadingLevel, Packer, Paragraph, TextRun } from 'docx';
 import mammoth from 'mammoth';
 import { marked } from 'marked';
+import { jsPDF } from 'jspdf';
+import autoTable from 'jspdf-autotable';
+import * as XLSX from 'xlsx';
 import {
   blocksToMarkdown,
   type DevicePerformance,
   type DocBlock,
+  formatConvertedImageFileName,
   formatPageImageFileName,
   getPdfImageRenderScale,
   groupPdfTextItemsToLines,
+  groupPdfTextItemsToTableRows,
   htmlToBlocks,
   type ImageOutputMode,
   linesToMarkdown,
@@ -465,6 +470,69 @@ async function extractPdfStructuredPages(
   return pagesLines;
 }
 
+async function extractPdfTableRows(
+  file: File,
+  onProgress?: (pct: number, msg: string) => void
+): Promise<{ rows: (string | number)[][]; pageCount: number }> {
+  const buf = await file.arrayBuffer();
+  const pdfDoc = await loadPdfJsDocument(buf);
+  const total = pdfDoc.numPages;
+  const allRows: (string | number)[][] = [];
+  let totalCharCount = 0;
+
+  try {
+    for (let i = 1; i <= total; i++) {
+      onProgress?.(
+        Math.round(10 + ((i - 1) / Math.max(1, total)) * 70),
+        `Extracting table data from page ${i} of ${total}...`
+      );
+      const page = await pdfDoc.getPage(i);
+      const textContent = await page.getTextContent();
+      const coords = textContent.items
+        .filter(
+          (
+            item
+          ): item is {
+            str: string;
+            transform: number[];
+            width: number;
+            height: number;
+            dir: string;
+            fontName: string;
+            hasEOL: boolean;
+          } => 'str' in item
+        )
+        .map((item) => ({
+          str: item.str,
+          x: item.transform?.[4] ?? 0,
+          y: item.transform?.[5] ?? 0,
+          height: Math.abs(item.height || item.transform?.[0] || 11),
+          width: item.width ?? 0,
+        }));
+
+      const pageRows = groupPdfTextItemsToTableRows(coords);
+      for (const row of pageRows) {
+        for (const cell of row) {
+          totalCharCount += String(cell).replace(/\s+/g, '').length;
+        }
+        allRows.push(row);
+      }
+      page.cleanup();
+      await yieldToMain();
+    }
+  } finally {
+    await closePdfJsDocument(pdfDoc);
+  }
+
+  if (total > 0 && totalCharCount < 10) {
+    throw new ScannedPdfError(
+      'This PDF appears to be a scanned image with no selectable text. Table extraction to Excel requires selectable text rather than embedded page images.'
+    );
+  }
+
+  return { rows: allRows, pageCount: total };
+}
+
 async function renderBlocksToPdfBlob(
   blocks: DocBlock[],
   title: string,
@@ -870,6 +938,127 @@ export async function convertFiles(
     };
   }
 
+  // 1b. Image <-> Image (PNG <-> JPG) via HTML5 Canvas
+  if (
+    (sourceFormat === 'png' || sourceFormat === 'jpg' || sourceFormat === 'webp') &&
+    (targetFormat === 'png' || targetFormat === 'jpg')
+  ) {
+    const ext = targetFormat;
+    const mime = targetFormat === 'png' ? 'image/png' : 'image/jpeg';
+    const quality = targetFormat === 'jpg' ? options.imageQuality ?? 0.92 : undefined;
+    const outputMode: ImageOutputMode = options.imageOutputMode ?? 'individual';
+    const usedNames = new Set<string>();
+
+    const convertSingleImageViaCanvas = async (file: File): Promise<Blob> => {
+      const srcUrl = URL.createObjectURL(file);
+      const canvas = document.createElement('canvas');
+      try {
+        const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+          const el = new Image();
+          el.onload = () => resolve(el);
+          el.onerror = () => reject(new Error(`Could not decode image: ${file.name}`));
+          el.src = srcUrl;
+        });
+
+        const width = Math.max(1, img.naturalWidth || img.width);
+        const height = Math.max(1, img.naturalHeight || img.height);
+        canvas.width = width;
+        canvas.height = height;
+
+        if (targetFormat === 'jpg') {
+          const ctx = canvas.getContext('2d', { alpha: false });
+          if (!ctx) throw new Error('Canvas unavailable.');
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillRect(0, 0, width, height);
+          ctx.drawImage(img, 0, 0, width, height);
+        } else {
+          const ctx = canvas.getContext('2d');
+          if (!ctx) throw new Error('Canvas unavailable.');
+          ctx.clearRect(0, 0, width, height);
+          ctx.drawImage(img, 0, 0, width, height);
+        }
+
+        return await canvasToBlob(canvas, mime, quality);
+      } finally {
+        releaseCanvas(canvas);
+        URL.revokeObjectURL(srcUrl);
+      }
+    };
+
+    if (files.length === 1) {
+      onProgress?.(40, `Converting ${primary.name} to ${ext.toUpperCase()}...`);
+      const outBlob = await convertSingleImageViaCanvas(primary);
+      const outName = formatConvertedImageFileName(primary.name, ext, usedNames);
+      const previewUrl = URL.createObjectURL(outBlob);
+      onProgress?.(100, 'Done');
+      return {
+        blob: outBlob,
+        fileName: outName,
+        mimeType: mime,
+        pageCount: 1,
+        previewImageUrls: [previewUrl],
+      };
+    }
+
+    if (outputMode === 'individual') {
+      const individualFiles: IndividualFileOutput[] = [];
+      for (let i = 0; i < files.length; i++) {
+        const file = files[i];
+        onProgress?.(
+          Math.round(10 + (i / files.length) * 85),
+          `Converting image ${i + 1} of ${files.length}...`
+        );
+        const outBlob = await convertSingleImageViaCanvas(file);
+        individualFiles.push({
+          fileName: formatConvertedImageFileName(file.name, ext, usedNames),
+          blob: outBlob,
+          mimeType: mime,
+          pageNumber: i + 1,
+        });
+        await yieldToMain();
+      }
+
+      onProgress?.(100, 'Done');
+      return {
+        blob: individualFiles[0].blob,
+        fileName: individualFiles[0].fileName,
+        mimeType: mime,
+        isZip: false,
+        pageCount: files.length,
+        individualFiles,
+      };
+    }
+
+    const zip = new JSZip();
+    const previewUrls: string[] = [];
+    for (let i = 0; i < files.length; i++) {
+      const file = files[i];
+      onProgress?.(
+        Math.round(10 + (i / files.length) * 80),
+        `Converting image ${i + 1} of ${files.length}...`
+      );
+      const outBlob = await convertSingleImageViaCanvas(file);
+      const outName = formatConvertedImageFileName(file.name, ext, usedNames);
+      if (previewUrls.length < 4) {
+        previewUrls.push(URL.createObjectURL(outBlob));
+      }
+      zip.file(outName, outBlob);
+      await yieldToMain();
+    }
+
+    onProgress?.(94, 'Packaging ZIP archive...');
+    const zipBlob = await zip.generateAsync({ type: 'blob' });
+    onProgress?.(100, 'Done');
+    return {
+      blob: zipBlob,
+      fileName: `${baseName}-${ext}-images.zip`,
+      mimeType: 'application/zip',
+      isZip: true,
+      pageCount: files.length,
+      previewImageUrls: previewUrls,
+    };
+  }
+
   // 2. PDF -> PNG / JPG
   if (sourceFormat === 'pdf' && (targetFormat === 'png' || targetFormat === 'jpg')) {
     const buf = await primary.arrayBuffer();
@@ -993,11 +1182,56 @@ export async function convertFiles(
     }
   }
 
-  // 3. PDF -> TXT / Markdown / DOCX
+  // 3. PDF -> TXT / Markdown / DOCX / XLSX
   if (
     sourceFormat === 'pdf' &&
-    (targetFormat === 'txt' || targetFormat === 'md' || targetFormat === 'docx')
+    (targetFormat === 'txt' ||
+      targetFormat === 'md' ||
+      targetFormat === 'docx' ||
+      targetFormat === 'xlsx')
   ) {
+    if (targetFormat === 'xlsx') {
+      const { rows, pageCount } = await extractPdfTableRows(primary, onProgress);
+      if (rows.length === 0) {
+        throw new Error('No tabular or text data could be extracted from this PDF.');
+      }
+
+      onProgress?.(88, 'Building Excel (.xlsx) workbook...');
+      const wb = XLSX.utils.book_new();
+      const ws = XLSX.utils.aoa_to_sheet(rows);
+      const maxCols = rows.reduce((max, r) => Math.max(max, r.length), 0);
+      ws['!cols'] = Array.from({ length: maxCols }, (_, colIdx) => {
+        let maxLen = 10;
+        for (const row of rows) {
+          const val = row[colIdx];
+          if (val !== undefined && val !== null) {
+            maxLen = Math.max(maxLen, String(val).length + 2);
+          }
+        }
+        return { wch: Math.min(48, maxLen) };
+      });
+
+      XLSX.utils.book_append_sheet(wb, ws, 'Extracted Data');
+      const outBuffer = XLSX.write(wb, { bookType: 'xlsx', type: 'array' }) as ArrayBuffer;
+      const xlsxBlob = new Blob([outBuffer], {
+        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      });
+      const previewText = rows
+        .slice(0, 15)
+        .map((r) => r.join(' | '))
+        .join('\n')
+        .slice(0, 600);
+
+      onProgress?.(100, 'Done');
+      return {
+        blob: xlsxBlob,
+        fileName: `${baseName}.xlsx`,
+        mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        pageCount,
+        previewText,
+      };
+    }
+
     const pagesLines = await extractPdfStructuredPages(primary, onProgress);
 
     if (targetFormat === 'txt') {
@@ -1178,6 +1412,139 @@ ${rendered}
         mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
       };
     }
+  }
+
+  // 6. Excel / CSV (.xlsx / .xls / .csv) -> PDF via xlsx + jspdf + jspdf-autotable
+  if (
+    (sourceFormat === 'xlsx' || sourceFormat === 'xls' || sourceFormat === 'csv') &&
+    targetFormat === 'pdf'
+  ) {
+    onProgress?.(20, 'Reading spreadsheet locally...');
+    let workbook: XLSX.WorkBook;
+    if (sourceFormat === 'csv') {
+      const text = await primary.text();
+      workbook = XLSX.read(text, { type: 'string' });
+    } else {
+      let rawBuf: ArrayBuffer | null = await primary.arrayBuffer();
+      workbook = XLSX.read(rawBuf, { type: 'array' });
+      rawBuf = null;
+    }
+
+    interface ParsedSheet {
+      name: string;
+      rows: string[][];
+      maxCols: number;
+    }
+
+    const parsedSheets: ParsedSheet[] = [];
+    for (const sheetName of workbook.SheetNames) {
+      const sheet = workbook.Sheets[sheetName];
+      if (!sheet) continue;
+      const rawRows = XLSX.utils.sheet_to_json<unknown[]>(sheet, {
+        header: 1,
+        defval: '',
+        blankrows: false,
+      });
+
+      const cleanedRows: string[][] = [];
+      let maxCols = 0;
+
+      for (const rawRow of rawRows) {
+        if (!Array.isArray(rawRow)) continue;
+        let lastNonEmpty = -1;
+        const strRow = rawRow.map((cell, idx) => {
+          const val = sanitizeWinAnsiText(String(cell ?? '').trim());
+          if (val.length > 0) lastNonEmpty = idx;
+          return val;
+        });
+        if (lastNonEmpty >= 0) {
+          maxCols = Math.max(maxCols, lastNonEmpty + 1);
+          cleanedRows.push(strRow);
+        }
+      }
+
+      if (cleanedRows.length > 0 && maxCols > 0) {
+        const normalizedRows = cleanedRows.map((row) =>
+          Array.from({ length: maxCols }, (_, i) => row[i] ?? '')
+        );
+        parsedSheets.push({ name: sheetName, rows: normalizedRows, maxCols });
+      }
+    }
+
+    if (parsedSheets.length === 0) {
+      throw new Error('This spreadsheet contains no readable rows or cells.');
+    }
+
+    onProgress?.(55, 'Rendering wrapped PDF tables...');
+    const firstOrientation = parsedSheets[0].maxCols > 6 ? 'landscape' : 'portrait';
+    const doc = new jsPDF({
+      orientation: firstOrientation,
+      unit: 'pt',
+      format: 'a4',
+    });
+
+    for (let s = 0; s < parsedSheets.length; s++) {
+      const sheet = parsedSheets[s];
+      const orientation = sheet.maxCols > 6 ? 'landscape' : 'portrait';
+      if (s > 0) {
+        doc.addPage('a4', orientation);
+      }
+
+      onProgress?.(
+        Math.round(55 + (s / parsedSheets.length) * 35),
+        `Formatting sheet "${sheet.name}"...`
+      );
+
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(12);
+      doc.setTextColor(15, 23, 42);
+      const sheetLabel =
+        parsedSheets.length > 1
+          ? `${sanitizeWinAnsiText(baseName)} -- ${sanitizeWinAnsiText(sheet.name)}`
+          : sanitizeWinAnsiText(baseName);
+      doc.text(sheetLabel, 32, 34);
+
+      const hasHeader = sheet.rows.length > 1;
+      autoTable(doc, {
+        startY: 46,
+        head: hasHeader ? [sheet.rows[0]] : undefined,
+        body: hasHeader ? sheet.rows.slice(1) : sheet.rows,
+        theme: 'grid',
+        styles: {
+          font: 'helvetica',
+          fontSize: sheet.maxCols > 8 ? 7.5 : 8.5,
+          cellPadding: 4.5,
+          overflow: 'linebreak',
+          valign: 'middle',
+          textColor: [15, 23, 42],
+          lineColor: [203, 213, 225],
+          lineWidth: 0.5,
+        },
+        headStyles: {
+          fillColor: [30, 41, 59],
+          textColor: [255, 255, 255],
+          fontStyle: 'bold',
+        },
+        alternateRowStyles: {
+          fillColor: [248, 250, 252],
+        },
+        margin: { top: 44, right: 32, bottom: 38, left: 32 },
+        rowPageBreak: 'avoid',
+      });
+      await yieldToMain();
+    }
+
+    onProgress?.(95, 'Saving PDF...');
+    const pdfArrayBuffer = doc.output('arraybuffer');
+    const pageCount = doc.getNumberOfPages();
+    const pdfBlob = new Blob([pdfArrayBuffer], { type: 'application/pdf' });
+    onProgress?.(100, 'Done');
+    return {
+      blob: pdfBlob,
+      fileName: `${baseName}.pdf`,
+      mimeType: 'application/pdf',
+      pageCount,
+    };
   }
 
   throw new Error(`Conversion from ${sourceFormat.toUpperCase()} to ${targetFormat.toUpperCase()} is not supported.`);

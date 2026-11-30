@@ -1,5 +1,15 @@
-export type SourceFormat = 'pdf' | 'docx' | 'md' | 'txt' | 'png' | 'jpg' | 'webp';
-export type TargetFormat = 'pdf' | 'png' | 'jpg' | 'txt' | 'md' | 'docx' | 'html';
+export type SourceFormat =
+  | 'pdf'
+  | 'docx'
+  | 'xlsx'
+  | 'xls'
+  | 'csv'
+  | 'md'
+  | 'txt'
+  | 'png'
+  | 'jpg'
+  | 'webp';
+export type TargetFormat = 'pdf' | 'png' | 'jpg' | 'txt' | 'md' | 'docx' | 'xlsx' | 'html';
 
 export interface FormatOption {
   id: SourceFormat | TargetFormat;
@@ -16,6 +26,24 @@ export const FORMAT_META: Record<SourceFormat | TargetFormat, FormatOption> = {
     extension: '.docx',
     accept: '.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   },
+  xlsx: {
+    id: 'xlsx',
+    label: 'Excel Workbook (.xlsx)',
+    extension: '.xlsx',
+    accept: '.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  },
+  xls: {
+    id: 'xls',
+    label: 'Excel 97-2003 (.xls)',
+    extension: '.xls',
+    accept: '.xls,application/vnd.ms-excel',
+  },
+  csv: {
+    id: 'csv',
+    label: 'CSV Spreadsheet (.csv)',
+    extension: '.csv',
+    accept: '.csv,text/csv',
+  },
   md: { id: 'md', label: 'Markdown (.md)', extension: '.md', accept: '.md,.markdown,text/markdown' },
   txt: { id: 'txt', label: 'Plain Text (.txt)', extension: '.txt', accept: '.txt,text/plain' },
   html: { id: 'html', label: 'HTML Web Page (.html)', extension: '.html', accept: '.html,text/html' },
@@ -25,11 +53,14 @@ export const FORMAT_META: Record<SourceFormat | TargetFormat, FormatOption> = {
 };
 
 export const CONVERSION_MATRIX: Record<SourceFormat, TargetFormat[]> = {
-  pdf: ['png', 'jpg', 'txt', 'md', 'docx'],
-  png: ['pdf'],
-  jpg: ['pdf'],
+  pdf: ['png', 'jpg', 'txt', 'md', 'docx', 'xlsx'],
+  png: ['pdf', 'jpg'],
+  jpg: ['pdf', 'png'],
   webp: ['pdf'],
   docx: ['pdf', 'html', 'txt', 'md'],
+  xlsx: ['pdf'],
+  xls: ['pdf'],
+  csv: ['pdf'],
   txt: ['pdf', 'docx'],
   md: ['pdf', 'docx', 'html'],
 };
@@ -46,6 +77,18 @@ export function detectSourceFormat(fileName: string, mimeType = ''): SourceForma
     mimeType === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
   ) {
     return 'docx';
+  }
+  if (
+    lower.endsWith('.xlsx') ||
+    mimeType === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+  ) {
+    return 'xlsx';
+  }
+  if (lower.endsWith('.xls') || mimeType === 'application/vnd.ms-excel') {
+    return 'xls';
+  }
+  if (lower.endsWith('.csv') || mimeType === 'text/csv') {
+    return 'csv';
   }
   if (lower.endsWith('.md') || lower.endsWith('.markdown') || mimeType === 'text/markdown') {
     return 'md';
@@ -346,4 +389,177 @@ export function formatPageImageFileName(
   }
   return `${baseName}-page-${String(pageNumber).padStart(3, '0')}.${ext}`;
 }
+
+export function formatConvertedImageFileName(
+  originalName: string,
+  ext: 'png' | 'jpg',
+  usedNames?: Set<string>
+): string {
+  const base = stripExtension(originalName) || 'image';
+  let candidate = `${base}.${ext}`;
+  if (!usedNames) {
+    return candidate;
+  }
+  let suffix = 2;
+  while (usedNames.has(candidate.toLowerCase())) {
+    candidate = `${base}-${suffix}.${ext}`;
+    suffix += 1;
+  }
+  usedNames.add(candidate.toLowerCase());
+  return candidate;
+}
+
+export function parseSpreadsheetCellValue(raw: string): string | number {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  if (/^-?(0|[1-9]\d*)(\.\d+)?$/.test(trimmed)) {
+    const parsed = Number(trimmed);
+    if (Number.isFinite(parsed) && Math.abs(parsed) <= Number.MAX_SAFE_INTEGER) {
+      return parsed;
+    }
+  }
+  return trimmed;
+}
+
+export function groupPdfTextItemsToTableRows(
+  items: TextItemCoord[]
+): (string | number)[][] {
+  const nonEmpty = items.filter((item) => item.str && item.str.trim().length > 0);
+  if (nonEmpty.length === 0) return [];
+
+  const sorted = [...nonEmpty].sort((a, b) => {
+    const yTol = Math.max(3, Math.min(a.height || 10, b.height || 10) * 0.45);
+    if (Math.abs(b.y - a.y) > yTol) {
+      return b.y - a.y;
+    }
+    return a.x - b.x;
+  });
+
+  interface RowBucket {
+    y: number;
+    height: number;
+    items: TextItemCoord[];
+  }
+
+  const rowBuckets: RowBucket[] = [];
+  for (const item of sorted) {
+    const last = rowBuckets[rowBuckets.length - 1];
+    const tol = Math.max(3, Math.max(item.height || 10, last?.height || 10) * 0.45);
+    if (last && Math.abs(item.y - last.y) <= tol) {
+      last.items.push(item);
+      last.y = (last.y + item.y) / 2;
+      last.height = Math.max(last.height, item.height || 10);
+    } else {
+      rowBuckets.push({
+        y: item.y,
+        height: item.height || 10,
+        items: [item],
+      });
+    }
+  }
+
+  interface CellSegment {
+    x: number;
+    endX: number;
+    text: string;
+  }
+
+  const rowSegments: CellSegment[][] = [];
+  const allXPositions: number[] = [];
+  let maxItemHeight = 10;
+
+  for (const bucket of rowBuckets) {
+    bucket.items.sort((a, b) => a.x - b.x);
+    maxItemHeight = Math.max(maxItemHeight, bucket.height);
+    const segments: CellSegment[] = [];
+
+    for (const part of bucket.items) {
+      const partText = part.str.replace(/\s+/g, ' ').trim();
+      if (!partText) continue;
+      const partWidth = Math.max(0, part.width || partText.length * 4);
+      const prev = segments[segments.length - 1];
+      const cellGapThreshold = Math.max(10, (part.height || 10) * 0.95);
+
+      if (prev && part.x - prev.endX <= cellGapThreshold) {
+        const needsSpace = part.x - prev.endX > Math.max(1.5, (part.height || 10) * 0.15);
+        prev.text = needsSpace ? `${prev.text} ${partText}` : `${prev.text}${partText}`;
+        prev.endX = Math.max(prev.endX, part.x + partWidth);
+      } else {
+        segments.push({
+          x: part.x,
+          endX: part.x + partWidth,
+          text: partText,
+        });
+        allXPositions.push(part.x);
+      }
+    }
+
+    if (segments.length > 0) {
+      rowSegments.push(segments);
+    }
+  }
+
+  if (rowSegments.length === 0) return [];
+
+  // Cluster segment X coordinates into shared column anchors
+  const sortedX = [...allXPositions].sort((a, b) => a - b);
+  const colTol = Math.max(14, maxItemHeight * 1.4);
+  const colClusters: { sum: number; count: number; anchor: number }[] = [];
+
+  for (const x of sortedX) {
+    const last = colClusters[colClusters.length - 1];
+    if (last && Math.abs(x - last.anchor) <= colTol) {
+      last.sum += x;
+      last.count += 1;
+      last.anchor = last.sum / last.count;
+    } else {
+      colClusters.push({ sum: x, count: 1, anchor: x });
+    }
+  }
+
+  const colAnchors = colClusters.map((c) => c.anchor);
+  const rows: (string | number)[][] = [];
+
+  for (const segments of rowSegments) {
+    const row: string[] = new Array(colAnchors.length).fill('');
+    let minAllowedCol = 0;
+
+    for (const seg of segments) {
+      let bestCol = minAllowedCol;
+      let bestDist = Infinity;
+
+      for (let c = minAllowedCol; c < colAnchors.length; c++) {
+        const dist = Math.abs(seg.x - colAnchors[c]);
+        if (dist < bestDist) {
+          bestDist = dist;
+          bestCol = c;
+        }
+      }
+
+      if (bestCol < colAnchors.length) {
+        if (!row[bestCol]) {
+          row[bestCol] = seg.text;
+          minAllowedCol = Math.min(colAnchors.length - 1, bestCol + 1);
+        } else {
+          // If at the rightmost anchor and multiple segments land here, join cleanly
+          row[bestCol] = `${row[bestCol]} ${seg.text}`.trim();
+        }
+      }
+    }
+
+    // Trim trailing empty cells per row
+    let lastNonEmpty = row.length - 1;
+    while (lastNonEmpty >= 0 && !row[lastNonEmpty]) {
+      lastNonEmpty -= 1;
+    }
+    if (lastNonEmpty >= 0) {
+      rows.push(
+        row.slice(0, lastNonEmpty + 1).map((cell) => parseSpreadsheetCellValue(cell))
+      );
+    }
+  }
+
+  return rows;
+}
+
 
