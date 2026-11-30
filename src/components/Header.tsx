@@ -1,0 +1,506 @@
+import React, { useState } from 'react';
+import {
+  Check,
+  Copy,
+  Download,
+  ExternalLink,
+  MonitorDown,
+  Moon,
+  Share2,
+  ShieldCheck,
+  Sun,
+  WifiOff,
+  X,
+} from 'lucide-react';
+import type { PWAInstallState } from '../hooks/usePWA';
+
+export type ActiveTool = 'home' | 'merge' | 'split' | 'compress' | 'convert';
+
+interface HeaderProps {
+  activeTool: ActiveTool;
+  onNavigate: (tool: ActiveTool) => void;
+  darkMode: boolean;
+  onToggleDarkMode: () => void;
+  offlineReady: boolean;
+  isOnline: boolean;
+  pwa: PWAInstallState;
+}
+
+const NAV_ITEMS: Array<{ id: ActiveTool; label: string }> = [
+  { id: 'home', label: 'All Tools' },
+  { id: 'merge', label: 'Merge' },
+  { id: 'split', label: 'Split' },
+  { id: 'compress', label: 'Compress' },
+  { id: 'convert', label: 'Convert' },
+];
+
+export const Header: React.FC<HeaderProps> = ({
+  activeTool,
+  onNavigate,
+  darkMode,
+  onToggleDarkMode,
+  offlineReady,
+  isOnline,
+  pwa,
+}) => {
+  const {
+    isInstallable,
+    isInstalled,
+    isIOS,
+    isInIframe,
+    sharedAppUrl,
+    standaloneInstallUrl,
+    install,
+  } = pwa;
+
+  const [copied, setCopied] = useState(false);
+  const [showInstallHelp, setShowInstallHelp] = useState(false);
+  const [showShareModal, setShowShareModal] = useState(false);
+
+  const copyLink = async (url: string) => {
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2400);
+    } catch {
+      // Clipboard API may be blocked in some contexts; the input stays selectable in modal
+    }
+  };
+
+  const handleInstallClick = async () => {
+    if (isInstallable && !isInIframe) {
+      await install();
+      return;
+    }
+    setShowInstallHelp(true);
+  };
+
+  const handleShareClick = async () => {
+    await copyLink(sharedAppUrl);
+    setShowShareModal(true);
+  };
+
+  const handleNativeShare = async () => {
+    if (!navigator.share) return;
+    try {
+      await navigator.share({
+        title: 'PDF Converter — 100% Offline Document Tool',
+        text: 'Convert, merge, split, and compress PDFs independently and locally in your browser.',
+        url: sharedAppUrl,
+      });
+    } catch {
+      // User dismissed native share sheet
+    }
+  };
+
+  return (
+    <>
+      <header className="sticky top-0 z-40 border-b border-slate-200 bg-white/95 backdrop-blur-sm dark:border-slate-800 dark:bg-[#0F1520]/95">
+        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-4 px-4 sm:px-6 lg:gap-8">
+          {/* Zone 1: Brand + Live Offline Readiness */}
+          <div className="flex items-center gap-3 shrink-0">
+            <button
+              type="button"
+              onClick={() => onNavigate('home')}
+              className="flex items-center gap-2.5 text-left whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500 rounded-lg py-1"
+            >
+              <svg
+                className="h-8 w-8 shrink-0"
+                viewBox="0 0 512 512"
+                aria-hidden="true"
+              >
+                <rect width="512" height="512" rx="112" fill="#E11D48" />
+                <path
+                  d="M164 116h128l84 84v196a24 24 0 0 1-24 24H164a24 24 0 0 1-24-24V140a24 24 0 0 1 24-24z"
+                  fill="#FFFFFF"
+                />
+                <path d="M292 116v60a24 24 0 0 0 24 24h60z" fill="#FDA4AF" />
+                <rect x="184" y="242" width="144" height="22" rx="11" fill="#E11D48" />
+                <rect x="184" y="286" width="112" height="22" rx="11" fill="#94A3B8" />
+                <rect x="184" y="330" width="84" height="22" rx="11" fill="#CBD5E1" />
+              </svg>
+              <span className="text-lg font-bold tracking-tight text-slate-900 dark:text-white">
+                PDF Converter
+              </span>
+            </button>
+
+            <span
+              data-testid="offline-badge"
+              className={`hidden sm:inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium whitespace-nowrap shrink-0 ${
+                !isOnline
+                  ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                  : offlineReady
+                    ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                    : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
+              }`}
+              title={
+                offlineReady
+                  ? 'All app assets and PDF workers are cached for offline use'
+                  : 'Caching app assets for offline use'
+              }
+            >
+              {!isOnline ? (
+                <>
+                  <WifiOff className="h-3.5 w-3.5" aria-hidden="true" />
+                  Offline Active
+                </>
+              ) : offlineReady ? (
+                <>
+                  <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                  Offline Ready
+                </>
+              ) : (
+                'Caching...'
+              )}
+            </span>
+          </div>
+
+          {/* Zone 2: Primary Tool Navigation */}
+          <nav
+            aria-label="Primary tools"
+            className="hidden md:flex items-center gap-6 text-sm font-medium"
+          >
+            {NAV_ITEMS.map((item) => {
+              const active = activeTool === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => onNavigate(item.id)}
+                  className={`relative py-1 whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500 rounded ${
+                    active
+                      ? 'text-rose-600 dark:text-rose-400 font-semibold'
+                      : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+                  }`}
+                >
+                  {item.label}
+                  {active && (
+                    <span className="absolute inset-x-0 -bottom-[19px] h-0.5 bg-rose-600 dark:bg-rose-400" />
+                  )}
+                </button>
+              );
+            })}
+          </nav>
+
+          {/* Zone 3: Share, Theme, Install App */}
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={handleShareClick}
+              aria-label="Share App HTTPS link"
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 transition-colors whitespace-nowrap shrink-0"
+            >
+              {copied ? (
+                <>
+                  <Check
+                    className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400"
+                    aria-hidden="true"
+                  />
+                  <span>Copied Link</span>
+                </>
+              ) : (
+                <>
+                  <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span className="hidden sm:inline">Share App</span>
+                </>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={onToggleDarkMode}
+              aria-label={darkMode ? 'Switch to light mode' : 'Switch to dark mode'}
+              className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 transition-colors shrink-0"
+            >
+              {darkMode ? (
+                <Sun className="h-4 w-4" aria-hidden="true" />
+              ) : (
+                <Moon className="h-4 w-4" aria-hidden="true" />
+              )}
+            </button>
+
+            {!isInstalled ? (
+              <button
+                type="button"
+                onClick={handleInstallClick}
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-rose-600 px-3.5 text-xs font-semibold text-white hover:bg-rose-700 transition-colors whitespace-nowrap shrink-0 shadow-xs"
+              >
+                <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Install App</span>
+              </button>
+            ) : (
+              <span className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 text-xs font-semibold text-emerald-700 dark:border-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-300 whitespace-nowrap shrink-0">
+                <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                Installed
+              </span>
+            )}
+          </div>
+        </div>
+
+        {/* Compact mobile tool navigation */}
+        <nav
+          aria-label="Mobile tools"
+          className="flex md:hidden items-center gap-1 overflow-x-auto border-t border-slate-100 px-3 py-1.5 dark:border-slate-800/80"
+        >
+          {NAV_ITEMS.map((item) => {
+            const active = activeTool === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => onNavigate(item.id)}
+                className={`rounded-md px-2.5 py-1 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+                  active
+                    ? 'bg-rose-50 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300'
+                    : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+                }`}
+              >
+                {item.label}
+              </button>
+            );
+          })}
+        </nav>
+      </header>
+
+      {/* Install App Modal: Standalone Tab Launch (inside iframe) or Browser Install Guide */}
+      {showInstallHelp && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="install-dialog-title"
+        >
+          <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex items-start justify-between gap-4">
+              <div className="flex items-center gap-3">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-rose-50 text-rose-600 dark:bg-rose-950/60 dark:text-rose-400">
+                  <MonitorDown className="h-5 w-5" aria-hidden="true" />
+                </div>
+                <div>
+                  <h2
+                    id="install-dialog-title"
+                    className="text-base font-bold text-slate-900 dark:text-white"
+                  >
+                    Install PDF Converter on Your Laptop
+                  </h2>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    {isInIframe
+                      ? 'Open in a standalone HTTPS tab to trigger desktop install'
+                      : 'Save as an independent offline desktop or mobile app'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowInstallHelp(false)}
+                aria-label="Close install dialog"
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {isInIframe ? (
+              <div className="mt-4 space-y-4 text-sm text-slate-600 dark:text-slate-300">
+                <p>
+                  Browsers block the native <strong>Install App</strong> dialog inside an embedded preview frame. Open PDF Converter in its own standalone browser tab to install it directly on your laptop:
+                </p>
+
+                <a
+                  href={standaloneInstallUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => setShowInstallHelp(false)}
+                  className="flex w-full items-center justify-center gap-2 rounded-lg bg-rose-600 px-4 py-3 text-sm font-semibold text-white hover:bg-rose-700 transition-colors shadow-xs"
+                >
+                  <ExternalLink className="h-4 w-4" aria-hidden="true" />
+                  Open Standalone Tab to Install
+                </a>
+
+                <div className="border-t border-slate-100 pt-3 dark:border-slate-800">
+                  <label
+                    htmlFor="install-share-url"
+                    className="block text-xs font-semibold text-slate-500 dark:text-slate-400"
+                  >
+                    Public HTTPS Link (Share or Open in Chrome / Edge)
+                  </label>
+                  <div className="mt-1.5 flex items-center gap-2">
+                    <input
+                      id="install-share-url"
+                      type="text"
+                      readOnly
+                      value={sharedAppUrl}
+                      onFocus={(e) => e.target.select()}
+                      className="h-9 min-w-0 flex-1 rounded-lg border border-slate-300 bg-slate-50 px-2.5 font-mono text-xs text-slate-800 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => copyLink(sharedAppUrl)}
+                      className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 shrink-0"
+                    >
+                      {copied ? (
+                        <>
+                          <Check className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
+                          Copied
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                          Copy
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="mt-4 space-y-3 text-sm text-slate-600 dark:text-slate-300">
+                {isIOS ? (
+                  <ol className="list-decimal space-y-2 pl-5">
+                    <li>
+                      Tap the <strong>Share</strong> button in the Safari toolbar.
+                    </li>
+                    <li>
+                      Scroll down and select <strong>Add to Home Screen</strong>.
+                    </li>
+                    <li>
+                      Open PDF Converter from your Home Screen anytime, even offline.
+                    </li>
+                  </ol>
+                ) : (
+                  <ol className="list-decimal space-y-2 pl-5">
+                    <li>
+                      Click the <strong>Install icon</strong> (monitor with a down arrow) on the right side of your browser&apos;s address bar.
+                    </li>
+                    <li>
+                      Or open the browser menu and select <strong>Save and share → Install PDF Converter</strong> (or <strong>Add to Apps</strong>).
+                    </li>
+                    <li>
+                      Once installed, PDF Converter opens in its own app window and runs 100% locally without Wi-Fi.
+                    </li>
+                  </ol>
+                )}
+              </div>
+            )}
+
+            <div className="mt-6 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setShowInstallHelp(false)}
+                className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800 dark:bg-white dark:text-slate-900 dark:hover:bg-slate-200"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Share App Public HTTPS Link Modal */}
+      {showShareModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="share-dialog-title"
+        >
+          <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex items-start justify-between gap-4">
+              <div className="flex items-center gap-3">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-emerald-600 dark:bg-emerald-950/60 dark:text-emerald-400">
+                  <Share2 className="h-5 w-5" aria-hidden="true" />
+                </div>
+                <div>
+                  <h2
+                    id="share-dialog-title"
+                    className="text-base font-bold text-slate-900 dark:text-white"
+                  >
+                    Share PDF Converter
+                  </h2>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Anyone with this HTTPS link can open and install the app offline
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowShareModal(false)}
+                aria-label="Close share dialog"
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mt-4">
+              <label
+                htmlFor="public-share-url"
+                className="block text-xs font-semibold text-slate-600 dark:text-slate-300"
+              >
+                Public Shared HTTPS URL
+              </label>
+              <div className="mt-1.5 flex items-center gap-2">
+                <input
+                  id="public-share-url"
+                  type="text"
+                  readOnly
+                  value={sharedAppUrl}
+                  onFocus={(e) => e.target.select()}
+                  className="h-10 min-w-0 flex-1 rounded-lg border border-slate-300 bg-slate-50 px-3 font-mono text-xs text-slate-800 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200"
+                />
+                <button
+                  type="button"
+                  onClick={() => copyLink(sharedAppUrl)}
+                  className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-rose-600 px-3.5 text-xs font-semibold text-white hover:bg-rose-700 transition-colors shrink-0"
+                >
+                  {copied ? (
+                    <>
+                      <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                      Copied
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                      Copy Link
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+
+            <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-4 dark:border-slate-800">
+              <a
+                href={sharedAppUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-rose-600 hover:text-rose-700 dark:text-rose-400"
+              >
+                <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                Open Shared App URL
+              </a>
+
+              <div className="flex items-center gap-2">
+                {typeof navigator !== 'undefined' && 'share' in navigator && (
+                  <button
+                    type="button"
+                    onClick={handleNativeShare}
+                    className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                  >
+                    System Share
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setShowShareModal(false)}
+                  className="rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-white dark:text-slate-900 dark:hover:bg-slate-200"
+                >
+                  Done
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
+  );
+};

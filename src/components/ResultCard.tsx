@@ -1,0 +1,244 @@
+import React, { useEffect, useMemo } from 'react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Download,
+  FileArchive,
+  RotateCcw,
+} from 'lucide-react';
+import { formatFileSize } from '../utils/formatters';
+import type { CompressionOutput, ConversionOutput } from '../utils/pdfEngine';
+
+interface ResultCardProps {
+  processing: boolean;
+  progress: number;
+  statusMessage: string;
+  error: string | null;
+  result: ConversionOutput | CompressionOutput | null;
+  onReset: () => void;
+}
+
+export const ResultCard: React.FC<ResultCardProps> = ({
+  processing,
+  progress,
+  statusMessage,
+  error,
+  result,
+  onReset,
+}) => {
+  const downloadUrl = useMemo(() => {
+    if (!result) return null;
+    return URL.createObjectURL(result.blob);
+  }, [result]);
+
+  useEffect(() => {
+    return () => {
+      if (downloadUrl) URL.revokeObjectURL(downloadUrl);
+    };
+  }, [downloadUrl]);
+
+  useEffect(() => {
+    return () => {
+      if (result?.previewImageUrls) {
+        result.previewImageUrls.forEach((url) => URL.revokeObjectURL(url));
+      }
+    };
+  }, [result]);
+
+  if (!processing && !error && !result) {
+    return null;
+  }
+
+  if (processing) {
+    return (
+      <div
+        className="rounded-xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-[#131A26]"
+        role="status"
+        aria-live="polite"
+      >
+        <div className="flex items-center justify-between text-sm font-medium text-slate-700 dark:text-slate-200">
+          <span>{statusMessage || 'Processing locally...'}</span>
+          <span className="font-mono tabular-nums text-rose-600 dark:text-rose-400">
+            {progress}%
+          </span>
+        </div>
+        <div className="mt-3 h-2.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+          <div
+            className="h-full rounded-full bg-rose-600 transition-all duration-150"
+            style={{ width: `${Math.max(4, progress)}%` }}
+          />
+        </div>
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div
+        role="alert"
+        className="rounded-xl border border-rose-200 bg-rose-50 p-6 dark:border-rose-900/80 dark:bg-rose-950/40"
+      >
+        <div className="flex items-start gap-3">
+          <AlertTriangle
+            className="mt-0.5 h-5 w-5 shrink-0 text-rose-600 dark:text-rose-400"
+            aria-hidden="true"
+          />
+          <div className="flex-1">
+            <h3 className="text-base font-bold text-rose-900 dark:text-rose-200">
+              Could not complete operation
+            </h3>
+            <p className="mt-1 text-sm text-rose-800 dark:text-rose-300">{error}</p>
+            <div className="mt-4">
+              <button
+                type="button"
+                onClick={onReset}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-rose-300 bg-white px-4 py-2 text-sm font-semibold text-rose-700 hover:bg-rose-50 dark:border-rose-800 dark:bg-slate-900 dark:text-rose-300 dark:hover:bg-slate-800 transition-colors"
+              >
+                <RotateCcw className="h-4 w-4" aria-hidden="true" />
+                Clear / Try Another File
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (!result || !downloadUrl) return null;
+
+  const isCompression = 'originalSize' in result;
+
+  return (
+    <div
+      data-testid="result-card"
+      className="rounded-xl border border-emerald-200 bg-white p-6 dark:border-emerald-900/70 dark:bg-[#131A26]"
+    >
+      <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+        <div className="flex min-w-0 flex-1 items-start gap-3">
+          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600 dark:bg-emerald-950/60 dark:text-emerald-400">
+            <CheckCircle2 className="h-6 w-6" aria-hidden="true" />
+          </div>
+          <div className="min-w-0">
+            <h3 className="text-base font-bold text-slate-900 dark:text-white">
+              Ready to Download
+            </h3>
+            <p className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-sm text-slate-600 dark:text-slate-300">
+              <span className="truncate max-w-xs sm:max-w-sm font-mono font-medium">
+                {result.fileName}
+              </span>
+              <span className="text-slate-400" aria-hidden="true">
+                ·
+              </span>
+              <span className="font-mono tabular-nums whitespace-nowrap">
+                {formatFileSize(result.blob.size)}
+              </span>
+              {result.pageCount ? (
+                <>
+                  <span className="text-slate-400" aria-hidden="true">
+                    ·
+                  </span>
+                  <span className="tabular-nums whitespace-nowrap">
+                    {result.pageCount} {result.pageCount === 1 ? 'page' : 'pages'}
+                  </span>
+                </>
+              ) : null}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <a
+            href={downloadUrl}
+            download={result.fileName}
+            className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700 transition-colors whitespace-nowrap shrink-0 shadow-xs"
+          >
+            {result.isZip ? (
+              <FileArchive className="h-4 w-4" aria-hidden="true" />
+            ) : (
+              <Download className="h-4 w-4" aria-hidden="true" />
+            )}
+            {result.isZip ? 'Download ZIP' : 'Download Result'}
+          </a>
+
+          <button
+            type="button"
+            onClick={onReset}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 transition-colors whitespace-nowrap shrink-0"
+          >
+            <RotateCcw className="h-4 w-4" aria-hidden="true" />
+            Clear / Convert Another File
+          </button>
+        </div>
+      </div>
+
+      {isCompression && (
+        <div className="mt-5 grid grid-cols-3 gap-4 border-t border-slate-100 pt-4 dark:border-slate-800">
+          <div>
+            <div className="text-xs text-slate-500 dark:text-slate-400">Original Size</div>
+            <div className="mt-0.5 font-mono text-base font-semibold tabular-nums text-slate-900 dark:text-white">
+              {formatFileSize(result.originalSize)}
+            </div>
+          </div>
+          <div>
+            <div className="text-xs text-slate-500 dark:text-slate-400">New Size</div>
+            <div className="mt-0.5 font-mono text-base font-semibold tabular-nums text-slate-900 dark:text-white">
+              {formatFileSize(result.compressedSize)}
+            </div>
+          </div>
+          <div>
+            <div className="text-xs text-slate-500 dark:text-slate-400">Space Saved</div>
+            <div
+              className={`mt-0.5 font-mono text-base font-bold tabular-nums ${
+                result.savedPercent > 0
+                  ? 'text-emerald-600 dark:text-emerald-400'
+                  : 'text-amber-600 dark:text-amber-400'
+              }`}
+            >
+              {result.savedPercent > 0
+                ? `${result.savedPercent}% (${formatFileSize(result.savedBytes)})`
+                : '0% (Already minimal)'}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {result.note && (
+        <p className="mt-3 text-xs text-amber-700 dark:text-amber-300">{result.note}</p>
+      )}
+
+      {result.previewText && (
+        <div className="mt-4 border-t border-slate-100 pt-4 dark:border-slate-800">
+          <div className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+            Extracted Output Preview
+          </div>
+          <pre className="mt-2 max-h-40 overflow-y-auto whitespace-pre-wrap rounded-lg bg-slate-50 p-3 font-mono text-xs text-slate-700 dark:bg-slate-900 dark:text-slate-300">
+            {result.previewText}
+            {result.previewText.length >= 600 ? '…' : ''}
+          </pre>
+        </div>
+      )}
+
+      {result.previewImageUrls && result.previewImageUrls.length > 0 && (
+        <div className="mt-4 border-t border-slate-100 pt-4 dark:border-slate-800">
+          <div className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+            Rendered Image Preview
+          </div>
+          <div className="mt-2 grid grid-cols-2 gap-3 sm:grid-cols-4">
+            {result.previewImageUrls.map((url, idx) => (
+              <div
+                key={url}
+                className="overflow-hidden rounded-lg border border-slate-200 bg-slate-50 dark:border-slate-700 dark:bg-slate-900"
+              >
+                <img
+                  src={url}
+                  alt={`Rendered page ${idx + 1}`}
+                  className="h-32 w-full object-contain"
+                />
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

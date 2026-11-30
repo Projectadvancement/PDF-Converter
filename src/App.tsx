@@ -1,0 +1,128 @@
+import { useEffect, useState } from 'react';
+import { Download, X } from 'lucide-react';
+import { CompressTool } from './components/CompressTool';
+import { ConverterTool } from './components/ConverterTool';
+import { type ActiveTool, Header } from './components/Header';
+import { HomeGrid } from './components/HomeGrid';
+import { MergeTool } from './components/MergeTool';
+import { SplitTool } from './components/SplitTool';
+import { useOfflineStatus, usePWAInstall } from './hooks/usePWA';
+import type { SourceFormat, TargetFormat } from './utils/formatters';
+
+export default function App() {
+  const [activeTool, setActiveTool] = useState<ActiveTool>('home');
+  const [convertPreset, setConvertPreset] = useState<{
+    from: SourceFormat;
+    to: TargetFormat;
+  }>({ from: 'pdf', to: 'png' });
+
+  const [darkMode, setDarkMode] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const saved = window.localStorage.getItem('pdfconverter-theme');
+    if (saved === 'dark') return true;
+    if (saved === 'light') return false;
+    return window.matchMedia('(prefers-color-scheme: dark)').matches;
+  });
+
+  const { offlineReady, isOnline } = useOfflineStatus();
+  const pwa = usePWAInstall();
+
+  useEffect(() => {
+    const root = document.documentElement;
+    if (darkMode) {
+      root.classList.add('dark');
+      window.localStorage.setItem('pdfconverter-theme', 'dark');
+    } else {
+      root.classList.remove('dark');
+      window.localStorage.setItem('pdfconverter-theme', 'light');
+    }
+  }, [darkMode]);
+
+  const handleSelectTool = (
+    tool: ActiveTool,
+    preset?: { from: SourceFormat; to: TargetFormat }
+  ) => {
+    if (preset) {
+      setConvertPreset(preset);
+    }
+    setActiveTool(tool);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  return (
+    <div className="flex min-h-screen flex-col bg-slate-50 text-slate-900 dark:bg-[#0B0F17] dark:text-slate-100">
+      <Header
+        activeTool={activeTool}
+        onNavigate={(tool) => handleSelectTool(tool)}
+        darkMode={darkMode}
+        onToggleDarkMode={() => setDarkMode((prev) => !prev)}
+        offlineReady={offlineReady}
+        isOnline={isOnline}
+        pwa={pwa}
+      />
+
+      {/* Focused 1-click native install banner when opened in a standalone tab via ?install=1 */}
+      {pwa.installIntent && !pwa.isInstalled && !pwa.isInIframe && (
+        <div
+          data-testid="standalone-install-banner"
+          className="border-b border-rose-200 bg-rose-50 px-4 py-3 dark:border-rose-900/60 dark:bg-rose-950/30"
+        >
+          <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3">
+            <div className="text-sm text-rose-950 dark:text-rose-100">
+              {pwa.isInstallable ? (
+                <span>
+                  <strong>Ready to install on your laptop:</strong> Click the button to add PDF Converter as an independent offline desktop app.
+                </span>
+              ) : (
+                <span>
+                  <strong>Standalone tab opened:</strong> Use the <strong>Install icon</strong> in your browser&apos;s address bar (or menu → <strong>Save and share → Install PDF Converter</strong>).
+                </span>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              {pwa.isInstallable && (
+                <button
+                  type="button"
+                  onClick={() => void pwa.install()}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-700 transition-colors shadow-xs"
+                >
+                  <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                  Install PDF Converter Now
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={pwa.dismissInstallIntent}
+                aria-label="Dismiss install banner"
+                className="rounded-lg p-1.5 text-rose-700 hover:bg-rose-100 dark:text-rose-300 dark:hover:bg-rose-900/50"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <div className="flex-1">
+        {activeTool === 'home' && <HomeGrid onSelectTool={handleSelectTool} />}
+        {activeTool === 'merge' && <MergeTool onBack={() => handleSelectTool('home')} />}
+        {activeTool === 'split' && <SplitTool onBack={() => handleSelectTool('home')} />}
+        {activeTool === 'compress' && (
+          <CompressTool onBack={() => handleSelectTool('home')} />
+        )}
+        {activeTool === 'convert' && (
+          <ConverterTool
+            initialFrom={convertPreset.from}
+            initialTo={convertPreset.to}
+            onBack={() => handleSelectTool('home')}
+          />
+        )}
+      </div>
+
+      <footer className="border-t border-slate-200 bg-white py-5 text-center text-xs text-slate-500 dark:border-slate-800 dark:bg-[#0F1520] dark:text-slate-400">
+        PDF Converter · 100% client-side PDF &amp; document tools · Runs independently and locally in your browser
+      </footer>
+    </div>
+  );
+}

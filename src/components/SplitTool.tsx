@@ -1,0 +1,379 @@
+import React, { useState } from 'react';
+import { Check, RotateCw, Scissors, Trash2 } from 'lucide-react';
+import { formatFileSize, parsePageRanges } from '../utils/formatters';
+import {
+  type ConversionOutput,
+  type PageThumbnail,
+  renderPdfThumbnails,
+  splitOrModifyPdf,
+} from '../utils/pdfEngine';
+import { createSamplePdf } from '../utils/sampleGenerator';
+import { DropZone } from './DropZone';
+import { ResultCard } from './ResultCard';
+import { StepHeader } from './StepHeader';
+
+interface SplitToolProps {
+  onBack: () => void;
+}
+
+export const SplitTool: React.FC<SplitToolProps> = ({ onBack }) => {
+  const [file, setFile] = useState<File | null>(null);
+  const [thumbnails, setThumbnails] = useState<PageThumbnail[]>([]);
+  const [loadingThumbs, setLoadingThumbs] = useState(false);
+  const [thumbProgress, setThumbProgress] = useState(0);
+  const [selectedPages, setSelectedPages] = useState<number[]>([]);
+  const [rotations, setRotations] = useState<Record<number, number>>({});
+  const [rangeInput, setRangeInput] = useState('');
+  const [rangeError, setRangeError] = useState<string | null>(null);
+  const [outputMode, setOutputMode] = useState<'extract-single' | 'split-zip'>('extract-single');
+
+  const [processing, setProcessing] = useState(false);
+  const [progress, setProgress] = useState(0);
+  const [statusMsg, setStatusMsg] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [result, setResult] = useState<ConversionOutput | null>(null);
+
+  const loadPdf = async (files: File[]) => {
+    const picked = files[0];
+    if (!picked) return;
+    if (picked.type !== 'application/pdf' && !picked.name.toLowerCase().endsWith('.pdf')) {
+      setError('Please choose a valid PDF (.pdf) file.');
+      return;
+    }
+
+    setFile(picked);
+    setThumbnails([]);
+    setSelectedPages([]);
+    setRotations({});
+    setRangeInput('');
+    setRangeError(null);
+    setError(null);
+    setResult(null);
+    setLoadingThumbs(true);
+    setThumbProgress(0);
+
+    try {
+      const thumbs = await renderPdfThumbnails(picked, (pct, thumb, total) => {
+        setThumbProgress(pct);
+        setThumbnails((prev) => [...prev, thumb]);
+        if (thumb.pageNumber === total) {
+          const all = Array.from({ length: total }, (_, i) => i + 1);
+          setSelectedPages(all);
+          setRangeInput(total > 1 ? `1-${total}` : '1');
+        }
+      });
+      if (thumbs.length > 0 && selectedPages.length === 0) {
+        const all = thumbs.map((t) => t.pageNumber);
+        setSelectedPages(all);
+        setRangeInput(thumbs.length > 1 ? `1-${thumbs.length}` : '1');
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to read PDF pages.');
+    } finally {
+      setLoadingThumbs(false);
+    }
+  };
+
+  const handleLoadSample = async () => {
+    const sample = await createSamplePdf('Sample Multi-Page Report', 4);
+    await loadPdf([sample]);
+  };
+
+  const togglePage = (pageNum: number) => {
+    setRangeError(null);
+    setResult(null);
+    setSelectedPages((prev) => {
+      const exists = prev.includes(pageNum);
+      const next = exists ? prev.filter((p) => p !== pageNum) : [...prev, pageNum].sort((a, b) => a - b);
+      setRangeInput(next.join(', '));
+      return next;
+    });
+  };
+
+  const rotatePage = (pageNum: number) => {
+    setResult(null);
+    setRotations((prev) => ({
+      ...prev,
+      [pageNum]: ((prev[pageNum] ?? 0) + 90) % 360,
+    }));
+  };
+
+  const applyRange = () => {
+    if (thumbnails.length === 0) return;
+    const parsed = parsePageRanges(rangeInput, thumbnails.length);
+    if (parsed.error) {
+      setRangeError(parsed.error);
+      return;
+    }
+    setRangeError(null);
+    setResult(null);
+    setSelectedPages(parsed.pages);
+  };
+
+  const handleExport = async () => {
+    if (!file) return;
+    setProcessing(true);
+    setProgress(10);
+    setStatusMsg('Preparing pages...');
+    setError(null);
+    setResult(null);
+
+    try {
+      const out = await splitOrModifyPdf(
+        file,
+        {
+          selectedPages,
+          rotations,
+          mode: outputMode,
+        },
+        (pct, msg) => {
+          setProgress(pct);
+          setStatusMsg(msg);
+        }
+      );
+      setResult(out);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to split PDF.');
+    } finally {
+      setProcessing(false);
+    }
+  };
+
+  const handleReset = () => {
+    setFile(null);
+    setThumbnails([]);
+    setSelectedPages([]);
+    setRotations({});
+    setRangeInput('');
+    setRangeError(null);
+    setError(null);
+    setResult(null);
+    setProgress(0);
+    setStatusMsg('');
+  };
+
+  const currentStep: 1 | 2 | 3 = result ? 3 : file ? 2 : 1;
+
+  return (
+    <section className="mx-auto max-w-5xl px-4 py-8 sm:px-6">
+      <StepHeader
+        title="Split, Rotate & Delete PDF Pages"
+        description="Click page thumbnails to keep or exclude them, rotate pages, or enter ranges like 1-3, 5."
+        currentStep={currentStep}
+        step2Label="Select & Rotate Pages"
+        onBack={onBack}
+      />
+
+      <div className="space-y-6">
+        {!file ? (
+          <DropZone
+            accept=".pdf,application/pdf"
+            title="Drop a PDF to split or organize pages"
+            subtitle="Visual page thumbnails let you extract ranges, delete unwanted pages, or rotate pages"
+            onFilesSelected={loadPdf}
+            sampleLabel="Try with 4-Page Sample PDF"
+            onUseSample={handleLoadSample}
+          />
+        ) : (
+          <div className="rounded-xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-[#131A26]">
+            {/* File & Range Toolbar */}
+            <div className="flex flex-col gap-4 border-b border-slate-100 pb-5 dark:border-slate-800 lg:flex-row lg:items-end lg:justify-between">
+              <div>
+                <div className="text-sm font-bold text-slate-900 dark:text-white">{file.name}</div>
+                <div className="mt-0.5 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                  {formatFileSize(file.size)}
+                  <span className="mx-1.5" aria-hidden="true">
+                    ·
+                  </span>
+                  {selectedPages.length} of {thumbnails.length} pages selected
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-end gap-3">
+                <div>
+                  <label
+                    htmlFor="page-range-input"
+                    className="block text-xs font-semibold text-slate-600 dark:text-slate-300"
+                  >
+                    Page Range (e.g. 1-3, 5)
+                  </label>
+                  <div className="mt-1 flex items-center gap-2">
+                    <input
+                      id="page-range-input"
+                      type="text"
+                      value={rangeInput}
+                      onChange={(e) => setRangeInput(e.target.value)}
+                      placeholder="1-3, 5"
+                      className="h-9 w-44 rounded-lg border border-slate-300 bg-white px-3 font-mono text-xs text-slate-900 focus:border-rose-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                    />
+                    <button
+                      type="button"
+                      onClick={applyRange}
+                      className="h-9 rounded-lg border border-slate-200 bg-slate-50 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                    >
+                      Apply Range
+                    </button>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    const all = thumbnails.map((t) => t.pageNumber);
+                    setSelectedPages(all);
+                    setRangeInput(all.length > 1 ? `1-${all.length}` : '1');
+                    setRangeError(null);
+                  }}
+                  className="h-9 rounded-lg px-2.5 text-xs font-medium text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+                >
+                  Select All
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedPages([]);
+                    setRangeInput('');
+                    setRangeError(null);
+                  }}
+                  className="h-9 rounded-lg px-2.5 text-xs font-medium text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+                >
+                  Deselect All
+                </button>
+                <button
+                  type="button"
+                  onClick={handleReset}
+                  className="h-9 rounded-lg px-2.5 text-xs font-medium text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/40"
+                >
+                  Change File
+                </button>
+              </div>
+            </div>
+
+            {rangeError && (
+              <p className="mt-3 text-xs font-medium text-rose-600 dark:text-rose-400" role="alert">
+                {rangeError}
+              </p>
+            )}
+
+            {loadingThumbs && (
+              <div className="mt-4 flex items-center justify-between rounded-lg bg-slate-50 px-4 py-2.5 text-xs text-slate-600 dark:bg-slate-900 dark:text-slate-300">
+                <span>Rendering page thumbnails locally...</span>
+                <span className="font-mono tabular-nums">{thumbProgress}%</span>
+              </div>
+            )}
+
+            {/* Visual Page Thumbnails Grid */}
+            <div className="mt-5 grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4">
+              {thumbnails.map((thumb) => {
+                const isSelected = selectedPages.includes(thumb.pageNumber);
+                const rotation = rotations[thumb.pageNumber] ?? 0;
+
+                return (
+                  <div
+                    key={thumb.pageNumber}
+                    className={`rounded-xl border p-2.5 transition-colors ${
+                      isSelected
+                        ? 'border-rose-500 bg-rose-50/40 dark:border-rose-500 dark:bg-rose-950/20'
+                        : 'border-slate-200 bg-slate-50/60 opacity-65 dark:border-slate-800 dark:bg-slate-900/50'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => togglePage(thumb.pageNumber)}
+                      aria-pressed={isSelected}
+                      aria-label={`Page ${thumb.pageNumber}: ${isSelected ? 'Included' : 'Excluded'}. Click to toggle.`}
+                      className="relative flex h-44 w-full items-center justify-center overflow-hidden rounded-lg bg-white p-2 dark:bg-slate-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
+                    >
+                      <img
+                        src={thumb.dataUrl}
+                        alt={`Page ${thumb.pageNumber} preview`}
+                        style={{ transform: `rotate(${rotation}deg)` }}
+                        className="max-h-full max-w-full object-contain shadow-xs transition-transform duration-150"
+                      />
+                      <span
+                        className={`absolute top-2 right-2 flex h-6 w-6 items-center justify-center rounded-full text-xs font-bold ${
+                          isSelected
+                            ? 'bg-rose-600 text-white'
+                            : 'bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-400'
+                        }`}
+                      >
+                        {isSelected ? <Check className="h-3.5 w-3.5" /> : <Trash2 className="h-3 w-3" />}
+                      </span>
+                    </button>
+
+                    <div className="mt-2 flex items-center justify-between px-1">
+                      <span className="text-xs font-semibold tabular-nums text-slate-700 dark:text-slate-200">
+                        Page {thumb.pageNumber}
+                        {rotation > 0 ? ` (${rotation}°)` : ''}
+                      </span>
+
+                      <button
+                        type="button"
+                        onClick={() => rotatePage(thumb.pageNumber)}
+                        aria-label={`Rotate page ${thumb.pageNumber} 90 degrees`}
+                        title="Rotate 90° clockwise"
+                        className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-slate-600 hover:bg-slate-200/70 dark:text-slate-300 dark:hover:bg-slate-800"
+                      >
+                        <RotateCw className="h-3.5 w-3.5" aria-hidden="true" />
+                        Rotate
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Output Options & Export Action */}
+            <div className="mt-6 flex flex-col gap-4 border-t border-slate-100 pt-5 dark:border-slate-800 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-1 dark:bg-slate-900">
+                <button
+                  type="button"
+                  onClick={() => setOutputMode('extract-single')}
+                  className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                    outputMode === 'extract-single'
+                      ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white'
+                      : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+                  }`}
+                >
+                  Save as 1 PDF
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setOutputMode('split-zip')}
+                  className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                    outputMode === 'split-zip'
+                      ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white'
+                      : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+                  }`}
+                >
+                  Separate PDFs (ZIP)
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={handleExport}
+                disabled={selectedPages.length === 0 || processing}
+                className="inline-flex items-center justify-center gap-2 rounded-lg bg-rose-600 px-6 py-3 text-sm font-semibold text-white hover:bg-rose-700 disabled:cursor-not-allowed disabled:opacity-50 transition-colors shadow-xs"
+              >
+                <Scissors className="h-4 w-4" aria-hidden="true" />
+                {outputMode === 'split-zip' && selectedPages.length > 1
+                  ? `Split ${selectedPages.length} Pages (ZIP)`
+                  : `Extract ${selectedPages.length} Selected ${selectedPages.length === 1 ? 'Page' : 'Pages'}`}
+              </button>
+            </div>
+          </div>
+        )}
+
+        <ResultCard
+          processing={processing}
+          progress={progress}
+          statusMessage={statusMsg}
+          error={error}
+          result={result}
+          onReset={handleReset}
+        />
+      </div>
+    </section>
+  );
+};

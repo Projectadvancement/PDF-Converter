@@ -1,0 +1,8 @@
+{
+  "name": "PDF Converter",
+  "description": "100% offline PDF & document converter. Merge, split, compress, and convert PDFs, Word docs, Markdown, and images privately in your browser.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
