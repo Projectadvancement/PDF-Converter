@@ -12,9 +12,12 @@ import {
   blocksToMarkdown,
   type DevicePerformance,
   type DocBlock,
+  type DocumentQualityTier,
+  type DocumentTierProfile,
   emuToPdfPoints,
   formatConvertedImageFileName,
   formatPageImageFileName,
+  getDocumentTierProfile,
   getPdfImageRenderScale,
   groupPdfTextItemsToLines,
   groupPdfTextItemsToTableRows,
@@ -87,6 +90,15 @@ export interface ConvertOptions {
   imageQuality?: number;
   performanceMode?: DevicePerformance;
   imageOutputMode?: ImageOutputMode;
+  documentTier?: DocumentQualityTier;
+}
+
+function escapeHtmlText(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
 }
 
 function yieldToMain(): Promise<void> {
@@ -426,10 +438,12 @@ export async function compressPdfFile(
 
 async function extractPdfStructuredPages(
   file: File,
-  onProgress?: (pct: number, msg: string) => void
+  onProgress?: (pct: number, msg: string) => void,
+  profile: DocumentTierProfile = getDocumentTierProfile('standard')
 ): Promise<string[][]> {
-  const buf = await file.arrayBuffer();
+  let buf: ArrayBuffer | null = await file.arrayBuffer();
   const pdfDoc = await loadPdfJsDocument(buf);
+  buf = null;
   const total = pdfDoc.numPages;
   const pagesLines: string[][] = [];
   let totalCharCount = 0;
@@ -458,6 +472,9 @@ async function extractPdfStructuredPages(
       }
       pagesLines.push(lines);
       page.cleanup();
+      if (profile.aggressiveCleanup) {
+        await pdfDoc.cleanup();
+      }
       await yieldToMain();
     }
   } finally {
@@ -475,10 +492,12 @@ async function extractPdfStructuredPages(
 
 async function extractPdfTableRows(
   file: File,
-  onProgress?: (pct: number, msg: string) => void
+  onProgress?: (pct: number, msg: string) => void,
+  profile: DocumentTierProfile = getDocumentTierProfile('standard')
 ): Promise<{ rows: (string | number)[][]; pageCount: number }> {
-  const buf = await file.arrayBuffer();
+  let buf: ArrayBuffer | null = await file.arrayBuffer();
   const pdfDoc = await loadPdfJsDocument(buf);
+  buf = null;
   const total = pdfDoc.numPages;
   const allRows: (string | number)[][] = [];
   let totalCharCount = 0;
@@ -521,6 +540,9 @@ async function extractPdfTableRows(
         allRows.push(row);
       }
       page.cleanup();
+      if (profile.aggressiveCleanup) {
+        await pdfDoc.cleanup();
+      }
       await yieldToMain();
     }
   } finally {
@@ -539,7 +561,8 @@ async function extractPdfTableRows(
 async function renderBlocksToPdfBlob(
   blocks: DocBlock[],
   title: string,
-  onProgress?: (pct: number, msg: string) => void
+  onProgress?: (pct: number, msg: string) => void,
+  profile: DocumentTierProfile = getDocumentTierProfile('standard')
 ): Promise<{ blob: Blob; pageCount: number }> {
   const pdfDoc = await PDFDocument.create();
   if (title) pdfDoc.setTitle(sanitizeWinAnsiText(title));
@@ -548,10 +571,11 @@ async function renderBlocksToPdfBlob(
   const monoFont = await pdfDoc.embedFont(StandardFonts.Courier);
 
   const [pageW, pageH] = PageSizes.A4;
-  const marginX = 54;
-  const marginTop = 58;
-  const marginBottom = 56;
+  const marginX = profile.pdfMarginPt;
+  const marginTop = profile.pdfMarginPt + 4;
+  const marginBottom = profile.pdfMarginPt + 2;
   const maxWidth = pageW - marginX * 2;
+  const lhScale = profile.pdfLineHeightScale;
 
   let page = pdfDoc.addPage(PageSizes.A4);
   let y = pageH - marginTop;
@@ -609,8 +633,8 @@ async function renderBlocksToPdfBlob(
     }
 
     if (block.type === 'h1') {
-      const size = 20;
-      const lineHeight = 27;
+      const size = profile.tier === 'ultra' ? 21 : 20;
+      const lineHeight = 27 * lhScale;
       const lines = wrapText(block.text, boldFont, size, maxWidth);
       y -= 6;
       for (const line of lines) {
@@ -626,8 +650,8 @@ async function renderBlocksToPdfBlob(
       }
       y -= 6;
     } else if (block.type === 'h2') {
-      const size = 15;
-      const lineHeight = 21;
+      const size = profile.tier === 'ultra' ? 15.5 : 15;
+      const lineHeight = 21 * lhScale;
       const lines = wrapText(block.text, boldFont, size, maxWidth);
       y -= 5;
       for (const line of lines) {
@@ -644,7 +668,7 @@ async function renderBlocksToPdfBlob(
       y -= 4;
     } else if (block.type === 'h3') {
       const size = 12.5;
-      const lineHeight = 18;
+      const lineHeight = 18 * lhScale;
       const lines = wrapText(block.text, boldFont, size, maxWidth);
       y -= 3;
       for (const line of lines) {
@@ -660,8 +684,8 @@ async function renderBlocksToPdfBlob(
       }
       y -= 3;
     } else if (block.type === 'li') {
-      const size = 11;
-      const lineHeight = 16.5;
+      const size = profile.tier === 'eco' ? 10.5 : 11;
+      const lineHeight = 16.5 * lhScale;
       const indent = 14;
       const lines = wrapText(block.text, regularFont, size, maxWidth - indent);
       lines.forEach((line, idx) => {
@@ -672,7 +696,7 @@ async function renderBlocksToPdfBlob(
             y,
             size,
             font: boldFont,
-            color: rgb(0.88, 0.11, 0.28),
+            color: profile.skipGraphics ? rgb(0.16, 0.2, 0.25) : rgb(0.88, 0.11, 0.28),
           });
         }
         page.drawText(line, {
@@ -687,7 +711,7 @@ async function renderBlocksToPdfBlob(
       y -= 3;
     } else if (block.type === 'code') {
       const size = 9.5;
-      const lineHeight = 14;
+      const lineHeight = 14 * lhScale;
       const codeLines = block.text.split('\n');
       for (const rawLine of codeLines) {
         const wrapped = wrapText(rawLine || ' ', monoFont, size, maxWidth - 16);
@@ -706,8 +730,8 @@ async function renderBlocksToPdfBlob(
       }
       y -= 6;
     } else {
-      const size = 11;
-      const lineHeight = 16.5;
+      const size = profile.tier === 'eco' ? 10.5 : 11;
+      const lineHeight = 16.5 * lhScale;
       const lines = wrapText(block.text, regularFont, size, maxWidth);
       for (const line of lines) {
         ensureSpace(lineHeight);
@@ -724,8 +748,24 @@ async function renderBlocksToPdfBlob(
     }
   }
 
+  if (profile.tier === 'pro' || profile.tier === 'ultra') {
+    const pages = pdfDoc.getPages();
+    const totalPages = pages.length;
+    for (let p = 0; p < totalPages; p++) {
+      const footerText = `Page ${p + 1} of ${totalPages}`;
+      const footerW = regularFont.widthOfTextAtSize(footerText, 8.5);
+      pages[p].drawText(footerText, {
+        x: (pageW - footerW) / 2,
+        y: Math.max(20, marginBottom * 0.45),
+        size: 8.5,
+        font: regularFont,
+        color: rgb(0.45, 0.5, 0.58),
+      });
+    }
+  }
+
   onProgress?.(94, 'Finalizing PDF...');
-  const bytes = await pdfDoc.save({ useObjectStreams: true });
+  const bytes = await pdfDoc.save({ useObjectStreams: profile.useObjectStreams });
   return {
     blob: new Blob([bytes.buffer as ArrayBuffer], { type: 'application/pdf' }),
     pageCount: pdfDoc.getPageCount(),
@@ -773,44 +813,53 @@ function plainTextToBlocks(txt: string): DocBlock[] {
   return blocks;
 }
 
-async function blocksToDocxBlob(blocks: DocBlock[]): Promise<Blob> {
+async function blocksToDocxBlob(
+  blocks: DocBlock[],
+  profile: DocumentTierProfile = getDocumentTierProfile('standard')
+): Promise<Blob> {
+  const isEco = profile.tier === 'eco';
+  const isUltra = profile.tier === 'ultra';
+  const isProOrUltra = profile.tier === 'pro' || isUltra;
+  const lineSpacing = isEco ? 240 : isUltra ? 300 : isProOrUltra ? 276 : undefined;
+  const pageMargin = isEco ? 1080 : isUltra ? 1620 : 1440;
+
   const children = blocks.map((block) => {
     if (block.type === 'h1') {
       return new Paragraph({
-        heading: HeadingLevel.HEADING_1,
-        spacing: { before: 240, after: 120 },
-        children: [new TextRun({ text: block.text, bold: true, size: 32 })],
+        heading: isEco ? undefined : HeadingLevel.HEADING_1,
+        spacing: { before: isEco ? 120 : 240, after: isEco ? 60 : 120 },
+        children: [new TextRun({ text: block.text, bold: true, size: isUltra ? 34 : 32 })],
       });
     }
     if (block.type === 'h2') {
       return new Paragraph({
-        heading: HeadingLevel.HEADING_2,
-        spacing: { before: 200, after: 100 },
-        children: [new TextRun({ text: block.text, bold: true, size: 26 })],
+        heading: isEco ? undefined : HeadingLevel.HEADING_2,
+        spacing: { before: isEco ? 100 : 200, after: isEco ? 50 : 100 },
+        children: [new TextRun({ text: block.text, bold: true, size: isUltra ? 28 : 26 })],
       });
     }
     if (block.type === 'h3') {
       return new Paragraph({
-        heading: HeadingLevel.HEADING_3,
-        spacing: { before: 160, after: 80 },
+        heading: isEco ? undefined : HeadingLevel.HEADING_3,
+        spacing: { before: isEco ? 80 : 160, after: isEco ? 40 : 80 },
         children: [new TextRun({ text: block.text, bold: true, size: 22 })],
       });
     }
     if (block.type === 'li') {
       return new Paragraph({
-        bullet: { level: 0 },
-        spacing: { after: 80 },
-        children: [new TextRun({ text: block.text, size: 22 })],
+        bullet: isEco ? undefined : { level: 0 },
+        spacing: { after: isEco ? 40 : 80, ...(lineSpacing ? { line: lineSpacing } : {}) },
+        children: [new TextRun({ text: isEco ? `- ${block.text}` : block.text, size: 22 })],
       });
     }
     if (block.type === 'code') {
       return new Paragraph({
-        spacing: { before: 100, after: 120 },
+        spacing: { before: isEco ? 60 : 100, after: isEco ? 60 : 120 },
         children: [new TextRun({ text: block.text, font: 'Courier New', size: 20 })],
       });
     }
     return new Paragraph({
-      spacing: { after: 140 },
+      spacing: { after: isEco ? 80 : 140, ...(lineSpacing ? { line: lineSpacing } : {}) },
       children: [new TextRun({ text: block.text, size: 22 })],
     });
   });
@@ -818,6 +867,16 @@ async function blocksToDocxBlob(blocks: DocBlock[]): Promise<Blob> {
   const doc = new Document({
     sections: [
       {
+        properties: {
+          page: {
+            margin: {
+              top: pageMargin,
+              right: pageMargin,
+              bottom: pageMargin,
+              left: pageMargin,
+            },
+          },
+        },
         children:
           children.length > 0
             ? children
@@ -829,7 +888,8 @@ async function blocksToDocxBlob(blocks: DocBlock[]): Promise<Blob> {
 }
 
 async function imageFileToCompatibleBytes(
-  file: File
+  file: File,
+  profile: DocumentTierProfile = getDocumentTierProfile('standard')
 ): Promise<{ type: 'png' | 'jpg'; bytes: ArrayBuffer; width: number; height: number }> {
   const url = URL.createObjectURL(file);
   try {
@@ -840,9 +900,27 @@ async function imageFileToCompatibleBytes(
       el.src = url;
     });
 
-    const width = img.naturalWidth || img.width;
-    const height = img.naturalHeight || img.height;
+    const width = Math.max(1, img.naturalWidth || img.width);
+    const height = Math.max(1, img.naturalHeight || img.height);
     const lower = file.name.toLowerCase();
+
+    if (profile.tier === 'eco') {
+      const maxDim = 1600;
+      const shrinkRatio = Math.min(1, maxDim / Math.max(width, height));
+      const targetW = Math.max(1, Math.round(width * shrinkRatio));
+      const targetH = Math.max(1, Math.round(height * shrinkRatio));
+      const canvas = document.createElement('canvas');
+      canvas.width = targetW;
+      canvas.height = targetH;
+      const ctx = canvas.getContext('2d', { alpha: false });
+      if (!ctx) throw new Error('Canvas unavailable.');
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(0, 0, targetW, targetH);
+      ctx.drawImage(img, 0, 0, targetW, targetH);
+      const jpgBlob = await canvasToBlob(canvas, 'image/jpeg', profile.canvasQuality);
+      releaseCanvas(canvas);
+      return { type: 'jpg', bytes: await jpgBlob.arrayBuffer(), width: targetW, height: targetH };
+    }
 
     if (lower.endsWith('.jpg') || lower.endsWith('.jpeg') || file.type === 'image/jpeg') {
       return { type: 'jpg', bytes: await file.arrayBuffer(), width, height };
@@ -857,6 +935,10 @@ async function imageFileToCompatibleBytes(
     canvas.height = height;
     const ctx = canvas.getContext('2d');
     if (!ctx) throw new Error('Canvas unavailable.');
+    if (profile.highPrecisionAssets) {
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+    }
     ctx.drawImage(img, 0, 0);
     const pngBlob = await canvasToBlob(canvas, 'image/png');
     releaseCanvas(canvas);
@@ -879,6 +961,9 @@ export async function convertFiles(
 
   const primary = files[0];
   const baseName = stripExtension(primary.name);
+  const resolvedTier: DocumentQualityTier =
+    options.documentTier ?? (options.performanceMode === 'strong' ? 'pro' : 'standard');
+  const docProfile = getDocumentTierProfile(resolvedTier);
 
   // 1. Images (JPG / PNG / WebP) -> PDF
   if (
@@ -894,7 +979,7 @@ export async function convertFiles(
         Math.round(10 + (i / files.length) * 80),
         `Embedding image ${i + 1} of ${files.length}...`
       );
-      const decoded = await imageFileToCompatibleBytes(imgFile);
+      const decoded = await imageFileToCompatibleBytes(imgFile, docProfile);
       const embedded =
         decoded.type === 'jpg'
           ? await pdfDoc.embedJpg(decoded.bytes)
@@ -914,7 +999,7 @@ export async function convertFiles(
           ? [PageSizes.A4[1], PageSizes.A4[0]]
           : PageSizes.A4;
         const page = pdfDoc.addPage([a4W, a4H]);
-        const margin = 36;
+        const margin = docProfile.tier === 'eco' ? 24 : docProfile.tier === 'ultra' ? 40 : 36;
         const availW = a4W - margin * 2;
         const availH = a4H - margin * 2;
         const ratio = Math.min(availW / decoded.width, availH / decoded.height);
@@ -931,7 +1016,7 @@ export async function convertFiles(
     }
 
     onProgress?.(95, 'Saving PDF...');
-    const pdfBytes = await pdfDoc.save({ useObjectStreams: true });
+    const pdfBytes = await pdfDoc.save({ useObjectStreams: docProfile.useObjectStreams });
     onProgress?.(100, 'Done');
     return {
       blob: new Blob([pdfBytes.buffer as ArrayBuffer], { type: 'application/pdf' }),
@@ -948,7 +1033,7 @@ export async function convertFiles(
   ) {
     const ext = targetFormat;
     const mime = targetFormat === 'png' ? 'image/png' : 'image/jpeg';
-    const quality = targetFormat === 'jpg' ? options.imageQuality ?? 0.92 : undefined;
+    const quality = targetFormat === 'jpg' ? options.imageQuality ?? docProfile.canvasQuality : undefined;
     const outputMode: ImageOutputMode = options.imageOutputMode ?? 'individual';
     const usedNames = new Set<string>();
 
@@ -963,20 +1048,31 @@ export async function convertFiles(
           el.src = srcUrl;
         });
 
-        const width = Math.max(1, img.naturalWidth || img.width);
-        const height = Math.max(1, img.naturalHeight || img.height);
+        const naturalW = Math.max(1, img.naturalWidth || img.width);
+        const naturalH = Math.max(1, img.naturalHeight || img.height);
+        const ecoCap = docProfile.tier === 'eco' ? Math.min(1, 1600 / Math.max(naturalW, naturalH)) : 1;
+        const width = Math.max(1, Math.round(naturalW * ecoCap));
+        const height = Math.max(1, Math.round(naturalH * ecoCap));
         canvas.width = width;
         canvas.height = height;
 
         if (targetFormat === 'jpg') {
           const ctx = canvas.getContext('2d', { alpha: false });
           if (!ctx) throw new Error('Canvas unavailable.');
+          if (docProfile.highPrecisionAssets) {
+            ctx.imageSmoothingEnabled = true;
+            ctx.imageSmoothingQuality = 'high';
+          }
           ctx.fillStyle = '#FFFFFF';
           ctx.fillRect(0, 0, width, height);
           ctx.drawImage(img, 0, 0, width, height);
         } else {
           const ctx = canvas.getContext('2d');
           if (!ctx) throw new Error('Canvas unavailable.');
+          if (docProfile.highPrecisionAssets) {
+            ctx.imageSmoothingEnabled = true;
+            ctx.imageSmoothingQuality = 'high';
+          }
           ctx.clearRect(0, 0, width, height);
           ctx.drawImage(img, 0, 0, width, height);
         }
@@ -1064,13 +1160,14 @@ export async function convertFiles(
 
   // 2. PDF -> PNG / JPG
   if (sourceFormat === 'pdf' && (targetFormat === 'png' || targetFormat === 'jpg')) {
-    const buf = await primary.arrayBuffer();
+    let buf: ArrayBuffer | null = await primary.arrayBuffer();
     const pdfDoc = await loadPdfJsDocument(buf);
+    buf = null;
     const total = pdfDoc.numPages;
     const mime = targetFormat === 'png' ? 'image/png' : 'image/jpeg';
     const ext = targetFormat;
-    const quality = targetFormat === 'jpg' ? options.imageQuality ?? 0.9 : undefined;
-    const renderScale = getPdfImageRenderScale(options.performanceMode ?? 'standard');
+    const quality = targetFormat === 'jpg' ? options.imageQuality ?? docProfile.canvasQuality : undefined;
+    const renderScale = getPdfImageRenderScale(resolvedTier);
     const outputMode: ImageOutputMode = options.imageOutputMode ?? 'individual';
 
     try {
@@ -1090,6 +1187,9 @@ export async function convertFiles(
         const previewUrl = URL.createObjectURL(blob);
         releaseCanvas(canvas);
         page.cleanup();
+        if (docProfile.aggressiveCleanup) {
+          await pdfDoc.cleanup();
+        }
         onProgress?.(100, 'Done');
         return {
           blob,
@@ -1127,6 +1227,9 @@ export async function convertFiles(
           });
           releaseCanvas(canvas);
           page.cleanup();
+          if (docProfile.aggressiveCleanup) {
+            await pdfDoc.cleanup();
+          }
           await yieldToMain();
         }
 
@@ -1166,6 +1269,9 @@ export async function convertFiles(
         zip.file(formatPageImageFileName(baseName, i, total, ext), blob);
         releaseCanvas(canvas);
         page.cleanup();
+        if (docProfile.aggressiveCleanup) {
+          await pdfDoc.cleanup();
+        }
         await yieldToMain();
       }
 
@@ -1194,28 +1300,39 @@ export async function convertFiles(
       targetFormat === 'xlsx')
   ) {
     if (targetFormat === 'xlsx') {
-      const { rows, pageCount } = await extractPdfTableRows(primary, onProgress);
+      const { rows, pageCount } = await extractPdfTableRows(primary, onProgress, docProfile);
       if (rows.length === 0) {
         throw new Error('No tabular or text data could be extracted from this PDF.');
       }
 
       onProgress?.(88, 'Building Excel (.xlsx) workbook...');
       const wb = XLSX.utils.book_new();
+      if (docProfile.tier === 'ultra') {
+        wb.Props = { Title: baseName, Application: 'PDF Converter' };
+      }
       const ws = XLSX.utils.aoa_to_sheet(rows);
-      const maxCols = rows.reduce((max, r) => Math.max(max, r.length), 0);
-      ws['!cols'] = Array.from({ length: maxCols }, (_, colIdx) => {
-        let maxLen = 10;
-        for (const row of rows) {
-          const val = row[colIdx];
-          if (val !== undefined && val !== null) {
-            maxLen = Math.max(maxLen, String(val).length + 2);
+      if (!docProfile.textFirst) {
+        const maxCols = rows.reduce((max, r) => Math.max(max, r.length), 0);
+        const pad = docProfile.tier === 'ultra' ? 5 : docProfile.tier === 'pro' ? 4 : 2;
+        const maxWidthCap = docProfile.tier === 'ultra' ? 60 : 48;
+        ws['!cols'] = Array.from({ length: maxCols }, (_, colIdx) => {
+          let maxLen = 10;
+          for (const row of rows) {
+            const val = row[colIdx];
+            if (val !== undefined && val !== null) {
+              maxLen = Math.max(maxLen, String(val).length + pad);
+            }
           }
-        }
-        return { wch: Math.min(48, maxLen) };
-      });
+          return { wch: Math.min(maxWidthCap, maxLen) };
+        });
+      }
 
       XLSX.utils.book_append_sheet(wb, ws, 'Extracted Data');
-      const outBuffer = XLSX.write(wb, { bookType: 'xlsx', type: 'array' }) as ArrayBuffer;
+      const outBuffer = XLSX.write(wb, {
+        bookType: 'xlsx',
+        type: 'array',
+        compression: docProfile.tier === 'eco',
+      }) as ArrayBuffer;
       const xlsxBlob = new Blob([outBuffer], {
         type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
       });
@@ -1235,7 +1352,7 @@ export async function convertFiles(
       };
     }
 
-    const pagesLines = await extractPdfStructuredPages(primary, onProgress);
+    const pagesLines = await extractPdfStructuredPages(primary, onProgress, docProfile);
 
     if (targetFormat === 'txt') {
       const txt = pagesLines.map((lines) => lines.join('\n')).join('\n\n---\n\n').trim();
@@ -1250,7 +1367,9 @@ export async function convertFiles(
     }
 
     if (targetFormat === 'md') {
-      const md = pagesLines.map((lines) => linesToMarkdown(lines)).join('\n\n---\n\n').trim();
+      const md = docProfile.textFirst
+        ? pagesLines.map((lines) => lines.join('\n')).join('\n\n---\n\n').trim()
+        : pagesLines.map((lines) => linesToMarkdown(lines)).join('\n\n---\n\n').trim();
       onProgress?.(100, 'Done');
       return {
         blob: new Blob([md], { type: 'text/markdown;charset=utf-8' }),
@@ -1264,11 +1383,18 @@ export async function convertFiles(
     // PDF -> DOCX
     onProgress?.(90, 'Building Word (.docx) document...');
     const blocks: DocBlock[] = [];
-    for (const lines of pagesLines) {
-      const md = linesToMarkdown(lines);
-      blocks.push(...markdownToBlocks(md));
+    if (docProfile.textFirst) {
+      for (const lines of pagesLines) {
+        const pageText = lines.join('\n').trim();
+        if (pageText) blocks.push(...plainTextToBlocks(pageText));
+      }
+    } else {
+      for (const lines of pagesLines) {
+        const md = linesToMarkdown(lines);
+        blocks.push(...markdownToBlocks(md));
+      }
     }
-    const docxBlob = await blocksToDocxBlob(blocks);
+    const docxBlob = await blocksToDocxBlob(blocks, docProfile);
     onProgress?.(100, 'Done');
     return {
       blob: docxBlob,
@@ -1281,39 +1407,104 @@ export async function convertFiles(
   // 4. DOCX -> HTML / TXT / Markdown / PDF
   if (sourceFormat === 'docx') {
     onProgress?.(25, 'Reading Word (.docx) document...');
-    const arrayBuffer = await primary.arrayBuffer();
+    let arrayBuffer: ArrayBuffer | null = await primary.arrayBuffer();
 
-    if (targetFormat === 'txt') {
+    if (targetFormat === 'txt' || docProfile.textFirst) {
       const result = await mammoth.extractRawText({ arrayBuffer });
+      arrayBuffer = null;
       const txt = result.value.trim();
       if (!txt) {
         throw new Error('This Word document contains no readable text.');
       }
-      onProgress?.(100, 'Done');
-      return {
-        blob: new Blob([txt], { type: 'text/plain;charset=utf-8' }),
-        fileName: `${baseName}.txt`,
-        mimeType: 'text/plain',
-        previewText: txt.slice(0, 600),
-      };
+
+      if (targetFormat === 'txt') {
+        onProgress?.(100, 'Done');
+        return {
+          blob: new Blob([txt], { type: 'text/plain;charset=utf-8' }),
+          fileName: `${baseName}.txt`,
+          mimeType: 'text/plain',
+          previewText: txt.slice(0, 600),
+        };
+      }
+
+      if (targetFormat === 'html') {
+        const bodyHtml = plainTextToBlocks(txt)
+          .map((b) => `<p>${escapeHtmlText(b.text)}</p>`)
+          .join('\n');
+        const ecoHtml = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>${escapeHtmlText(baseName)}</title>
+<style>body{font-family:sans-serif;line-height:1.5;max-width:720px;margin:2rem auto;padding:0 1rem;}</style>
+</head>
+<body>
+${bodyHtml}
+</body>
+</html>`;
+        onProgress?.(100, 'Done');
+        return {
+          blob: new Blob([ecoHtml], { type: 'text/html;charset=utf-8' }),
+          fileName: `${baseName}.html`,
+          mimeType: 'text/html',
+          previewText: txt.slice(0, 600),
+        };
+      }
+
+      if (targetFormat === 'md') {
+        const md = linesToMarkdown(txt.split(/\r?\n/));
+        onProgress?.(100, 'Done');
+        return {
+          blob: new Blob([md], { type: 'text/markdown;charset=utf-8' }),
+          fileName: `${baseName}.md`,
+          mimeType: 'text/markdown',
+          previewText: md.slice(0, 600),
+        };
+      }
+
+      if (targetFormat === 'pdf') {
+        const ecoBlocks = plainTextToBlocks(txt);
+        const { blob, pageCount } = await renderBlocksToPdfBlob(
+          ecoBlocks,
+          baseName,
+          onProgress,
+          docProfile
+        );
+        onProgress?.(100, 'Done');
+        return {
+          blob,
+          fileName: `${baseName}.pdf`,
+          mimeType: 'application/pdf',
+          pageCount,
+        };
+      }
     }
 
-    const htmlResult = await mammoth.convertToHtml({ arrayBuffer });
+    const htmlResult = await mammoth.convertToHtml({ arrayBuffer: arrayBuffer! });
+    arrayBuffer = null;
     const bodyHtml = htmlResult.value;
 
     if (targetFormat === 'html') {
+      const maxWidthPx =
+        docProfile.tier === 'ultra' ? 860 : docProfile.tier === 'pro' ? 820 : 760;
+      const printCss =
+        docProfile.tier === 'pro' || docProfile.tier === 'ultra'
+          ? `  @media print { body { margin: 0; max-width: none; } }`
+          : '';
       const standaloneHtml = `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>${baseName}</title>
+<title>${escapeHtmlText(baseName)}</title>
 <style>
-  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; line-height: 1.65; color: #0f172a; max-width: 760px; margin: 3rem auto; padding: 0 1.5rem; }
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; line-height: 1.65; color: #0f172a; max-width: ${maxWidthPx}px; margin: 3rem auto; padding: 0 1.5rem; }
   h1, h2, h3 { line-height: 1.25; margin-top: 1.75rem; }
   table { border-collapse: collapse; width: 100%; margin: 1.5rem 0; }
   th, td { border: 1px solid #cbd5e1; padding: 0.5rem 0.75rem; text-align: left; }
   img { max-width: 100%; height: auto; }
+${printCss}
 </style>
 </head>
 <body>
@@ -1346,7 +1537,12 @@ ${bodyHtml}
     }
 
     if (targetFormat === 'pdf') {
-      const { blob, pageCount } = await renderBlocksToPdfBlob(blocks, baseName, onProgress);
+      const { blob, pageCount } = await renderBlocksToPdfBlob(
+        blocks,
+        baseName,
+        onProgress,
+        docProfile
+      );
       onProgress?.(100, 'Done');
       return {
         blob,
@@ -1367,14 +1563,22 @@ ${bodyHtml}
 
     if (sourceFormat === 'md' && targetFormat === 'html') {
       const rendered = await marked.parse(rawText);
+      const maxWidthPx =
+        docProfile.tier === 'eco'
+          ? 700
+          : docProfile.tier === 'ultra'
+            ? 860
+            : docProfile.tier === 'pro'
+              ? 820
+              : 760;
       const standaloneHtml = `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>${baseName}</title>
+<title>${escapeHtmlText(baseName)}</title>
 <style>
-  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; line-height: 1.65; color: #0f172a; max-width: 760px; margin: 3rem auto; padding: 0 1.5rem; }
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; line-height: 1.65; color: #0f172a; max-width: ${maxWidthPx}px; margin: 3rem auto; padding: 0 1.5rem; }
   pre, code { background: #f1f5f9; border-radius: 6px; padding: 0.15rem 0.35rem; font-family: ui-monospace, monospace; }
   pre { padding: 1rem; overflow-x: auto; }
 </style>
@@ -1392,10 +1596,19 @@ ${rendered}
     }
 
     const blocks =
-      sourceFormat === 'md' ? markdownToBlocks(rawText) : plainTextToBlocks(rawText);
+      sourceFormat === 'md' && !docProfile.textFirst
+        ? markdownToBlocks(rawText)
+        : sourceFormat === 'md'
+          ? markdownToBlocks(rawText)
+          : plainTextToBlocks(rawText);
 
     if (targetFormat === 'pdf') {
-      const { blob, pageCount } = await renderBlocksToPdfBlob(blocks, baseName, onProgress);
+      const { blob, pageCount } = await renderBlocksToPdfBlob(
+        blocks,
+        baseName,
+        onProgress,
+        docProfile
+      );
       onProgress?.(100, 'Done');
       return {
         blob,
@@ -1407,7 +1620,7 @@ ${rendered}
 
     if (targetFormat === 'docx') {
       onProgress?.(70, 'Building Word (.docx) document...');
-      const docxBlob = await blocksToDocxBlob(blocks);
+      const docxBlob = await blocksToDocxBlob(blocks, docProfile);
       onProgress?.(100, 'Done');
       return {
         blob: docxBlob,
@@ -1472,6 +1685,9 @@ ${rendered}
         );
         parsedSheets.push({ name: sheetName, rows: normalizedRows, maxCols });
       }
+      if (docProfile.aggressiveCleanup) {
+        delete workbook.Sheets[sheetName];
+      }
     }
 
     if (parsedSheets.length === 0) {
@@ -1479,16 +1695,24 @@ ${rendered}
     }
 
     onProgress?.(55, 'Rendering wrapped PDF tables...');
-    const firstOrientation = parsedSheets[0].maxCols > 6 ? 'landscape' : 'portrait';
+    const landscapeThreshold = docProfile.tier === 'ultra' ? 5 : 6;
+    const firstOrientation =
+      parsedSheets[0].maxCols > landscapeThreshold ? 'landscape' : 'portrait';
     const doc = new jsPDF({
       orientation: firstOrientation,
       unit: 'pt',
       format: 'a4',
+      compress: docProfile.tier !== 'ultra',
     });
+
+    const isEco = docProfile.tier === 'eco';
+    const isPro = docProfile.tier === 'pro';
+    const isUltra = docProfile.tier === 'ultra';
+    const marginH = isEco ? 24 : isUltra ? 36 : 32;
 
     for (let s = 0; s < parsedSheets.length; s++) {
       const sheet = parsedSheets[s];
-      const orientation = sheet.maxCols > 6 ? 'landscape' : 'portrait';
+      const orientation = sheet.maxCols > landscapeThreshold ? 'landscape' : 'portrait';
       if (s > 0) {
         doc.addPage('a4', orientation);
       }
@@ -1499,42 +1723,86 @@ ${rendered}
       );
 
       doc.setFont('helvetica', 'bold');
-      doc.setFontSize(12);
+      doc.setFontSize(isEco ? 10.5 : isUltra ? 13 : 12);
       doc.setTextColor(15, 23, 42);
       const sheetLabel =
         parsedSheets.length > 1
           ? `${sanitizeWinAnsiText(baseName)} -- ${sanitizeWinAnsiText(sheet.name)}`
           : sanitizeWinAnsiText(baseName);
-      doc.text(sheetLabel, 32, 34);
+      doc.text(sheetLabel, marginH, isEco ? 28 : 34);
 
       const hasHeader = sheet.rows.length > 1;
+      const baseFontSize = isEco
+        ? sheet.maxCols > 8
+          ? 6.5
+          : 7.5
+        : isUltra
+          ? sheet.maxCols > 8
+            ? 8.5
+            : 9.5
+          : isPro
+            ? sheet.maxCols > 8
+              ? 8
+              : 9
+            : sheet.maxCols > 8
+              ? 7.5
+              : 8.5;
+
       autoTable(doc, {
-        startY: 46,
+        startY: isEco ? 38 : 46,
         head: hasHeader ? [sheet.rows[0]] : undefined,
         body: hasHeader ? sheet.rows.slice(1) : sheet.rows,
-        theme: 'grid',
+        theme: isEco ? 'plain' : 'grid',
         styles: {
           font: 'helvetica',
-          fontSize: sheet.maxCols > 8 ? 7.5 : 8.5,
-          cellPadding: 4.5,
+          fontSize: baseFontSize,
+          cellPadding: isEco ? 3 : isUltra ? 6 : isPro ? 5.5 : 4.5,
           overflow: 'linebreak',
           valign: 'middle',
           textColor: [15, 23, 42],
-          lineColor: [203, 213, 225],
-          lineWidth: 0.5,
+          lineColor: isUltra ? [148, 163, 184] : [203, 213, 225],
+          lineWidth: isEco ? 0.25 : isUltra ? 0.85 : isPro ? 0.65 : 0.5,
         },
-        headStyles: {
-          fillColor: [30, 41, 59],
-          textColor: [255, 255, 255],
-          fontStyle: 'bold',
+        headStyles: isEco
+          ? {
+              fillColor: [241, 245, 249],
+              textColor: [15, 23, 42],
+              fontStyle: 'bold',
+            }
+          : {
+              fillColor: [30, 41, 59],
+              textColor: [255, 255, 255],
+              fontStyle: 'bold',
+            },
+        alternateRowStyles: isEco
+          ? undefined
+          : {
+              fillColor: [248, 250, 252],
+            },
+        margin: {
+          top: isEco ? 36 : 44,
+          right: marginH,
+          bottom: isEco ? 28 : 38,
+          left: marginH,
         },
-        alternateRowStyles: {
-          fillColor: [248, 250, 252],
-        },
-        margin: { top: 44, right: 32, bottom: 38, left: 32 },
         rowPageBreak: 'avoid',
       });
       await yieldToMain();
+    }
+
+    if (isPro || isUltra) {
+      const totalPages = doc.getNumberOfPages();
+      for (let p = 1; p <= totalPages; p++) {
+        doc.setPage(p);
+        const pageWidth = doc.internal.pageSize.getWidth();
+        const pageHeight = doc.internal.pageSize.getHeight();
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(8);
+        doc.setTextColor(100, 116, 139);
+        doc.text(`Page ${p} of ${totalPages}`, pageWidth / 2, pageHeight - 16, {
+          align: 'center',
+        });
+      }
     }
 
     onProgress?.(95, 'Saving PDF...');
@@ -1708,6 +1976,7 @@ ${rendered}
     };
 
     const embedSlideMedia = async (mediaPath: string) => {
+      if (docProfile.skipGraphics) return null;
       const entry = zip.file(mediaPath);
       if (!entry) return null;
       let mediaBytes: Uint8Array | null = await entry.async('uint8array');
@@ -1739,10 +2008,15 @@ ${rendered}
             el.onerror = () => reject(new Error(`Unsupported slide image: ${mediaPath}`));
             el.src = url;
           });
-          canvas.width = Math.max(1, img.naturalWidth || img.width);
-          canvas.height = Math.max(1, img.naturalHeight || img.height);
+          const rasterScale = docProfile.highPrecisionAssets ? docProfile.scale : 1;
+          canvas.width = Math.max(1, Math.round((img.naturalWidth || img.width) * rasterScale));
+          canvas.height = Math.max(1, Math.round((img.naturalHeight || img.height) * rasterScale));
           const ctx = canvas.getContext('2d');
           if (!ctx) return null;
+          if (docProfile.highPrecisionAssets) {
+            ctx.imageSmoothingEnabled = true;
+            ctx.imageSmoothingQuality = 'high';
+          }
           ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
           const pngBlob = await canvasToBlob(canvas, 'image/png');
           const pngBytes = await pngBlob.arrayBuffer();
@@ -1948,25 +2222,35 @@ ${rendered}
       const slideRelsPath = `ppt/slides/_rels/${slideFileName}.rels`;
       const slideRels = await readRelsMap(slideRelsPath, 'ppt/slides');
 
-      // Slide background fill (if solid hex color present)
+      // Slide background fill (if solid hex color present, skipped in Eco tier)
       let darkBg = false;
-      const cSld = getFirstDescendantByLocal(slideDoc.documentElement, 'cSld');
-      const bgEl = cSld ? getDirectChildByLocal(cSld, 'bg') : null;
-      const bgPr = bgEl ? getDirectChildByLocal(bgEl, 'bgPr') : null;
-      const bgFill = bgPr ? getDirectChildByLocal(bgPr, 'solidFill') : null;
-      const bgSrgb = bgFill ? getDirectChildByLocal(bgFill, 'srgbClr') : null;
-      const bgRgb = bgSrgb ? parseHexRgbColor(bgSrgb.getAttribute('val') ?? '') : null;
+      if (!docProfile.skipGraphics) {
+        const cSld = getFirstDescendantByLocal(slideDoc.documentElement, 'cSld');
+        const bgEl = cSld ? getDirectChildByLocal(cSld, 'bg') : null;
+        const bgPr = bgEl ? getDirectChildByLocal(bgEl, 'bgPr') : null;
+        const bgFill = bgPr ? getDirectChildByLocal(bgPr, 'solidFill') : null;
+        const bgSrgb = bgFill ? getDirectChildByLocal(bgFill, 'srgbClr') : null;
+        const bgRgb = bgSrgb ? parseHexRgbColor(bgSrgb.getAttribute('val') ?? '') : null;
 
-      if (bgRgb) {
-        page.drawRectangle({
-          x: 0,
-          y: 0,
-          width: slideWidthPt,
-          height: slideHeightPt,
-          color: rgb(bgRgb.r, bgRgb.g, bgRgb.b),
-        });
-        const luminance = 0.299 * bgRgb.r + 0.587 * bgRgb.g + 0.114 * bgRgb.b;
-        darkBg = luminance < 0.45;
+        if (bgRgb) {
+          page.drawRectangle({
+            x: 0,
+            y: 0,
+            width: slideWidthPt,
+            height: slideHeightPt,
+            color: rgb(bgRgb.r, bgRgb.g, bgRgb.b),
+          });
+          const luminance = 0.299 * bgRgb.r + 0.587 * bgRgb.g + 0.114 * bgRgb.b;
+          darkBg = luminance < 0.45;
+        } else {
+          page.drawRectangle({
+            x: 0,
+            y: 0,
+            width: slideWidthPt,
+            height: slideHeightPt,
+            color: rgb(1, 1, 1),
+          });
+        }
       } else {
         page.drawRectangle({
           x: 0,
@@ -2025,6 +2309,7 @@ ${rendered}
         }
 
         if (node.localName === 'pic') {
+          if (docProfile.skipGraphics) return;
           const spPr = getDirectChildByLocal(node, 'spPr');
           const box = parseXfrm(spPr, offsetX, offsetY, scaleX, scaleY);
           const blipFill = getDirectChildByLocal(node, 'blipFill');
@@ -2063,8 +2348,8 @@ ${rendered}
             (phType ? getPlaceholderFallbackBox(phType) : null);
           if (!box) return;
 
-          // Optional shape background fill
-          if (spPr) {
+          // Optional shape background fill (skipped in Eco tier)
+          if (spPr && !docProfile.skipGraphics) {
             const shapeFill = getDirectChildByLocal(spPr, 'solidFill');
             const shapeSrgb = shapeFill ? getDirectChildByLocal(shapeFill, 'srgbClr') : null;
             const shapeRgb = shapeSrgb ? parseHexRgbColor(shapeSrgb.getAttribute('val') ?? '') : null;
@@ -2128,9 +2413,13 @@ ${rendered}
             const indent = para.level * 14 + (para.bullet ? 12 : 0);
             const font = para.bold ? boldFont : regularFont;
             const availW = Math.max(24, box.w - padX * 2 - indent);
-            const drawColor = para.color
-              ? rgb(para.color.r, para.color.g, para.color.b)
-              : rgb(0.08, 0.1, 0.14);
+            const isLightParaColor =
+              para.color !== null &&
+              0.299 * para.color.r + 0.587 * para.color.g + 0.114 * para.color.b > 0.72;
+            const drawColor =
+              para.color && !(docProfile.skipGraphics && isLightParaColor)
+                ? rgb(para.color.r, para.color.g, para.color.b)
+                : rgb(0.08, 0.1, 0.14);
 
             const subLines = para.text.split('\n');
             let drawnBullet = false;
@@ -2210,9 +2499,22 @@ ${rendered}
                 y: cellBottomPdfY,
                 width: colW,
                 height: rowH,
-                borderColor: rgb(0.75, 0.8, 0.86),
-                borderWidth: 0.6,
-                color: rIdx === 0 ? rgb(0.93, 0.95, 0.98) : rgb(1, 1, 1),
+                borderColor: docProfile.skipGraphics
+                  ? rgb(0.84, 0.87, 0.91)
+                  : rgb(0.75, 0.8, 0.86),
+                borderWidth:
+                  docProfile.tier === 'ultra'
+                    ? 0.9
+                    : docProfile.tier === 'pro'
+                      ? 0.75
+                      : docProfile.tier === 'eco'
+                        ? 0.35
+                        : 0.6,
+                color: docProfile.skipGraphics
+                  ? rgb(1, 1, 1)
+                  : rIdx === 0
+                    ? rgb(0.93, 0.95, 0.98)
+                    : rgb(1, 1, 1),
               });
               const cellText = sanitizeWinAnsiText(
                 getDescendantsByLocal(tcEls[cIdx], 't')
@@ -2248,7 +2550,7 @@ ${rendered}
     }
 
     onProgress?.(95, 'Saving PDF...');
-    const pdfBytes = await pdfDoc.save({ useObjectStreams: true });
+    const pdfBytes = await pdfDoc.save({ useObjectStreams: docProfile.useObjectStreams });
     const pdfBlob = new Blob([pdfBytes.buffer as ArrayBuffer], { type: 'application/pdf' });
     onProgress?.(100, 'Done');
     return {

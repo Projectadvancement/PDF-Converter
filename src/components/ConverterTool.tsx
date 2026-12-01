@@ -2,9 +2,11 @@ import React, { useEffect, useState } from 'react';
 import {
   ArrowRight,
   Cpu,
+  Crown,
   FileArchive,
   FileText,
   Images,
+  Leaf,
   RefreshCw,
   Sparkles,
   Trash2,
@@ -12,7 +14,7 @@ import {
 } from 'lucide-react';
 import {
   detectSourceFormat,
-  type DevicePerformance,
+  type DocumentQualityTier,
   FORMAT_META,
   formatFileSize,
   getAvailableTargets,
@@ -54,37 +56,6 @@ const SOURCE_OPTIONS: SourceFormat[] = [
   'jpg',
   'webp',
 ];
-const PERF_STORAGE_KEY = 'pdfconverter-perf-mode';
-
-function readStoredPerformance(): DevicePerformance {
-  try {
-    const saved = window.localStorage.getItem(PERF_STORAGE_KEY);
-    return saved === 'strong' ? 'strong' : 'standard';
-  } catch {
-    return 'standard';
-  }
-}
-
-function triggerImmediateDownloads(out: ConversionOutput) {
-  const items =
-    out.individualFiles && out.individualFiles.length > 0
-      ? out.individualFiles.map((f) => ({ blob: f.blob, fileName: f.fileName }))
-      : [{ blob: out.blob, fileName: out.fileName }];
-
-  items.forEach((item, index) => {
-    window.setTimeout(() => {
-      const url = URL.createObjectURL(item.blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = item.fileName;
-      link.style.display = 'none';
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      window.setTimeout(() => URL.revokeObjectURL(url), 1500);
-    }, index * 180);
-  });
-}
 
 export const ConverterTool: React.FC<ConverterToolProps> = ({
   initialFrom = 'pdf',
@@ -95,7 +66,7 @@ export const ConverterTool: React.FC<ConverterToolProps> = ({
   const [toFormat, setToFormat] = useState<TargetFormat>(initialTo);
   const [files, setFiles] = useState<File[]>([]);
   const [imagePageSize, setImagePageSize] = useState<ImagePageSize>('a4');
-  const [performanceMode, setPerformanceMode] = useState<DevicePerformance>(readStoredPerformance);
+  const [documentTier, setDocumentTier] = useState<DocumentQualityTier>('standard');
   const [imageOutputMode, setImageOutputMode] = useState<ImageOutputMode>('individual');
 
   const [processing, setProcessing] = useState(false);
@@ -109,15 +80,6 @@ export const ConverterTool: React.FC<ConverterToolProps> = ({
     const allowed = getAvailableTargets(initialFrom);
     setToFormat(allowed.includes(initialTo) ? initialTo : allowed[0]);
   }, [initialFrom, initialTo]);
-
-  const handlePerformanceChange = (mode: DevicePerformance) => {
-    setPerformanceMode(mode);
-    try {
-      window.localStorage.setItem(PERF_STORAGE_KEY, mode);
-    } catch {
-      // Ignore storage quota / private mode issues
-    }
-  };
 
   const availableTargets = getAvailableTargets(fromFormat);
 
@@ -183,8 +145,8 @@ export const ConverterTool: React.FC<ConverterToolProps> = ({
         toFormat,
         {
           imagePageSize,
-          performanceMode,
           imageOutputMode,
+          documentTier,
         },
         (pct, msg) => {
           setProgress(pct);
@@ -192,13 +154,6 @@ export const ConverterTool: React.FC<ConverterToolProps> = ({
         }
       );
       setResult(out);
-      if (
-        performanceMode === 'strong' &&
-        (isPdfToImage || isImageToImage) &&
-        imageOutputMode === 'individual'
-      ) {
-        triggerImmediateDownloads(out);
-      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Conversion failed.');
     } finally {
@@ -287,61 +242,125 @@ export const ConverterTool: React.FC<ConverterToolProps> = ({
           </div>
         </div>
 
-        {/* Computer Performance & Direct Image Output Preferences */}
-        <div className="mt-4 grid grid-cols-1 gap-4 border-t border-slate-100 pt-4 md:grid-cols-2 dark:border-slate-800">
+        {/* Computer Performance & Multi-Page Image Output Preferences */}
+        <div className="mt-4 space-y-4 border-t border-slate-100 pt-4 dark:border-slate-800">
           <fieldset>
             <legend className="text-xs font-semibold text-slate-600 dark:text-slate-300">
               Computer Performance
             </legend>
-            <div className="mt-2 grid grid-cols-2 gap-2">
+            <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
               <button
                 type="button"
-                aria-pressed={performanceMode === 'standard'}
-                onClick={() => handlePerformanceChange('standard')}
+                aria-pressed={documentTier === 'eco'}
+                onClick={() => {
+                  setDocumentTier('eco');
+                  setResult(null);
+                }}
                 className={`flex items-start gap-2 rounded-lg border p-2.5 text-left transition-colors ${
-                  performanceMode === 'standard'
+                  documentTier === 'eco'
                     ? 'border-rose-600 bg-rose-50/70 text-slate-900 dark:border-rose-500 dark:bg-rose-950/30 dark:text-white'
                     : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800'
                 }`}
               >
-                <Cpu
+                <Leaf
                   className={`mt-0.5 h-4 w-4 shrink-0 ${
-                    performanceMode === 'standard'
+                    documentTier === 'eco'
                       ? 'text-rose-600 dark:text-rose-400'
                       : 'text-slate-400'
                   }`}
                   aria-hidden="true"
                 />
                 <span className="min-w-0">
-                  <span className="block text-xs font-bold">Standard PC (Low RAM)</span>
+                  <span className="block text-xs font-bold">Eco</span>
                   <span className="mt-0.5 block text-[11px] leading-snug text-slate-500 dark:text-slate-400">
-                    Lighter memory (1.75×), save files on click
+                    1.0× compact, ultra-low RAM, save on click
                   </span>
                 </span>
               </button>
 
               <button
                 type="button"
-                aria-pressed={performanceMode === 'strong'}
-                onClick={() => handlePerformanceChange('strong')}
+                aria-pressed={documentTier === 'standard'}
+                onClick={() => {
+                  setDocumentTier('standard');
+                  setResult(null);
+                }}
                 className={`flex items-start gap-2 rounded-lg border p-2.5 text-left transition-colors ${
-                  performanceMode === 'strong'
+                  documentTier === 'standard'
                     ? 'border-rose-600 bg-rose-50/70 text-slate-900 dark:border-rose-500 dark:bg-rose-950/30 dark:text-white'
                     : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800'
                 }`}
               >
-                <Zap
+                <Cpu
                   className={`mt-0.5 h-4 w-4 shrink-0 ${
-                    performanceMode === 'strong'
+                    documentTier === 'standard'
                       ? 'text-rose-600 dark:text-rose-400'
                       : 'text-slate-400'
                   }`}
                   aria-hidden="true"
                 />
                 <span className="min-w-0">
-                  <span className="block text-xs font-bold">Strong Computer</span>
+                  <span className="block text-xs font-bold">Standard (Default)</span>
                   <span className="mt-0.5 block text-[11px] leading-snug text-slate-500 dark:text-slate-400">
-                    Sharp 2.5× HD &amp; instant auto-download
+                    1.75× balanced fidelity, save on click
+                  </span>
+                </span>
+              </button>
+
+              <button
+                type="button"
+                aria-pressed={documentTier === 'pro'}
+                onClick={() => {
+                  setDocumentTier('pro');
+                  setResult(null);
+                }}
+                className={`flex items-start gap-2 rounded-lg border p-2.5 text-left transition-colors ${
+                  documentTier === 'pro'
+                    ? 'border-rose-600 bg-rose-50/70 text-slate-900 dark:border-rose-500 dark:bg-rose-950/30 dark:text-white'
+                    : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800'
+                }`}
+              >
+                <Zap
+                  className={`mt-0.5 h-4 w-4 shrink-0 ${
+                    documentTier === 'pro'
+                      ? 'text-rose-600 dark:text-rose-400'
+                      : 'text-slate-400'
+                  }`}
+                  aria-hidden="true"
+                />
+                <span className="min-w-0">
+                  <span className="block text-xs font-bold">Pro</span>
+                  <span className="mt-0.5 block text-[11px] leading-snug text-slate-500 dark:text-slate-400">
+                    2.5× sharp HD quality, save on click
+                  </span>
+                </span>
+              </button>
+
+              <button
+                type="button"
+                aria-pressed={documentTier === 'ultra'}
+                onClick={() => {
+                  setDocumentTier('ultra');
+                  setResult(null);
+                }}
+                className={`flex items-start gap-2 rounded-lg border p-2.5 text-left transition-colors ${
+                  documentTier === 'ultra'
+                    ? 'border-rose-600 bg-rose-50/70 text-slate-900 dark:border-rose-500 dark:bg-rose-950/30 dark:text-white'
+                    : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800'
+                }`}
+              >
+                <Crown
+                  className={`mt-0.5 h-4 w-4 shrink-0 ${
+                    documentTier === 'ultra'
+                      ? 'text-rose-600 dark:text-rose-400'
+                      : 'text-slate-400'
+                  }`}
+                  aria-hidden="true"
+                />
+                <span className="min-w-0">
+                  <span className="block text-xs font-bold">Ultra</span>
+                  <span className="mt-0.5 block text-[11px] leading-snug text-slate-500 dark:text-slate-400">
+                    3× print-grade (uses more RAM), save on click
                   </span>
                 </span>
               </button>
@@ -353,7 +372,7 @@ export const ConverterTool: React.FC<ConverterToolProps> = ({
               <legend className="text-xs font-semibold text-slate-600 dark:text-slate-300">
                 {isImageToImage ? 'Multiple Image Output' : 'Multi-Page Image Output'}
               </legend>
-              <div className="mt-2 grid grid-cols-2 gap-2">
+              <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2 md:max-w-lg">
                 <button
                   type="button"
                   aria-pressed={imageOutputMode === 'individual'}

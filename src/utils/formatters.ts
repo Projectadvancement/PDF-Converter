@@ -388,8 +388,93 @@ export function blocksToMarkdown(blocks: DocBlock[]): string {
 export type DevicePerformance = 'standard' | 'strong';
 export type ImageOutputMode = 'individual' | 'zip';
 
-export function getPdfImageRenderScale(performance: DevicePerformance): number {
-  return performance === 'strong' ? 2.5 : 1.75;
+export function getPdfImageRenderScale(
+  tier: DocumentQualityTier | DevicePerformance = 'standard'
+): number {
+  if (tier === 'eco') return 1.0;
+  if (tier === 'pro' || tier === 'strong') return 2.5;
+  if (tier === 'ultra') return 3.0;
+  return 1.75;
+}
+
+export type DocumentQualityTier = 'eco' | 'standard' | 'pro' | 'ultra';
+
+export interface DocumentTierProfile {
+  tier: DocumentQualityTier;
+  scale: number;
+  textFirst: boolean;
+  skipGraphics: boolean;
+  aggressiveCleanup: boolean;
+  preserveFullFormatting: boolean;
+  highPrecisionAssets: boolean;
+  canvasQuality: number;
+  pdfMarginPt: number;
+  pdfLineHeightScale: number;
+  useObjectStreams: boolean;
+}
+
+export function getDocumentTierProfile(
+  tier: DocumentQualityTier = 'standard'
+): DocumentTierProfile {
+  switch (tier) {
+    case 'eco':
+      return {
+        tier: 'eco',
+        scale: 1.0,
+        textFirst: true,
+        skipGraphics: true,
+        aggressiveCleanup: true,
+        preserveFullFormatting: false,
+        highPrecisionAssets: false,
+        canvasQuality: 0.72,
+        pdfMarginPt: 40,
+        pdfLineHeightScale: 0.92,
+        useObjectStreams: true,
+      };
+    case 'pro':
+      return {
+        tier: 'pro',
+        scale: 2.5,
+        textFirst: false,
+        skipGraphics: false,
+        aggressiveCleanup: false,
+        preserveFullFormatting: true,
+        highPrecisionAssets: true,
+        canvasQuality: 0.95,
+        pdfMarginPt: 56,
+        pdfLineHeightScale: 1.06,
+        useObjectStreams: true,
+      };
+    case 'ultra':
+      return {
+        tier: 'ultra',
+        scale: 3.0,
+        textFirst: false,
+        skipGraphics: false,
+        aggressiveCleanup: false,
+        preserveFullFormatting: true,
+        highPrecisionAssets: true,
+        canvasQuality: 1.0,
+        pdfMarginPt: 60,
+        pdfLineHeightScale: 1.12,
+        useObjectStreams: false,
+      };
+    case 'standard':
+    default:
+      return {
+        tier: 'standard',
+        scale: 1.75,
+        textFirst: false,
+        skipGraphics: false,
+        aggressiveCleanup: false,
+        preserveFullFormatting: true,
+        highPrecisionAssets: false,
+        canvasQuality: 0.88,
+        pdfMarginPt: 54,
+        pdfLineHeightScale: 1.0,
+        useObjectStreams: true,
+      };
+  }
 }
 
 export function formatPageImageFileName(

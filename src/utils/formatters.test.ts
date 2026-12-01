@@ -8,6 +8,7 @@ import {
   formatFileSize,
   formatPageImageFileName,
   getAvailableTargets,
+  getDocumentTierProfile,
   getPdfImageRenderScale,
   groupPdfTextItemsToLines,
   groupPdfTextItemsToTableRows,
@@ -112,9 +113,38 @@ test('sanitizeWinAnsiText replaces curly quotes and dashes safely', () => {
   assert.equal(sanitizeWinAnsiText('“Hello” — world…'), '"Hello" -- world...');
 });
 
-test('getPdfImageRenderScale maps standard vs strong performance tiers', () => {
+test('getPdfImageRenderScale maps eco, standard, pro/strong, and ultra tiers', () => {
+  assert.equal(getPdfImageRenderScale('eco'), 1.0);
   assert.equal(getPdfImageRenderScale('standard'), 1.75);
+  assert.equal(getPdfImageRenderScale('pro'), 2.5);
   assert.equal(getPdfImageRenderScale('strong'), 2.5);
+  assert.equal(getPdfImageRenderScale('ultra'), 3.0);
+});
+
+test('getDocumentTierProfile returns distinct scaling and fidelity profiles for all 4 tiers', () => {
+  const eco = getDocumentTierProfile('eco');
+  assert.equal(eco.scale, 1.0);
+  assert.equal(eco.textFirst, true);
+  assert.equal(eco.skipGraphics, true);
+  assert.equal(eco.aggressiveCleanup, true);
+
+  const std = getDocumentTierProfile();
+  assert.equal(std.tier, 'standard');
+  assert.equal(std.scale, 1.75);
+  assert.equal(std.textFirst, false);
+  assert.equal(std.skipGraphics, false);
+  assert.equal(std.preserveFullFormatting, true);
+
+  const pro = getDocumentTierProfile('pro');
+  assert.equal(pro.scale, 2.5);
+  assert.equal(pro.highPrecisionAssets, true);
+  assert.equal(pro.preserveFullFormatting, true);
+
+  const ultra = getDocumentTierProfile('ultra');
+  assert.equal(ultra.scale, 3.0);
+  assert.equal(ultra.highPrecisionAssets, true);
+  assert.equal(ultra.canvasQuality, 1.0);
+  assert.equal(ultra.useObjectStreams, false);
 });
 
 test('formatPageImageFileName formats single and multi-page image names cleanly', () => {
