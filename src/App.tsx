@@ -24,7 +24,7 @@ export default function App() {
     return window.matchMedia('(prefers-color-scheme: dark)').matches;
   });
 
-  const { offlineReady, isOnline } = useOfflineStatus();
+  const { offlineReady, isOnline, swUpdate } = useOfflineStatus();
   const pwa = usePWAInstall();
 
   useEffect(() => {
@@ -59,6 +59,7 @@ export default function App() {
         offlineReady={offlineReady}
         isOnline={isOnline}
         pwa={pwa}
+        swUpdate={swUpdate}
       />
 
       {/* Focused 1-click native install banner when opened in a standalone tab via ?install=1 */}
