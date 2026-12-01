@@ -2,7 +2,11 @@ import React, { useState } from 'react';
 import { FileText, Minimize2 } from 'lucide-react';
 import { formatFileSize } from '../utils/formatters';
 import {
+  COMPRESSION_PRESETS,
   type CompressionLevel,
+  DEFAULT_COMPRESSION_LEVEL,
+} from '../utils/compressionPresets';
+import {
   type CompressionOutput,
   compressPdfFile,
   getPdfPageCount,
@@ -16,28 +20,10 @@ interface CompressToolProps {
   onBack: () => void;
 }
 
-const LEVELS: Array<{ id: CompressionLevel; title: string; detail: string }> = [
-  {
-    id: 'low',
-    title: 'Low Compression',
-    detail: 'Lossless stream re-packing. Keeps crisp vector text & fonts.',
-  },
-  {
-    id: 'medium',
-    title: 'Medium Compression',
-    detail: 'Recommended balance. Optimizes embedded page graphics (~100 DPI).',
-  },
-  {
-    id: 'high',
-    title: 'High Compression',
-    detail: 'Smallest file size for email and sharing (~72 DPI).',
-  },
-];
-
 export const CompressTool: React.FC<CompressToolProps> = ({ onBack }) => {
   const [file, setFile] = useState<File | null>(null);
   const [pageCount, setPageCount] = useState<number | null>(null);
-  const [level, setLevel] = useState<CompressionLevel>('medium');
+  const [level, setLevel] = useState<CompressionLevel>(DEFAULT_COMPRESSION_LEVEL);
   const [processing, setProcessing] = useState(false);
   const [progress, setProgress] = useState(0);
   const [statusMsg, setStatusMsg] = useState('');
@@ -115,7 +101,7 @@ export const CompressTool: React.FC<CompressToolProps> = ({ onBack }) => {
           <DropZone
             accept=".pdf,application/pdf"
             title="Drop a PDF file to compress"
-            subtitle="Choose Low, Medium, or High compression with instant size comparison"
+            subtitle="Choose Gentle, Balanced, Strong, or Compact compression with instant size comparison"
             onFilesSelected={handleFile}
             sampleLabel="Try with Sample Image PDF"
             onUseSample={handleSample}
@@ -158,13 +144,14 @@ export const CompressTool: React.FC<CompressToolProps> = ({ onBack }) => {
               <h2 className="text-sm font-semibold text-slate-800 dark:text-slate-200">
                 Compression Level
               </h2>
-              <div className="mt-3 grid gap-3 sm:grid-cols-3">
-                {LEVELS.map((opt) => {
+              <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                {COMPRESSION_PRESETS.map((opt) => {
                   const active = level === opt.id;
                   return (
                     <button
                       key={opt.id}
                       type="button"
+                      aria-pressed={active}
                       onClick={() => {
                         setLevel(opt.id);
                         setResult(null);
@@ -179,7 +166,7 @@ export const CompressTool: React.FC<CompressToolProps> = ({ onBack }) => {
                         {opt.title}
                       </div>
                       <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-                        {opt.detail}
+                        {opt.subtitle}
                       </p>
                     </button>
                   );

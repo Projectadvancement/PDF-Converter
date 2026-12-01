@@ -31,6 +31,11 @@ import {
   stripExtension,
   type TargetFormat,
 } from './formatters';
+import {
+  type CompressionLevel,
+  chooseBestCompressedCandidate,
+  getCompressionPreset,
+} from './compressionPresets';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
@@ -76,7 +81,7 @@ export interface CompressionOutput extends ConversionOutput {
   savedPercent: number;
 }
 
-export type CompressionLevel = 'low' | 'medium' | 'high';
+export type { CompressionLevel };
 export type ImagePageSize = 'fit' | 'a4';
 
 export interface SplitOptions {
@@ -322,52 +327,39 @@ export async function splitOrModifyPdf(
   };
 }
 
+async function buildLosslessRepackedPdfBlob(
+  buf: ArrayBuffer
+): Promise<{ blob: Blob; pageCount: number }> {
+  const src = await PDFDocument.load(buf, { ignoreEncryption: true });
+  src.setTitle('');
+  src.setAuthor('');
+  src.setSubject('');
+  src.setKeywords([]);
+  src.setProducer('PDF Converter');
+  src.setCreator('PDF Converter');
+  const outDoc = await PDFDocument.create();
+  const copied = await outDoc.copyPages(src, src.getPageIndices());
+  for (const p of copied) outDoc.addPage(p);
+  const outBytes = await outDoc.save({
+    useObjectStreams: true,
+    addDefaultPage: false,
+  });
+  return {
+    blob: new Blob([outBytes.buffer as ArrayBuffer], { type: 'application/pdf' }),
+    pageCount: outDoc.getPageCount(),
+  };
+}
+
 export async function compressPdfFile(
   file: File,
   level: CompressionLevel,
   onProgress?: (pct: number, msg: string) => void
 ): Promise<CompressionOutput> {
   const originalSize = file.size;
-  const buf = await file.arrayBuffer();
+  let buf: ArrayBuffer | null = await file.arrayBuffer();
   const baseName = stripExtension(file.name);
+  const preset = getCompressionPreset(level);
 
-  if (level === 'low') {
-    onProgress?.(35, 'Re-packing PDF streams...');
-    const src = await PDFDocument.load(buf, { ignoreEncryption: true });
-    src.setTitle('');
-    src.setAuthor('');
-    src.setSubject('');
-    src.setKeywords([]);
-    src.setProducer('PDF Converter');
-    src.setCreator('PDF Converter');
-    const outDoc = await PDFDocument.create();
-    const copied = await outDoc.copyPages(src, src.getPageIndices());
-    for (const p of copied) outDoc.addPage(p);
-    onProgress?.(85, 'Compressing object streams...');
-    const outBytes = await outDoc.save({ useObjectStreams: true, addDefaultPage: false });
-    const blob = new Blob([outBytes.buffer as ArrayBuffer], { type: 'application/pdf' });
-    const compressedSize = blob.size;
-    const savedBytes = originalSize - compressedSize;
-    const savedPercent = originalSize > 0 ? Math.round((savedBytes / originalSize) * 100) : 0;
-    onProgress?.(100, 'Done');
-    return {
-      blob,
-      fileName: `${baseName}-compressed.pdf`,
-      mimeType: 'application/pdf',
-      pageCount: outDoc.getPageCount(),
-      originalSize,
-      compressedSize,
-      savedBytes,
-      savedPercent,
-      note:
-        savedBytes <= 0
-          ? 'This PDF is already tightly packed losslessly. Try Medium or High compression for stronger size reduction.'
-          : undefined,
-    };
-  }
-
-  const scale = level === 'medium' ? 1.25 : 0.95;
-  const quality = level === 'medium' ? 0.68 : 0.45;
   const pdfJsDoc = await loadPdfJsDocument(buf);
   const total = pdfJsDoc.numPages;
   const outDoc = await PDFDocument.create();
@@ -375,64 +367,100 @@ export async function compressPdfFile(
   try {
     for (let i = 1; i <= total; i++) {
       onProgress?.(
-        Math.round(10 + ((i - 1) / total) * 80),
-        `Compressing page ${i} of ${total}...`
+        Math.round(10 + ((i - 1) / total) * 78),
+        `Compressing page ${i} of ${total} (~${preset.dpi} DPI)...`
       );
       const page = await pdfJsDoc.getPage(i);
-      const origViewport = page.getViewport({ scale: 1 });
-      const renderViewport = page.getViewport({ scale });
-
       const canvas = document.createElement('canvas');
-      canvas.width = Math.max(1, Math.round(renderViewport.width));
-      canvas.height = Math.max(1, Math.round(renderViewport.height));
-      const ctx = canvas.getContext('2d', { alpha: false });
-      if (!ctx) throw new Error('Canvas 2D context unavailable.');
+      try {
+        const origViewport = page.getViewport({ scale: 1 });
+        const renderViewport = page.getViewport({ scale: preset.scale });
 
-      ctx.fillStyle = '#FFFFFF';
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
+        canvas.width = Math.max(1, Math.round(renderViewport.width));
+        canvas.height = Math.max(1, Math.round(renderViewport.height));
+        const ctx = canvas.getContext('2d', { alpha: false });
+        if (!ctx) throw new Error('Canvas 2D context unavailable.');
 
-      await page.render({ canvas, canvasContext: ctx, viewport: renderViewport }).promise;
-      const jpgBlob = await canvasToBlob(canvas, 'image/jpeg', quality);
-      const jpgBytes = await jpgBlob.arrayBuffer();
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-      const embedded = await outDoc.embedJpg(jpgBytes);
-      const outPage = outDoc.addPage([origViewport.width, origViewport.height]);
-      outPage.drawImage(embedded, {
-        x: 0,
-        y: 0,
-        width: origViewport.width,
-        height: origViewport.height,
-      });
+        await page.render({ canvas, canvasContext: ctx, viewport: renderViewport }).promise;
+        const jpgBlob = await canvasToBlob(canvas, 'image/jpeg', preset.jpegQuality);
+        const jpgBytes = await jpgBlob.arrayBuffer();
 
-      releaseCanvas(canvas);
-      page.cleanup();
+        const embedded = await outDoc.embedJpg(jpgBytes);
+        const outPage = outDoc.addPage([origViewport.width, origViewport.height]);
+        outPage.drawImage(embedded, {
+          x: 0,
+          y: 0,
+          width: origViewport.width,
+          height: origViewport.height,
+        });
+      } finally {
+        releaseCanvas(canvas);
+        page.cleanup();
+      }
       await yieldToMain();
     }
   } finally {
     await closePdfJsDocument(pdfJsDoc);
   }
 
-  onProgress?.(94, 'Writing compressed PDF...');
+  onProgress?.(91, 'Writing compressed PDF...');
   const outBytes = await outDoc.save({ useObjectStreams: true });
-  const blob = new Blob([outBytes.buffer as ArrayBuffer], { type: 'application/pdf' });
-  const compressedSize = blob.size;
-  const savedBytes = originalSize - compressedSize;
-  const savedPercent = originalSize > 0 ? Math.round((savedBytes / originalSize) * 100) : 0;
+  const rasterBlob = new Blob([outBytes.buffer as ArrayBuffer], {
+    type: 'application/pdf',
+  });
+
+  if (rasterBlob.size < originalSize) {
+    buf = null;
+    const savedBytes = originalSize - rasterBlob.size;
+    const savedPercent =
+      originalSize > 0 ? Math.round((savedBytes / originalSize) * 100) : 0;
+    onProgress?.(100, 'Done');
+    return {
+      blob: rasterBlob,
+      fileName: `${baseName}-compressed.pdf`,
+      mimeType: 'application/pdf',
+      pageCount: total,
+      originalSize,
+      compressedSize: rasterBlob.size,
+      savedBytes,
+      savedPercent,
+    };
+  }
+
+  // Compression safeguard: raster output was >= original size, so fall back to lossless re-pack
+  onProgress?.(96, 'Applying lossless size safeguard...');
+  const repacked = await buildLosslessRepackedPdfBlob(buf);
+  buf = null;
+
+  const decision = chooseBestCompressedCandidate({
+    originalSize,
+    rasterSize: rasterBlob.size,
+    repackedSize: repacked.blob.size,
+  });
+
+  const finalBlob =
+    decision.kind === 'repacked'
+      ? repacked.blob
+      : file.slice(0, originalSize, 'application/pdf');
+
   onProgress?.(100, 'Done');
 
   return {
-    blob,
+    blob: finalBlob,
     fileName: `${baseName}-compressed.pdf`,
     mimeType: 'application/pdf',
-    pageCount: total,
+    pageCount: repacked.pageCount || total,
     originalSize,
-    compressedSize,
-    savedBytes,
-    savedPercent,
+    compressedSize: finalBlob.size,
+    savedBytes: decision.savedBytes,
+    savedPercent: decision.savedPercent,
     note:
-      savedBytes <= 0
-        ? 'The source PDF already uses minimal raster size. Try High compression or keep the original.'
-        : undefined,
+      decision.savedBytes > 0
+        ? 'Preserved original crisp text and vector graphics with lossless re-packing (rasterizing would have increased file size).'
+        : 'Preserved your original PDF size — this file is already tightly packed and cannot be made smaller without inflating size.',
   };
 }
 
