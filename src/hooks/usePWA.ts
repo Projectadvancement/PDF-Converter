@@ -7,8 +7,12 @@ import {
 } from '../utils/appUrls';
 import {
   OFFLINE_UPDATE_MESSAGE,
+  PINNED_CACHE_NAME,
+  UPDATE_CHECK_HEADER,
   UP_TO_DATE_MESSAGE,
   detectStandaloneMode,
+  extractAppShellAssetsFromHtml,
+  hasServerVersionChanged,
   resolveUpdateCheckOutcome,
 } from '../utils/pwaUpdate';
 
@@ -46,9 +50,15 @@ export interface PWAUpdateState {
   dismissNotice: () => void;
 }
 
+interface PendingServerSnapshot {
+  indexUrl: string;
+  liveHtml: string;
+  liveAssetUrls: string[];
+}
+
 function waitForInstallingWorker(
   worker: ServiceWorker | null | undefined,
-  timeoutMs = 5000
+  timeoutMs = 10000
 ): Promise<void> {
   if (!worker || worker.state !== 'installing') {
     return Promise.resolve();
@@ -71,6 +81,67 @@ function waitForInstallingWorker(
     const timer = window.setTimeout(finish, timeoutMs);
     worker.addEventListener('statechange', onStateChange);
   });
+}
+
+async function requestSwRefreshPinnedCache(
+  worker: ServiceWorker | null | undefined,
+  extraUrls: string[],
+  timeoutMs = 15000
+): Promise<boolean> {
+  if (!worker || typeof worker.postMessage !== 'function' || typeof MessageChannel === 'undefined') {
+    return false;
+  }
+
+  return new Promise((resolve) => {
+    let settled = false;
+    const channel = new MessageChannel();
+    const finish = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      channel.port1.onmessage = null;
+      resolve(ok);
+    };
+
+    const timer = window.setTimeout(() => finish(false), timeoutMs);
+    channel.port1.onmessage = (event) => {
+      const data = event.data as { ok?: boolean } | null;
+      finish(Boolean(data?.ok));
+    };
+
+    try {
+      worker.postMessage({ type: 'REFRESH_PINNED_CACHE', extraUrls }, [channel.port2]);
+    } catch {
+      finish(false);
+    }
+  });
+}
+
+async function updatePinnedCacheDirectly(snapshot: PendingServerSnapshot): Promise<void> {
+  if (typeof caches === 'undefined') return;
+  const pinnedCache = await caches.open(PINNED_CACHE_NAME);
+
+  const indexResp = new Response(snapshot.liveHtml, {
+    status: 200,
+    headers: { 'Content-Type': 'text/html; charset=utf-8' },
+  });
+  await pinnedCache.put(snapshot.indexUrl, indexResp);
+
+  await Promise.all(
+    snapshot.liveAssetUrls.map(async (assetUrl) => {
+      try {
+        const resp = await fetch(assetUrl, {
+          cache: 'reload',
+          headers: { [UPDATE_CHECK_HEADER]: '1' },
+        });
+        if (resp.ok && resp.type === 'basic') {
+          await pinnedCache.put(assetUrl, resp);
+        }
+      } catch {
+        // Ignore individual non-critical asset failures
+      }
+    })
+  );
 }
 
 export function usePWAInstall(): PWAInstallState {
@@ -154,6 +225,7 @@ export function usePWAInstall(): PWAInstallState {
       const url = new URL(window.location.href);
       if (url.searchParams.has('install')) {
         url.searchParams.delete('install');
+        // Keep ?app=1 and all other parameters intact
         window.history.replaceState({}, '', url.pathname + url.search + url.hash);
       }
     } catch {
@@ -205,6 +277,7 @@ export function useOfflineStatus() {
   const userAgreedRef = useRef(false);
   const reloadedRef = useRef(false);
   const noticeTimerRef = useRef<number | null>(null);
+  const pendingSnapshotRef = useRef<PendingServerSnapshot | null>(null);
 
   const showTransientNotice = useCallback((nextNotice: UpdateNotice) => {
     if (noticeTimerRef.current !== null) {
@@ -272,6 +345,12 @@ export function useOfflineStatus() {
       });
     };
 
+    const handleControllerChange = () => {
+      if (active && navigator.serviceWorker?.controller) {
+        setOfflineReady(true);
+      }
+    };
+
     try {
       const updateSW = registerSW({
         immediate: true,
@@ -299,6 +378,8 @@ export function useOfflineStatus() {
       updateSWRef.current = updateSW;
 
       if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.addEventListener?.('controllerchange', handleControllerChange);
+
         navigator.serviceWorker
           .getRegistration?.()
           .then((reg) => {
@@ -328,6 +409,9 @@ export function useOfflineStatus() {
       active = false;
       if (noticeTimerRef.current !== null) {
         window.clearTimeout(noticeTimerRef.current);
+      }
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.removeEventListener?.('controllerchange', handleControllerChange);
       }
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
@@ -378,8 +462,50 @@ export function useOfflineStatus() {
           await waitForInstallingWorker(reg.installing);
         }
 
-        // Sync with live registration state after update check completes
         needRefreshRef.current = Boolean(reg.waiting);
+      }
+
+      // Fetch live index.html and asset list from 'self' (bypassing pinned cache)
+      let serverUpdateDetected = false;
+      pendingSnapshotRef.current = null;
+      const scopeBase =
+        reg?.scope ??
+        new URL(import.meta.env.BASE_URL || '/', window.location.origin).href;
+      const indexUrl = new URL('index.html', scopeBase).href;
+
+      try {
+        const liveResp = await fetch(indexUrl, {
+          cache: 'no-store',
+          headers: { [UPDATE_CHECK_HEADER]: '1' },
+        });
+        if (liveResp.ok) {
+          const liveHtml = await liveResp.text();
+          const liveAssetUrls = extractAppShellAssetsFromHtml(liveHtml, indexUrl);
+          pendingSnapshotRef.current = { indexUrl, liveHtml, liveAssetUrls };
+
+          if (typeof caches !== 'undefined' && (await caches.has(PINNED_CACHE_NAME))) {
+            const pinnedCache = await caches.open(PINNED_CACHE_NAME);
+            const pinnedIndexResp = await pinnedCache.match(indexUrl);
+            const pinnedHtml = pinnedIndexResp ? await pinnedIndexResp.text() : null;
+            const pinnedKeys = await pinnedCache.keys();
+            const pinnedAssetUrls = pinnedKeys.map((req) => req.url);
+
+            serverUpdateDetected = hasServerVersionChanged({
+              pinnedHtml,
+              liveHtml,
+              pinnedAssetUrls,
+              liveAssetUrls,
+            });
+          }
+        }
+      } catch {
+        if (typeof navigator !== 'undefined' && !navigator.onLine) {
+          showTransientNotice({
+            type: 'offline',
+            message: OFFLINE_UPDATE_MESSAGE,
+          });
+          return;
+        }
       }
 
       const stillOnline = typeof navigator !== 'undefined' ? navigator.onLine : true;
@@ -387,6 +513,7 @@ export function useOfflineStatus() {
         isOnline: stillOnline,
         registration: reg,
         needRefreshSignal: needRefreshRef.current,
+        serverUpdateDetected,
       });
 
       if (outcome === 'offline') {
@@ -395,7 +522,6 @@ export function useOfflineStatus() {
           message: OFFLINE_UPDATE_MESSAGE,
         });
       } else if (outcome === 'update-ready') {
-        needRefreshRef.current = true;
         setUpdateAvailable(true);
         setShowConfirmModal(true);
       } else {
@@ -414,15 +540,6 @@ export function useOfflineStatus() {
     userAgreedRef.current = true;
     setShowConfirmModal(false);
 
-    if (
-      'serviceWorker' in navigator &&
-      typeof navigator.serviceWorker.addEventListener === 'function'
-    ) {
-      navigator.serviceWorker.addEventListener('controllerchange', triggerReloadOnce, {
-        once: true,
-      });
-    }
-
     let reg = registrationRef.current;
     if (
       !reg &&
@@ -430,6 +547,27 @@ export function useOfflineStatus() {
       typeof navigator.serviceWorker.getRegistration === 'function'
     ) {
       reg = (await navigator.serviceWorker.getRegistration().catch(() => undefined)) ?? null;
+    }
+
+    // Download new app assets into pinned-app-cache ONLY after explicit Agree
+    const targetWorker =
+      reg?.waiting ??
+      reg?.active ??
+      ('serviceWorker' in navigator ? navigator.serviceWorker.controller : null);
+    const extraUrls = pendingSnapshotRef.current?.liveAssetUrls ?? [];
+
+    const swRefreshed = await requestSwRefreshPinnedCache(targetWorker, extraUrls);
+    if (!swRefreshed && pendingSnapshotRef.current) {
+      await updatePinnedCacheDirectly(pendingSnapshotRef.current);
+    }
+
+    if (
+      'serviceWorker' in navigator &&
+      typeof navigator.serviceWorker.addEventListener === 'function'
+    ) {
+      navigator.serviceWorker.addEventListener('controllerchange', triggerReloadOnce, {
+        once: true,
+      });
     }
 
     if (reg?.waiting) {
@@ -448,6 +586,8 @@ export function useOfflineStatus() {
     if (updateSWRef.current) {
       await updateSWRef.current(true);
     }
+
+    triggerReloadOnce();
   }, [triggerReloadOnce]);
 
   const ignoreUpdate = useCallback(() => {

@@ -17,10 +17,10 @@ export const COMPRESSION_PRESETS: CompressionPreset[] = [
   {
     id: 'gentle',
     title: 'Gentle',
-    subtitle: 'Gentle change of quality (~260 DPI)',
-    dpi: 260,
-    scale: 260 / PDF_BASE_DPI,
-    jpegQuality: 0.94,
+    subtitle: 'Gentle change of quality (~230 DPI)',
+    dpi: 230,
+    scale: 230 / PDF_BASE_DPI,
+    jpegQuality: 0.92,
   },
   {
     id: 'balanced',

@@ -22,9 +22,9 @@ test('COMPRESSION_PRESETS exposes the 4 required presets with Balanced as defaul
       {
         id: 'gentle',
         title: 'Gentle',
-        subtitle: 'Gentle change of quality (~260 DPI)',
-        dpi: 260,
-        jpegQuality: 0.94,
+        subtitle: 'Gentle change of quality (~230 DPI)',
+        dpi: 230,
+        jpegQuality: 0.92,
       },
       {
         id: 'balanced',

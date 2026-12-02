@@ -15,6 +15,9 @@ export default defineConfig(() => {
       react(),
       tailwindcss(),
       VitePWA({
+        strategies: 'injectManifest',
+        srcDir: 'src',
+        filename: 'sw.ts',
         registerType: 'prompt',
         manifestFilename: 'manifest.webmanifest',
         includeAssets: [
@@ -34,7 +37,7 @@ export default defineConfig(() => {
           theme_color: '#E11D48',
           background_color: '#F8FAFC',
           display: 'standalone',
-          start_url: basePath,
+          start_url: './?app=1',
           scope: basePath,
           icons: [
             {
@@ -57,13 +60,9 @@ export default defineConfig(() => {
             },
           ],
         },
-        workbox: {
+        injectManifest: {
           globPatterns: ['**/*.{js,mjs,css,html,ico,png,svg,woff,woff2,wasm}'],
           maximumFileSizeToCacheInBytes: 15 * 1024 * 1024,
-          cleanupOutdatedCaches: true,
-          skipWaiting: false,
-          clientsClaim: true,
-          navigateFallback: `${basePath}index.html`,
         },
         devOptions: {
           enabled: true,
