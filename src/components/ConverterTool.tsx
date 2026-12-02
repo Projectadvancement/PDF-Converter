@@ -273,7 +273,7 @@ export const ConverterTool: React.FC<ConverterToolProps> = ({
                 <span className="min-w-0">
                   <span className="block text-xs font-bold">Eco</span>
                   <span className="mt-0.5 block text-[11px] leading-snug text-slate-500 dark:text-slate-400">
-                    1.0× compact, ultra-low RAM, save on click
+                    1.0× fast & light, ideal for large files
                   </span>
                 </span>
               </button>
@@ -302,7 +302,7 @@ export const ConverterTool: React.FC<ConverterToolProps> = ({
                 <span className="min-w-0">
                   <span className="block text-xs font-bold">Standard (Default)</span>
                   <span className="mt-0.5 block text-[11px] leading-snug text-slate-500 dark:text-slate-400">
-                    1.75× balanced fidelity, save on click
+                    1.75× balanced everyday quality
                   </span>
                 </span>
               </button>
@@ -331,7 +331,7 @@ export const ConverterTool: React.FC<ConverterToolProps> = ({
                 <span className="min-w-0">
                   <span className="block text-xs font-bold">Pro</span>
                   <span className="mt-0.5 block text-[11px] leading-snug text-slate-500 dark:text-slate-400">
-                    2.5× sharp HD quality, save on click
+                    2.5× sharp HD detail
                   </span>
                 </span>
               </button>
@@ -360,7 +360,7 @@ export const ConverterTool: React.FC<ConverterToolProps> = ({
                 <span className="min-w-0">
                   <span className="block text-xs font-bold">Ultra</span>
                   <span className="mt-0.5 block text-[11px] leading-snug text-slate-500 dark:text-slate-400">
-                    3× print-grade (uses more RAM), save on click
+                    3.0× print-grade precision
                   </span>
                 </span>
               </button>
