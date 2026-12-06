@@ -1,0 +1,372 @@
+import { PDFDocument, StandardFonts, degrees, rgb } from 'pdf-lib';
+import { parseHexRgbColor, sanitizeWinAnsiText } from './formatters';
+import {
+  getUprightPageDimensions,
+  mapVisualPointToPdf,
+  normalizePageRotation,
+  type PdfVisibleBox,
+  resolveVisiblePageBox,
+} from './protectPdf';
+
+export type WatermarkStyle = 'diagonal' | 'tiled';
+
+export interface WatermarkOptions {
+  text: string;
+  style: WatermarkStyle;
+  opacityPct: number; // 10..60
+  fontSize: number; // 16..120
+  colorHex: string;
+  skipCoverPage: boolean;
+}
+
+export const WATERMARK_COLOR_CHOICES: Array<{ id: string; label: string; hex: string }> = [
+  { id: 'gray', label: 'Gray', hex: '#64748B' },
+  { id: 'red', label: 'Red', hex: '#DC2626' },
+  { id: 'blue', label: 'Blue', hex: '#1D4ED8' },
+  { id: 'black', label: 'Black', hex: '#0F172A' },
+];
+
+export type PageNumberPosition =
+  | 'top-left'
+  | 'top-center'
+  | 'top-right'
+  | 'bottom-left'
+  | 'bottom-center'
+  | 'bottom-right';
+
+export type PageNumberFormat = 'number' | 'fraction' | 'page-number' | 'page-of-total';
+
+export interface PageNumberOptions {
+  position: PageNumberPosition;
+  format: PageNumberFormat;
+  skipCoverPage: boolean;
+  fontSize: number; // 8..24
+  colorHex: string;
+}
+
+export const PAGE_NUMBER_COLOR_CHOICES: Array<{ id: string; label: string; hex: string }> = [
+  { id: 'black', label: 'Black', hex: '#0F172A' },
+  { id: 'gray', label: 'Gray', hex: '#64748B' },
+];
+
+export const PAGE_NUMBER_POSITIONS: Array<{ id: PageNumberPosition; label: string }> = [
+  { id: 'top-left', label: 'Top Left' },
+  { id: 'top-center', label: 'Top Center' },
+  { id: 'top-right', label: 'Top Right' },
+  { id: 'bottom-left', label: 'Bottom Left' },
+  { id: 'bottom-center', label: 'Bottom Center' },
+  { id: 'bottom-right', label: 'Bottom Right' },
+];
+
+export interface ProtectOutputResult {
+  blob: Blob;
+  fileName: string;
+  pageCount: number;
+  stampedPages: number;
+}
+
+export function clampWatermarkOpacity(opacityPct: number): number {
+  const clampedPct = Math.min(60, Math.max(10, Number.isFinite(opacityPct) ? opacityPct : 25));
+  return Math.round(clampedPct) / 100;
+}
+
+export function clampWatermarkFontSize(fontSize: number): number {
+  return Math.min(120, Math.max(16, Math.round(Number.isFinite(fontSize) ? fontSize : 48)));
+}
+
+export function clampPageNumberFontSize(fontSize: number): number {
+  return Math.min(24, Math.max(8, Math.round(Number.isFinite(fontSize) ? fontSize : 11)));
+}
+
+/**
+ * Computes PDF drawText anchor (x, y) and rotation so text centered at upright visual
+ * point (cx, cy) appears rotated counter-clockwise by `visualAngleDeg` relative to upright page,
+ * honoring arbitrary /Rotate (0/90/180/270) and CropBox/MediaBox offsets.
+ */
+export function computeRotatedTextCenterPlacement(
+  cx: number,
+  cy: number,
+  visualAngleDeg: number,
+  box: PdfVisibleBox,
+  pageRotation: number,
+  requestedFontSize: number,
+  measureWidth: (size: number) => number,
+  maxSpanWidth?: number
+): { x: number; y: number; fontSize: number; rotateDegrees: number } {
+  const rot = normalizePageRotation(pageRotation);
+  let fontSize = Math.max(8, requestedFontSize);
+
+  if (maxSpanWidth && maxSpanWidth > 0) {
+    const rawWidth = Math.max(1, measureWidth(fontSize));
+    if (rawWidth > maxSpanWidth) {
+      fontSize = Math.max(8, fontSize * (maxSpanWidth / rawWidth));
+    }
+  }
+
+  const textWidth = Math.max(1, measureWidth(fontSize));
+  const capHeight = fontSize * 0.72;
+  const rad = (visualAngleDeg * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+
+  // Offset from baseline start to text bounding box center in upright X-right, Y-down space
+  const dxOrigin = cx - ((textWidth / 2) * cos - (capHeight / 2) * sin);
+  const dyOrigin = cy + ((textWidth / 2) * sin + (capHeight / 2) * cos);
+
+  const anchor = mapVisualPointToPdf(dxOrigin, dyOrigin, box, rot);
+  return {
+    x: anchor.x,
+    y: anchor.y,
+    fontSize,
+    rotateDegrees: (rot + visualAngleDeg + 360) % 360,
+  };
+}
+
+export function computeTiledWatermarkCenters(
+  dispW: number,
+  dispH: number,
+  textWidth: number,
+  fontSize: number
+): Array<{ cx: number; cy: number }> {
+  const stepX = Math.max(textWidth + 56, dispW / 3, 120);
+  const stepY = Math.max(fontSize * 3.1, dispH / 4, 110);
+  const centers: Array<{ cx: number; cy: number }> = [];
+
+  let rowIdx = 0;
+  for (let cy = stepY * 0.45; cy <= dispH + stepY * 0.2; cy += stepY) {
+    const rowShift = rowIdx % 2 === 1 ? stepX * 0.5 : 0;
+    for (let cx = stepX * 0.4 - rowShift; cx <= dispW + stepX * 0.2; cx += stepX) {
+      if (cx < -textWidth * 0.35 || cx > dispW + textWidth * 0.35) continue;
+      if (cy < -fontSize || cy > dispH + fontSize) continue;
+      centers.push({ cx, cy });
+    }
+    rowIdx++;
+  }
+
+  if (centers.length === 0) {
+    centers.push({ cx: dispW / 2, cy: dispH / 2 });
+  }
+  return centers;
+}
+
+export function formatPageNumberLabel(
+  pageNumber: number,
+  totalPages: number,
+  format: PageNumberFormat
+): string {
+  switch (format) {
+    case 'number':
+      return String(pageNumber);
+    case 'fraction':
+      return `${pageNumber} / ${totalPages}`;
+    case 'page-number':
+      return `Page ${pageNumber}`;
+    case 'page-of-total':
+      return `Page ${pageNumber} of ${totalPages}`;
+  }
+}
+
+export function computePageNumberPlacement(
+  position: PageNumberPosition,
+  box: PdfVisibleBox,
+  pageRotation: number,
+  fontSize: number,
+  textWidth: number
+): { x: number; y: number; fontSize: number; rotateDegrees: 0 | 90 | 180 | 270 } {
+  const rot = normalizePageRotation(pageRotation);
+  const { width: dispW, height: dispH } = getUprightPageDimensions(box, rot);
+
+  const marginX = Math.max(22, Math.min(40, dispW * 0.05));
+  const marginY = Math.max(18, Math.min(34, dispH * 0.04));
+
+  let dx = marginX;
+  if (position.endsWith('center')) {
+    dx = Math.max(marginX, (dispW - textWidth) / 2);
+  } else if (position.endsWith('right')) {
+    dx = Math.max(marginX, dispW - marginX - textWidth);
+  }
+
+  const dy = position.startsWith('top')
+    ? marginY + fontSize * 0.72
+    : Math.max(marginY + fontSize, dispH - marginY);
+
+  const anchor = mapVisualPointToPdf(dx, dy, box, rot);
+  return {
+    x: anchor.x,
+    y: anchor.y,
+    fontSize,
+    rotateDegrees: rot,
+  };
+}
+
+export async function applyWatermarkToPdf(
+  sourceFile: File,
+  options: WatermarkOptions,
+  onProgress?: (pct: number, msg: string) => void
+): Promise<ProtectOutputResult> {
+  const safeText = sanitizeWinAnsiText(options.text).trim();
+  if (!safeText) {
+    throw new Error('Enter watermark text before applying.');
+  }
+
+  onProgress?.(10, 'Loading PDF in memory...');
+  const srcBytes = await sourceFile.arrayBuffer();
+  const pdfDoc = await PDFDocument.load(srcBytes, { ignoreEncryption: true });
+  const pages = pdfDoc.getPages();
+  const totalPages = pages.length;
+
+  const font = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
+  const opacity = clampWatermarkOpacity(options.opacityPct);
+  const requestedFontSize = clampWatermarkFontSize(options.fontSize);
+  const parsedColor = parseHexRgbColor(options.colorHex) ?? { r: 0.39, g: 0.45, b: 0.55 };
+  const color = rgb(parsedColor.r, parsedColor.g, parsedColor.b);
+
+  let stampedPages = 0;
+
+  for (let i = 0; i < totalPages; i++) {
+    onProgress?.(
+      Math.round(20 + ((i + 1) / Math.max(1, totalPages)) * 68),
+      `Watermarking page ${i + 1} of ${totalPages}...`
+    );
+
+    if (options.skipCoverPage && i === 0) {
+      continue;
+    }
+
+    const page = pages[i];
+    const visibleBox = resolveVisiblePageBox(page.getMediaBox(), page.getCropBox());
+    const rotation = normalizePageRotation(page.getRotation().angle);
+    const { width: dispW, height: dispH } = getUprightPageDimensions(visibleBox, rotation);
+
+    if (options.style === 'diagonal') {
+      const diagonalSpan = Math.hypot(dispW, dispH);
+      const placement = computeRotatedTextCenterPlacement(
+        dispW / 2,
+        dispH / 2,
+        45,
+        visibleBox,
+        rotation,
+        requestedFontSize,
+        (size) => font.widthOfTextAtSize(safeText, size),
+        diagonalSpan * 0.84
+      );
+
+      page.drawText(safeText, {
+        x: placement.x,
+        y: placement.y,
+        size: placement.fontSize,
+        font,
+        color,
+        opacity,
+        rotate: degrees(placement.rotateDegrees),
+      });
+    } else {
+      const tileFontSize = Math.min(requestedFontSize, Math.max(14, Math.round(dispW * 0.14)));
+      const textWidth = font.widthOfTextAtSize(safeText, tileFontSize);
+      const centers = computeTiledWatermarkCenters(dispW, dispH, textWidth, tileFontSize);
+      const tileAngle = 35;
+
+      for (const center of centers) {
+        const placement = computeRotatedTextCenterPlacement(
+          center.cx,
+          center.cy,
+          tileAngle,
+          visibleBox,
+          rotation,
+          tileFontSize,
+          (size) => font.widthOfTextAtSize(safeText, size)
+        );
+        page.drawText(safeText, {
+          x: placement.x,
+          y: placement.y,
+          size: placement.fontSize,
+          font,
+          color,
+          opacity,
+          rotate: degrees(placement.rotateDegrees),
+        });
+      }
+    }
+
+    stampedPages++;
+  }
+
+  onProgress?.(93, 'Finalizing watermarked PDF...');
+  const outBytes = await pdfDoc.save({ useObjectStreams: true });
+  const baseName = sourceFile.name.replace(/\.pdf$/i, '') || 'document';
+  onProgress?.(100, 'Done');
+
+  return {
+    blob: new Blob([new Uint8Array(outBytes)], { type: 'application/pdf' }),
+    fileName: `${baseName}-watermarked.pdf`,
+    pageCount: totalPages,
+    stampedPages,
+  };
+}
+
+export async function applyPageNumbersToPdf(
+  sourceFile: File,
+  options: PageNumberOptions,
+  onProgress?: (pct: number, msg: string) => void
+): Promise<ProtectOutputResult> {
+  onProgress?.(10, 'Loading PDF in memory...');
+  const srcBytes = await sourceFile.arrayBuffer();
+  const pdfDoc = await PDFDocument.load(srcBytes, { ignoreEncryption: true });
+  const pages = pdfDoc.getPages();
+  const totalPages = pages.length;
+
+  const font = await pdfDoc.embedFont(StandardFonts.Helvetica);
+  const fontSize = clampPageNumberFontSize(options.fontSize);
+  const parsedColor = parseHexRgbColor(options.colorHex) ?? { r: 0.06, g: 0.09, b: 0.16 };
+  const color = rgb(parsedColor.r, parsedColor.g, parsedColor.b);
+
+  let stampedPages = 0;
+
+  for (let i = 0; i < totalPages; i++) {
+    onProgress?.(
+      Math.round(20 + ((i + 1) / Math.max(1, totalPages)) * 68),
+      `Numbering page ${i + 1} of ${totalPages}...`
+    );
+
+    if (options.skipCoverPage && i === 0) {
+      continue;
+    }
+
+    const page = pages[i];
+    const visibleBox = resolveVisiblePageBox(page.getMediaBox(), page.getCropBox());
+    const rotation = normalizePageRotation(page.getRotation().angle);
+
+    const label = formatPageNumberLabel(i + 1, totalPages, options.format);
+    const textWidth = font.widthOfTextAtSize(label, fontSize);
+    const placement = computePageNumberPlacement(
+      options.position,
+      visibleBox,
+      rotation,
+      fontSize,
+      textWidth
+    );
+
+    page.drawText(label, {
+      x: placement.x,
+      y: placement.y,
+      size: placement.fontSize,
+      font,
+      color,
+      rotate: degrees(placement.rotateDegrees),
+    });
+
+    stampedPages++;
+  }
+
+  onProgress?.(93, 'Finalizing numbered PDF...');
+  const outBytes = await pdfDoc.save({ useObjectStreams: true });
+  const baseName = sourceFile.name.replace(/\.pdf$/i, '') || 'document';
+  onProgress?.(100, 'Done');
+
+  return {
+    blob: new Blob([new Uint8Array(outBytes)], { type: 'application/pdf' }),
+    fileName: `${baseName}-numbered.pdf`,
+    pageCount: totalPages,
+    stampedPages,
+  };
+}

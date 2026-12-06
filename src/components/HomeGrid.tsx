@@ -2,6 +2,7 @@ import React from 'react';
 import {
   ArrowRight,
   FileImage,
+  FileSignature,
   FileText,
   Layers,
   Lock,
@@ -60,6 +61,15 @@ const MAIN_TOOLS: Array<{
     icon: RefreshCw,
     iconBg: 'bg-indigo-50 text-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-400',
     cta: 'Open Converter',
+  },
+  {
+    id: 'protect',
+    title: 'Protect PDF',
+    description:
+      'Sign PDFs by drawing, typing, or uploading a PNG, and place date or text stamps cleanly in RAM.',
+    icon: FileSignature,
+    iconBg: 'bg-sky-50 text-sky-600 dark:bg-sky-950/60 dark:text-sky-400',
+    cta: 'Open Protect Tool',
   },
 ];
 
@@ -141,8 +151,8 @@ export const HomeGrid: React.FC<HomeGridProps> = ({ onSelectTool }) => {
         </div>
       </div>
 
-      {/* Main 4 Tool Cards */}
-      <div className="mt-10 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
+      {/* Main Tool Cards */}
+      <div className="mt-10 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-5">
         {MAIN_TOOLS.map((tool) => {
           const Icon = tool.icon;
           return (

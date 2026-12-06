@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import type { PWAInstallState, PWAUpdateState } from '../hooks/usePWA';
 
-export type ActiveTool = 'home' | 'merge' | 'split' | 'compress' | 'convert';
+export type ActiveTool = 'home' | 'merge' | 'split' | 'compress' | 'convert' | 'protect';
 
 interface HeaderProps {
   activeTool: ActiveTool;
@@ -34,6 +34,7 @@ const NAV_ITEMS: Array<{ id: ActiveTool; label: string }> = [
   { id: 'split', label: 'Split' },
   { id: 'compress', label: 'Compress' },
   { id: 'convert', label: 'Convert' },
+  { id: 'protect', label: 'Protect' },
 ];
 
 export const Header: React.FC<HeaderProps> = ({

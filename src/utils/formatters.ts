@@ -695,5 +695,97 @@ export function parseHexRgbColor(hex: string): { r: number; g: number; b: number
   return { r, g, b };
 }
 
+export interface ImageToPdfPlan {
+  targetWidth: number;
+  targetHeight: number;
+  outputMime: 'image/png' | 'image/jpeg';
+  jpegQuality: number;
+}
 
+export function getImageToPdfPlan(
+  uprightWidth: number,
+  uprightHeight: number,
+  isPng: boolean,
+  hasAlpha: boolean,
+  tier: DocumentQualityTier = 'standard'
+): ImageToPdfPlan {
+  const safeW = Math.max(1, Math.round(uprightWidth));
+  const safeH = Math.max(1, Math.round(uprightHeight));
+  const longest = Math.max(safeW, safeH);
 
+  let maxDim = Number.POSITIVE_INFINITY;
+  let jpegQuality = 0.88;
+  let outputMime: 'image/png' | 'image/jpeg' = 'image/jpeg';
+
+  if (tier === 'eco') {
+    maxDim = 1600;
+    jpegQuality = 0.72;
+    outputMime = 'image/jpeg';
+  } else if (tier === 'pro') {
+    maxDim = 3200;
+    jpegQuality = 0.95;
+    outputMime = isPng && hasAlpha ? 'image/png' : 'image/jpeg';
+  } else if (tier === 'ultra') {
+    maxDim = Number.POSITIVE_INFINITY;
+    jpegQuality = 1.0;
+    outputMime = isPng ? 'image/png' : 'image/jpeg';
+  } else {
+    maxDim = 2200;
+    jpegQuality = 0.88;
+    outputMime = isPng && hasAlpha ? 'image/png' : 'image/jpeg';
+  }
+
+  const ratio = Number.isFinite(maxDim) ? Math.min(1, maxDim / longest) : 1;
+  return {
+    targetWidth: Math.max(1, Math.round(safeW * ratio)),
+    targetHeight: Math.max(1, Math.round(safeH * ratio)),
+    outputMime,
+    jpegQuality,
+  };
+}
+
+export function detectHasTransparentPixel(rgbaData: Uint8ClampedArray): boolean {
+  for (let i = 3; i < rgbaData.length; i += 4) {
+    if (rgbaData[i] < 255) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function getDefaultPreviewOpen(
+  mimeType: string,
+  fileName: string,
+  isZip = false,
+  hasIndividualImages = false
+): boolean {
+  const lower = fileName.toLowerCase();
+  if (mimeType === 'application/pdf' || lower.endsWith('.pdf')) {
+    return true;
+  }
+  if (
+    mimeType.startsWith('image/') ||
+    lower.endsWith('.png') ||
+    lower.endsWith('.jpg') ||
+    lower.endsWith('.jpeg') ||
+    hasIndividualImages ||
+    isZip
+  ) {
+    return true;
+  }
+  return false;
+}
+
+export function normalizePreviewText(raw: string, maxChars = 3500): {
+  text: string;
+  truncated: boolean;
+} {
+  const normalized = raw.replace(/\r\n/g, '\n').trim();
+  if (normalized.length <= maxChars) {
+    return { text: normalized, truncated: false };
+  }
+  return {
+    text: normalized.slice(0, maxChars).trimEnd(),
+    truncated: true,
+  };
+}

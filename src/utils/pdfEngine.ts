@@ -10,6 +10,7 @@ import autoTable from 'jspdf-autotable';
 import * as XLSX from 'xlsx';
 import {
   blocksToMarkdown,
+  detectHasTransparentPixel,
   type DevicePerformance,
   type DocBlock,
   type DocumentQualityTier,
@@ -18,6 +19,7 @@ import {
   formatConvertedImageFileName,
   formatPageImageFileName,
   getDocumentTierProfile,
+  getImageToPdfPlan,
   getPdfImageRenderScale,
   groupPdfTextItemsToLines,
   groupPdfTextItemsToTableRows,
@@ -915,64 +917,136 @@ async function blocksToDocxBlob(
   return Packer.toBlob(doc);
 }
 
-async function imageFileToCompatibleBytes(
-  file: File,
-  profile: DocumentTierProfile = getDocumentTierProfile('standard')
-): Promise<{ type: 'png' | 'jpg'; bytes: ArrayBuffer; width: number; height: number }> {
+async function decodeImageFallbackElement(file: File): Promise<HTMLImageElement> {
   const url = URL.createObjectURL(file);
   try {
-    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    return await new Promise<HTMLImageElement>((resolve, reject) => {
       const el = new Image();
       el.onload = () => resolve(el);
       el.onerror = () => reject(new Error(`Could not decode image: ${file.name}`));
       el.src = url;
     });
-
-    const width = Math.max(1, img.naturalWidth || img.width);
-    const height = Math.max(1, img.naturalHeight || img.height);
-    const lower = file.name.toLowerCase();
-
-    if (profile.tier === 'eco') {
-      const maxDim = 1600;
-      const shrinkRatio = Math.min(1, maxDim / Math.max(width, height));
-      const targetW = Math.max(1, Math.round(width * shrinkRatio));
-      const targetH = Math.max(1, Math.round(height * shrinkRatio));
-      const canvas = document.createElement('canvas');
-      canvas.width = targetW;
-      canvas.height = targetH;
-      const ctx = canvas.getContext('2d', { alpha: false });
-      if (!ctx) throw new Error('Canvas unavailable.');
-      ctx.fillStyle = '#FFFFFF';
-      ctx.fillRect(0, 0, targetW, targetH);
-      ctx.drawImage(img, 0, 0, targetW, targetH);
-      const jpgBlob = await canvasToBlob(canvas, 'image/jpeg', profile.canvasQuality);
-      releaseCanvas(canvas);
-      return { type: 'jpg', bytes: await jpgBlob.arrayBuffer(), width: targetW, height: targetH };
-    }
-
-    if (lower.endsWith('.jpg') || lower.endsWith('.jpeg') || file.type === 'image/jpeg') {
-      return { type: 'jpg', bytes: await file.arrayBuffer(), width, height };
-    }
-    if (lower.endsWith('.png') || file.type === 'image/png') {
-      return { type: 'png', bytes: await file.arrayBuffer(), width, height };
-    }
-
-    // Convert WebP or other raster formats via Canvas to PNG
-    const canvas = document.createElement('canvas');
-    canvas.width = width;
-    canvas.height = height;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) throw new Error('Canvas unavailable.');
-    if (profile.highPrecisionAssets) {
-      ctx.imageSmoothingEnabled = true;
-      ctx.imageSmoothingQuality = 'high';
-    }
-    ctx.drawImage(img, 0, 0);
-    const pngBlob = await canvasToBlob(canvas, 'image/png');
-    releaseCanvas(canvas);
-    return { type: 'png', bytes: await pngBlob.arrayBuffer(), width, height };
   } finally {
     URL.revokeObjectURL(url);
+  }
+}
+
+async function imageFileToCompatibleBytes(
+  file: File,
+  profile: DocumentTierProfile = getDocumentTierProfile('standard')
+): Promise<{ type: 'png' | 'jpg'; bytes: ArrayBuffer; width: number; height: number }> {
+  const lower = file.name.toLowerCase();
+  const isPngOrWebp =
+    lower.endsWith('.png') ||
+    file.type === 'image/png' ||
+    lower.endsWith('.webp') ||
+    file.type === 'image/webp';
+
+  let bitmap: ImageBitmap | null = null;
+  let fallbackImg: HTMLImageElement | null = null;
+  const uprightCanvas = document.createElement('canvas');
+  const outputCanvas = document.createElement('canvas');
+
+  try {
+    if (typeof createImageBitmap === 'function') {
+      try {
+        bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
+      } catch {
+        try {
+          bitmap = await createImageBitmap(file);
+        } catch {
+          fallbackImg = await decodeImageFallbackElement(file);
+        }
+      }
+    } else {
+      fallbackImg = await decodeImageFallbackElement(file);
+    }
+
+    const uprightW = Math.max(
+      1,
+      bitmap ? bitmap.width : fallbackImg ? fallbackImg.naturalWidth || fallbackImg.width : 1
+    );
+    const uprightH = Math.max(
+      1,
+      bitmap ? bitmap.height : fallbackImg ? fallbackImg.naturalHeight || fallbackImg.height : 1
+    );
+
+    // Draw onto an upright <canvas> (width = bitmap.width, height = bitmap.height) first
+    // so EXIF orientation is normalized consistently before tier scaling & embedding.
+    uprightCanvas.width = uprightW;
+    uprightCanvas.height = uprightH;
+    const uprightCtx = uprightCanvas.getContext('2d', {
+      alpha: isPngOrWebp && profile.tier !== 'eco',
+      willReadFrequently: isPngOrWebp && (profile.tier === 'standard' || profile.tier === 'pro'),
+    });
+    if (!uprightCtx) throw new Error('Canvas unavailable.');
+
+    if (!(isPngOrWebp && profile.tier !== 'eco')) {
+      uprightCtx.fillStyle = '#FFFFFF';
+      uprightCtx.fillRect(0, 0, uprightW, uprightH);
+    }
+    if (bitmap) {
+      uprightCtx.drawImage(bitmap, 0, 0, uprightW, uprightH);
+    } else if (fallbackImg) {
+      uprightCtx.drawImage(fallbackImg, 0, 0, uprightW, uprightH);
+    }
+
+    let hasAlpha = false;
+    if (isPngOrWebp && (profile.tier === 'standard' || profile.tier === 'pro')) {
+      const imgData = uprightCtx.getImageData(0, 0, uprightW, uprightH);
+      hasAlpha = detectHasTransparentPixel(imgData.data);
+    } else if (isPngOrWebp && profile.tier === 'ultra') {
+      hasAlpha = true;
+    }
+
+    const plan = getImageToPdfPlan(uprightW, uprightH, isPngOrWebp, hasAlpha, profile.tier);
+    let sourceCanvas: HTMLCanvasElement = uprightCanvas;
+
+    if (plan.targetWidth !== uprightW || plan.targetHeight !== uprightH) {
+      outputCanvas.width = plan.targetWidth;
+      outputCanvas.height = plan.targetHeight;
+      const outCtx = outputCanvas.getContext('2d', {
+        alpha: plan.outputMime === 'image/png',
+      });
+      if (!outCtx) throw new Error('Canvas unavailable.');
+      if (plan.outputMime === 'image/jpeg') {
+        outCtx.fillStyle = '#FFFFFF';
+        outCtx.fillRect(0, 0, plan.targetWidth, plan.targetHeight);
+      }
+      outCtx.imageSmoothingEnabled = true;
+      outCtx.imageSmoothingQuality =
+        profile.highPrecisionAssets || profile.tier === 'standard' ? 'high' : 'medium';
+      outCtx.drawImage(uprightCanvas, 0, 0, plan.targetWidth, plan.targetHeight);
+      sourceCanvas = outputCanvas;
+    } else if (plan.outputMime === 'image/jpeg' && isPngOrWebp && profile.tier !== 'eco') {
+      // Composite white behind opaque PNG before JPEG encoding
+      uprightCtx.globalCompositeOperation = 'destination-over';
+      uprightCtx.fillStyle = '#FFFFFF';
+      uprightCtx.fillRect(0, 0, uprightW, uprightH);
+      uprightCtx.globalCompositeOperation = 'source-over';
+    }
+
+    if (plan.outputMime === 'image/png') {
+      const pngBlob = await canvasToBlob(sourceCanvas, 'image/png');
+      return {
+        type: 'png',
+        bytes: await pngBlob.arrayBuffer(),
+        width: plan.targetWidth,
+        height: plan.targetHeight,
+      };
+    }
+
+    const jpgBlob = await canvasToBlob(sourceCanvas, 'image/jpeg', plan.jpegQuality);
+    return {
+      type: 'jpg',
+      bytes: await jpgBlob.arrayBuffer(),
+      width: plan.targetWidth,
+      height: plan.targetHeight,
+    };
+  } finally {
+    bitmap?.close();
+    releaseCanvas(uprightCanvas);
+    releaseCanvas(outputCanvas);
   }
 }
 
@@ -1116,14 +1190,12 @@ export async function convertFiles(
       onProgress?.(40, `Converting ${primary.name} to ${ext.toUpperCase()}...`);
       const outBlob = await convertSingleImageViaCanvas(primary);
       const outName = formatConvertedImageFileName(primary.name, ext, usedNames);
-      const previewUrl = URL.createObjectURL(outBlob);
       onProgress?.(100, 'Done');
       return {
         blob: outBlob,
         fileName: outName,
         mimeType: mime,
         pageCount: 1,
-        previewImageUrls: [previewUrl],
       };
     }
 
@@ -1157,7 +1229,6 @@ export async function convertFiles(
     }
 
     const zip = new JSZip();
-    const previewUrls: string[] = [];
     for (let i = 0; i < files.length; i++) {
       const file = files[i];
       onProgress?.(
@@ -1166,9 +1237,6 @@ export async function convertFiles(
       );
       const outBlob = await convertSingleImageViaCanvas(file);
       const outName = formatConvertedImageFileName(file.name, ext, usedNames);
-      if (previewUrls.length < 4) {
-        previewUrls.push(URL.createObjectURL(outBlob));
-      }
       zip.file(outName, outBlob);
       await yieldToMain();
     }
@@ -1182,7 +1250,6 @@ export async function convertFiles(
       mimeType: 'application/zip',
       isZip: true,
       pageCount: files.length,
-      previewImageUrls: previewUrls,
     };
   }
 
@@ -1212,7 +1279,6 @@ export async function convertFiles(
         ctx.fillRect(0, 0, canvas.width, canvas.height);
         await page.render({ canvas, canvasContext: ctx, viewport }).promise;
         const blob = await canvasToBlob(canvas, mime, quality);
-        const previewUrl = URL.createObjectURL(blob);
         releaseCanvas(canvas);
         page.cleanup();
         if (docProfile.aggressiveCleanup) {
@@ -1224,7 +1290,6 @@ export async function convertFiles(
           fileName: formatPageImageFileName(baseName, 1, 1, ext),
           mimeType: mime,
           pageCount: 1,
-          previewImageUrls: [previewUrl],
         };
       }
 
@@ -1273,7 +1338,6 @@ export async function convertFiles(
       }
 
       const zip = new JSZip();
-      const previewUrls: string[] = [];
 
       for (let i = 1; i <= total; i++) {
         onProgress?.(
@@ -1291,9 +1355,6 @@ export async function convertFiles(
         ctx.fillRect(0, 0, canvas.width, canvas.height);
         await page.render({ canvas, canvasContext: ctx, viewport }).promise;
         const blob = await canvasToBlob(canvas, mime, quality);
-        if (previewUrls.length < 4) {
-          previewUrls.push(URL.createObjectURL(blob));
-        }
         zip.file(formatPageImageFileName(baseName, i, total, ext), blob);
         releaseCanvas(canvas);
         page.cleanup();
@@ -1312,7 +1373,6 @@ export async function convertFiles(
         mimeType: 'application/zip',
         isZip: true,
         pageCount: total,
-        previewImageUrls: previewUrls,
       };
     } finally {
       await closePdfJsDocument(pdfDoc);

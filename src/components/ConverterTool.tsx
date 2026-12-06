@@ -624,6 +624,7 @@ export const ConverterTool: React.FC<ConverterToolProps> = ({
           error={error}
           result={result}
           onReset={handleReset}
+          enableRichPreview
         />
       </div>
     </section>

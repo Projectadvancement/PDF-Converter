@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import { formatFileSize } from '../utils/formatters';
 import type { CompressionOutput, ConversionOutput } from '../utils/pdfEngine';
+import { ConvertResultPreview } from './ConvertResultPreview';
 
 interface ResultCardProps {
   processing: boolean;
@@ -16,6 +17,7 @@ interface ResultCardProps {
   error: string | null;
   result: ConversionOutput | CompressionOutput | null;
   onReset: () => void;
+  enableRichPreview?: boolean;
 }
 
 function triggerCleanDownload(blob: Blob, fileName: string) {
@@ -37,6 +39,7 @@ export const ResultCard: React.FC<ResultCardProps> = ({
   error,
   result,
   onReset,
+  enableRichPreview = false,
 }) => {
   const downloadUrl = useMemo(() => {
     if (!result) return null;
@@ -238,6 +241,10 @@ export const ResultCard: React.FC<ResultCardProps> = ({
         </div>
       </div>
 
+      {enableRichPreview && !isCompression && (
+        <ConvertResultPreview result={result} />
+      )}
+
       {hasMultipleDirectFiles && (
         <div className="mt-5 border-t border-slate-100 pt-4 dark:border-slate-800">
           <div className="text-xs font-semibold text-slate-500 dark:text-slate-400">
@@ -251,13 +258,15 @@ export const ResultCard: React.FC<ResultCardProps> = ({
                   key={item.fileName}
                   className="flex flex-col overflow-hidden rounded-lg border border-slate-200 bg-slate-50 dark:border-slate-700 dark:bg-slate-900"
                 >
-                  <div className="flex h-36 items-center justify-center bg-white p-2 dark:bg-slate-950">
-                    <img
-                      src={item.url}
-                      alt={`${item.fileName} preview`}
-                      className="max-h-full max-w-full object-contain"
-                    />
-                  </div>
+                  {!enableRichPreview && (
+                    <div className="flex h-36 items-center justify-center bg-white p-2 dark:bg-slate-950">
+                      <img
+                        src={item.url}
+                        alt={`${item.fileName} preview`}
+                        className="max-h-full max-w-full object-contain"
+                      />
+                    </div>
+                  )}
                   <div className="flex flex-1 flex-col justify-between gap-2 p-3">
                     <div className="min-w-0">
                       <div className="truncate font-mono text-xs font-semibold text-slate-900 dark:text-white">
@@ -322,7 +331,7 @@ export const ResultCard: React.FC<ResultCardProps> = ({
         <p className="mt-3 text-xs text-amber-700 dark:text-amber-300">{result.note}</p>
       )}
 
-      {result.previewText && (
+      {!enableRichPreview && result.previewText && (
         <div className="mt-4 border-t border-slate-100 pt-4 dark:border-slate-800">
           <div className="text-xs font-semibold text-slate-500 dark:text-slate-400">
             Extracted Output Preview
@@ -334,7 +343,7 @@ export const ResultCard: React.FC<ResultCardProps> = ({
         </div>
       )}
 
-      {!hasMultipleDirectFiles && result.previewImageUrls && result.previewImageUrls.length > 0 && (
+      {!enableRichPreview && !hasMultipleDirectFiles && result.previewImageUrls && result.previewImageUrls.length > 0 && (
         <div className="mt-4 border-t border-slate-100 pt-4 dark:border-slate-800">
           <div className="text-xs font-semibold text-slate-500 dark:text-slate-400">
             Rendered Image Preview

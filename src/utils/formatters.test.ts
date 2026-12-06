@@ -2,18 +2,22 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   blocksToMarkdown,
+  detectHasTransparentPixel,
   detectSourceFormat,
   emuToPdfPoints,
   formatConvertedImageFileName,
   formatFileSize,
   formatPageImageFileName,
   getAvailableTargets,
+  getDefaultPreviewOpen,
   getDocumentTierProfile,
+  getImageToPdfPlan,
   getPdfImageRenderScale,
   groupPdfTextItemsToLines,
   groupPdfTextItemsToTableRows,
   htmlToBlocks,
   linesToMarkdown,
+  normalizePreviewText,
   parseHexRgbColor,
   parsePageRanges,
   parseSpreadsheetCellValue,
@@ -203,3 +207,90 @@ test('PPTX OOXML helpers convert EMUs, resolve relative media paths, and parse h
   assert.equal(parseHexRgbColor('invalid'), null);
 });
 
+test('getImageToPdfPlan scales upright dimensions and quality distinctly per Computer Performance tier', () => {
+  // Large 4000x3000 phone photo (already upright via bitmap.width x bitmap.height)
+  const eco = getImageToPdfPlan(4000, 3000, false, false, 'eco');
+  assert.deepEqual(eco, {
+    targetWidth: 1600,
+    targetHeight: 1200,
+    outputMime: 'image/jpeg',
+    jpegQuality: 0.72,
+  });
+
+  const std = getImageToPdfPlan(4000, 3000, false, false, 'standard');
+  assert.deepEqual(std, {
+    targetWidth: 2200,
+    targetHeight: 1650,
+    outputMime: 'image/jpeg',
+    jpegQuality: 0.88,
+  });
+
+  const pro = getImageToPdfPlan(4000, 3000, false, false, 'pro');
+  assert.deepEqual(pro, {
+    targetWidth: 3200,
+    targetHeight: 2400,
+    outputMime: 'image/jpeg',
+    jpegQuality: 0.95,
+  });
+
+  const ultra = getImageToPdfPlan(4000, 3000, false, false, 'ultra');
+  assert.deepEqual(ultra, {
+    targetWidth: 4000,
+    targetHeight: 3000,
+    outputMime: 'image/jpeg',
+    jpegQuality: 1.0,
+  });
+
+  // Transparent PNG keeps PNG in Standard/Pro/Ultra, flattens in Eco
+  assert.equal(getImageToPdfPlan(1200, 800, true, true, 'eco').outputMime, 'image/jpeg');
+  assert.equal(getImageToPdfPlan(1200, 800, true, true, 'standard').outputMime, 'image/png');
+  assert.equal(getImageToPdfPlan(1200, 800, true, true, 'pro').outputMime, 'image/png');
+  assert.equal(getImageToPdfPlan(1200, 800, true, false, 'ultra').outputMime, 'image/png');
+});
+
+test('detectHasTransparentPixel detects any alpha < 255', () => {
+  assert.equal(
+    detectHasTransparentPixel(new Uint8ClampedArray([255, 0, 0, 255, 0, 255, 0, 255])),
+    false
+  );
+  assert.equal(
+    detectHasTransparentPixel(new Uint8ClampedArray([255, 0, 0, 255, 0, 255, 0, 128])),
+    true
+  );
+});
+
+test('getDefaultPreviewOpen defaults open for PDFs and images, collapsed for text/office docs', () => {
+  assert.equal(getDefaultPreviewOpen('application/pdf', 'out.pdf'), true);
+  assert.equal(getDefaultPreviewOpen('image/png', 'page.png'), true);
+  assert.equal(getDefaultPreviewOpen('image/jpeg', 'photo.jpg'), true);
+  assert.equal(getDefaultPreviewOpen('application/zip', 'pages.zip', true, false), true);
+  assert.equal(getDefaultPreviewOpen('image/png', 'p1.png', false, true), true);
+
+  assert.equal(getDefaultPreviewOpen('text/plain', 'doc.txt'), false);
+  assert.equal(getDefaultPreviewOpen('text/markdown', 'notes.md'), false);
+  assert.equal(
+    getDefaultPreviewOpen(
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      'doc.docx'
+    ),
+    false
+  );
+  assert.equal(
+    getDefaultPreviewOpen(
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      'sheet.xlsx'
+    ),
+    false
+  );
+});
+
+test('normalizePreviewText trims and truncates cleanly', () => {
+  assert.deepEqual(normalizePreviewText('  hello\r\nworld  ', 50), {
+    text: 'hello\nworld',
+    truncated: false,
+  });
+  assert.deepEqual(normalizePreviewText('abcdefghij', 5), {
+    text: 'abcde',
+    truncated: true,
+  });
+});

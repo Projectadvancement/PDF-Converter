@@ -5,6 +5,7 @@ import { ConverterTool } from './components/ConverterTool';
 import { type ActiveTool, Header } from './components/Header';
 import { HomeGrid } from './components/HomeGrid';
 import { MergeTool } from './components/MergeTool';
+import { ProtectTool } from './components/ProtectTool';
 import { SplitTool } from './components/SplitTool';
 import { useOfflineStatus, usePWAInstall } from './hooks/usePWA';
 import type { SourceFormat, TargetFormat } from './utils/formatters';
@@ -118,6 +119,9 @@ export default function App() {
             initialTo={convertPreset.to}
             onBack={() => handleSelectTool('home')}
           />
+        )}
+        {activeTool === 'protect' && (
+          <ProtectTool onBack={() => handleSelectTool('home')} />
         )}
       </div>
 
