@@ -25,6 +25,7 @@ interface ProtectPreviewCardProps {
   result: ProtectOutputResult;
   readyTitle: string;
   downloadLabel: string;
+  clearLabel?: string;
   testId: string;
   onAdjustSettings: () => void;
   onReset: () => void;
@@ -40,6 +41,7 @@ export const ProtectPreviewCard: React.FC<ProtectPreviewCardProps> = ({
   result,
   readyTitle,
   downloadLabel,
+  clearLabel = 'Clear / Protect Another File',
   testId,
   onAdjustSettings,
   onReset,
@@ -274,7 +276,7 @@ export const ProtectPreviewCard: React.FC<ProtectPreviewCardProps> = ({
             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 transition-colors whitespace-nowrap shrink-0"
           >
             <RotateCcw className="h-4 w-4" aria-hidden="true" />
-            Clear / Protect Another File
+            {clearLabel}
           </button>
         </div>
       </div>

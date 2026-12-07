@@ -1,0 +1,1024 @@
+import React, { useEffect, useRef, useState } from 'react';
+import * as pdfjsLib from 'pdfjs-dist';
+import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
+import {
+  ChevronLeft,
+  ChevronRight,
+  CreditCard,
+  Eraser,
+  Loader2,
+  Mail,
+  MousePointer2,
+  Phone,
+  Search,
+  ShieldAlert,
+  Square,
+  Trash2,
+  X,
+  ZoomIn,
+  ZoomOut,
+} from 'lucide-react';
+import { formatFileSize } from '../utils/formatters';
+import type { ProtectOutputResult } from '../utils/protectExtras';
+import {
+  applyRedactionsToPdf,
+  clampRedactBoxRect,
+  createSampleRedactPdf,
+  detectSmartPatternsInDocumentLines,
+  extractDocumentTextLines,
+  findSearchMatchesInDocumentLines,
+  type PageExtractedLines,
+  type RedactBox,
+  type RedactPatternKind,
+  resizeRedactBoxRect,
+} from '../utils/protectRedact';
+import { DropZone } from './DropZone';
+import { ProtectPreviewCard } from './ProtectPreviewCard';
+
+pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
+
+interface RedactTabProps {
+  onStepChange: (step: 1 | 2 | 3) => void;
+}
+
+function releaseCanvas(canvas: HTMLCanvasElement | null) {
+  if (!canvas) return;
+  canvas.width = 0;
+  canvas.height = 0;
+}
+
+export const RedactTab: React.FC<RedactTabProps> = ({ onStepChange }) => {
+  const [sourceFile, setSourceFile] = useState<File | null>(null);
+  const [totalPages, setTotalPages] = useState<number>(0);
+  const [currentPage, setCurrentPage] = useState<number>(1);
+  const [zoomScale, setZoomScale] = useState<number>(1);
+  const [drawMode, setDrawMode] = useState<boolean>(true);
+  const [pageLoading, setPageLoading] = useState<boolean>(false);
+  const [pageRendering, setPageRendering] = useState<boolean>(false);
+  const [docReadyTick, setDocReadyTick] = useState<number>(0);
+
+  // Extracted text lines in RAM (used only for Search & Smart Detect; cleared on reset/unmount)
+  const [extractedPages, setExtractedPages] = useState<PageExtractedLines[] | null>(null);
+  const [extractingText, setExtractingText] = useState<boolean>(false);
+
+  // Search & Smart Detect controls
+  const [searchQuery, setSearchQuery] = useState<string>('');
+  const [searchStatusMsg, setSearchStatusMsg] = useState<string | null>(null);
+  const [detectStatusMsg, setDetectStatusMsg] = useState<string | null>(null);
+
+  // Reviewable Redact Boxes (RAM-only)
+  const [boxes, setBoxes] = useState<RedactBox[]>([]);
+  const [selectedBoxId, setSelectedBoxId] = useState<string | null>(null);
+  const [draftRect, setDraftRect] = useState<{
+    xPct: number;
+    yPct: number;
+    wPct: number;
+    hPct: number;
+  } | null>(null);
+
+  // Processing & Result
+  const [processing, setProcessing] = useState<boolean>(false);
+  const [progress, setProgress] = useState<number>(0);
+  const [statusMsg, setStatusMsg] = useState<string>('');
+  const [error, setError] = useState<string | null>(null);
+  const [result, setResult] = useState<ProtectOutputResult | null>(null);
+
+  const pdfDocRef = useRef<pdfjsLib.PDFDocumentProxy | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const overlayRef = useRef<HTMLDivElement | null>(null);
+
+  const drawStartRef = useRef<{ xPct: number; yPct: number } | null>(null);
+  const boxInteractionRef = useRef<{
+    type: 'move' | 'resize';
+    boxId: string;
+    startClientX: number;
+    startClientY: number;
+    startRect: { xPct: number; yPct: number; wPct: number; hPct: number };
+  } | null>(null);
+
+  useEffect(() => {
+    const step: 1 | 2 | 3 = result ? 3 : sourceFile ? 2 : 1;
+    onStepChange(step);
+  }, [sourceFile, result, onStepChange]);
+
+  const destroyEditorDoc = () => {
+    const existing = pdfDocRef.current;
+    pdfDocRef.current = null;
+    if (existing) {
+      void existing.cleanup().catch(() => {});
+      void existing.loadingTask.destroy().catch(() => {});
+    }
+    releaseCanvas(canvasRef.current);
+  };
+
+  useEffect(() => {
+    return () => {
+      destroyEditorDoc();
+    };
+  }, []);
+
+  // Load PDF in RAM when sourceFile changes
+  useEffect(() => {
+    destroyEditorDoc();
+    setExtractedPages(null);
+
+    if (!sourceFile) {
+      setTotalPages(0);
+      setCurrentPage(1);
+      return;
+    }
+
+    let cancelled = false;
+    setPageLoading(true);
+    setError(null);
+
+    const openPdf = async () => {
+      try {
+        const buf = await sourceFile.arrayBuffer();
+        if (cancelled) return;
+        const task = pdfjsLib.getDocument({
+          data: new Uint8Array(buf),
+          useSystemFonts: true,
+        });
+        const doc = await task.promise;
+        if (cancelled) {
+          await doc.cleanup().catch(() => {});
+          await task.destroy().catch(() => {});
+          return;
+        }
+        pdfDocRef.current = doc;
+        setTotalPages(doc.numPages);
+        setCurrentPage(1);
+        setPageLoading(false);
+        setDocReadyTick((t) => t + 1);
+      } catch {
+        if (!cancelled) {
+          setError('Could not read this PDF file. Please ensure it is a valid, uncorrupted PDF.');
+          setPageLoading(false);
+        }
+      }
+    };
+
+    void openPdf();
+    return () => {
+      cancelled = true;
+      destroyEditorDoc();
+    };
+  }, [sourceFile]);
+
+  // Render active page onto <canvas>
+  useEffect(() => {
+    const doc = pdfDocRef.current;
+    const canvas = canvasRef.current;
+    if (!doc || !canvas || !sourceFile || result) return;
+
+    let cancelled = false;
+    let renderTask: pdfjsLib.RenderTask | null = null;
+    setPageRendering(true);
+
+    const drawPage = async () => {
+      try {
+        const safePage = Math.min(Math.max(1, currentPage), doc.numPages);
+        const page = await doc.getPage(safePage);
+        if (cancelled) {
+          page.cleanup();
+          return;
+        }
+
+        const baseVp = page.getViewport({ scale: 1 });
+        const fitScale = Math.min(1.8, Math.max(0.75, 700 / Math.max(1, baseVp.width)));
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const viewport = page.getViewport({ scale: fitScale * zoomScale * dpr });
+
+        canvas.width = Math.max(1, Math.round(viewport.width));
+        canvas.height = Math.max(1, Math.round(viewport.height));
+        const ctx = canvas.getContext('2d', { alpha: false });
+        if (!ctx) throw new Error('Canvas unavailable.');
+
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        renderTask = page.render({ canvas, canvasContext: ctx, viewport });
+        await renderTask.promise;
+
+        if (!cancelled) {
+          setPageRendering(false);
+        }
+        page.cleanup();
+      } catch (err) {
+        if (cancelled) return;
+        const msg = err instanceof Error ? err.message : String(err);
+        if (!/cancelled/i.test(msg)) {
+          setError('Unable to render this PDF page.');
+        }
+        setPageRendering(false);
+      }
+    };
+
+    void drawPage();
+
+    return () => {
+      cancelled = true;
+      if (renderTask) {
+        try {
+          renderTask.cancel();
+        } catch {
+          // ignore
+        }
+      }
+    };
+  }, [sourceFile, currentPage, zoomScale, docReadyTick, result]);
+
+  const handleResetAll = () => {
+    destroyEditorDoc();
+    setSourceFile(null);
+    setTotalPages(0);
+    setCurrentPage(1);
+    setZoomScale(1);
+    setDrawMode(true);
+    setExtractedPages(null);
+    setSearchQuery('');
+    setSearchStatusMsg(null);
+    setDetectStatusMsg(null);
+    setBoxes([]);
+    setSelectedBoxId(null);
+    setDraftRect(null);
+    setProcessing(false);
+    setProgress(0);
+    setStatusMsg('');
+    setError(null);
+    setResult(null);
+  };
+
+  const handleFileSelected = (picked: File[]) => {
+    const file = picked[0];
+    if (!file) return;
+    if (!file.name.toLowerCase().endsWith('.pdf') && file.type !== 'application/pdf') {
+      setError('Please choose a valid PDF (.pdf) file.');
+      return;
+    }
+    setResult(null);
+    setBoxes([]);
+    setSelectedBoxId(null);
+    setSearchQuery('');
+    setSearchStatusMsg(null);
+    setDetectStatusMsg(null);
+    setExtractedPages(null);
+    setZoomScale(1);
+    setDrawMode(true);
+    setError(null);
+    setSourceFile(file);
+  };
+
+  // Lazy RAM text extraction when using Search or Smart Detect
+  const ensureExtractedText = async (): Promise<PageExtractedLines[] | null> => {
+    if (extractedPages) return extractedPages;
+    const doc = pdfDocRef.current;
+    if (!doc) return null;
+    setExtractingText(true);
+    try {
+      const lines = await extractDocumentTextLines(doc);
+      setExtractedPages(lines);
+      return lines;
+    } catch {
+      setError('Could not inspect text content on this PDF.');
+      return null;
+    } finally {
+      setExtractingText(false);
+    }
+  };
+
+  const mergeUniqueBoxes = (incoming: RedactBox[]): { addedCount: number; firstHitPage: number | null } => {
+    let addedCount = 0;
+    let firstHitPage: number | null = null;
+    setBoxes((prev) => {
+      const next = [...prev];
+      for (const cand of incoming) {
+        const duplicate = next.some(
+          (existing) =>
+            existing.pageNumber === cand.pageNumber &&
+            existing.source === cand.source &&
+            Math.abs(existing.xPct - cand.xPct) < 0.008 &&
+            Math.abs(existing.yPct - cand.yPct) < 0.008 &&
+            Math.abs(existing.wPct - cand.wPct) < 0.015
+        );
+        if (!duplicate) {
+          next.push(cand);
+          addedCount++;
+          if (firstHitPage === null) firstHitPage = cand.pageNumber;
+        }
+      }
+      return next;
+    });
+    return { addedCount, firstHitPage };
+  };
+
+  const handleSearchAndAdd = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    const query = searchQuery.trim();
+    if (!query) {
+      setSearchStatusMsg('Enter a word or phrase to search.');
+      return;
+    }
+    setError(null);
+    const pages = await ensureExtractedText();
+    if (!pages) return;
+
+    const hits = findSearchMatchesInDocumentLines(pages, query);
+    if (hits.length === 0) {
+      setSearchStatusMsg(`No matches found for "${query}".`);
+      return;
+    }
+
+    const { addedCount, firstHitPage } = mergeUniqueBoxes(hits);
+    if (addedCount > 0) {
+      setSearchStatusMsg(
+        `Added ${addedCount} ${addedCount === 1 ? 'match' : 'matches'} for "${query}"`
+      );
+      if (firstHitPage && firstHitPage !== currentPage) {
+        setCurrentPage(firstHitPage);
+      }
+    } else {
+      setSearchStatusMsg(
+        `Found ${hits.length} ${hits.length === 1 ? 'match' : 'matches'} (already queued)`
+      );
+    }
+  };
+
+  const handleSmartDetect = async (kind: RedactPatternKind) => {
+    setError(null);
+    const pages = await ensureExtractedText();
+    if (!pages) return;
+
+    const hits = detectSmartPatternsInDocumentLines(pages, kind);
+    const labelMap: Record<RedactPatternKind, string> = {
+      email: 'email',
+      phone: 'phone number',
+      'id-card': 'ID / card number',
+    };
+    if (hits.length === 0) {
+      setDetectStatusMsg(`No ${labelMap[kind]}s detected.`);
+      return;
+    }
+
+    const { addedCount, firstHitPage } = mergeUniqueBoxes(hits);
+    if (addedCount > 0) {
+      setDetectStatusMsg(
+        `Detected ${addedCount} ${labelMap[kind]}${addedCount === 1 ? '' : 's'} — review below`
+      );
+      if (firstHitPage && firstHitPage !== currentPage) {
+        setCurrentPage(firstHitPage);
+      }
+    } else {
+      setDetectStatusMsg(`All detected ${labelMap[kind]}s are already listed.`);
+    }
+  };
+
+  // ---------------- Pointer Draw / Move / Resize Handlers ----------------
+  const getOverlayPctCoords = (clientX: number, clientY: number) => {
+    const el = overlayRef.current;
+    if (!el) return { xPct: 0, yPct: 0 };
+    const rect = el.getBoundingClientRect();
+    return {
+      xPct: Math.min(1, Math.max(0, (clientX - rect.left) / Math.max(1, rect.width))),
+      yPct: Math.min(1, Math.max(0, (clientY - rect.top) / Math.max(1, rect.height))),
+    };
+  };
+
+  const handleOverlayPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    setSelectedBoxId(null);
+    if (!drawMode) return;
+    e.preventDefault();
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore synthetic pointer capture failure
+    }
+    const pt = getOverlayPctCoords(e.clientX, e.clientY);
+    drawStartRef.current = pt;
+    setDraftRect({ xPct: pt.xPct, yPct: pt.yPct, wPct: 0, hPct: 0 });
+  };
+
+  const handleOverlayPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const start = drawStartRef.current;
+    if (!start) return;
+    const pt = getOverlayPctCoords(e.clientX, e.clientY);
+    setDraftRect({
+      xPct: Math.min(start.xPct, pt.xPct),
+      yPct: Math.min(start.yPct, pt.yPct),
+      wPct: Math.abs(pt.xPct - start.xPct),
+      hPct: Math.abs(pt.yPct - start.yPct),
+    });
+  };
+
+  const handleOverlayPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    const start = drawStartRef.current;
+    drawStartRef.current = null;
+    if (!start) {
+      setDraftRect(null);
+      return;
+    }
+
+    const pt = getOverlayPctCoords(e.clientX, e.clientY);
+    const finalRect = {
+      xPct: Math.min(start.xPct, pt.xPct),
+      yPct: Math.min(start.yPct, pt.yPct),
+      wPct: Math.abs(pt.xPct - start.xPct),
+      hPct: Math.abs(pt.yPct - start.yPct),
+    };
+
+    if (finalRect.wPct >= 0.012 && finalRect.hPct >= 0.012) {
+      const clamped = clampRedactBoxRect(finalRect);
+      const id = `draw-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const next: RedactBox = {
+        id,
+        pageNumber: currentPage,
+        ...clamped,
+        source: 'draw',
+        label: 'Drawn redaction box',
+        enabled: true,
+      };
+      setBoxes((prev) => [...prev, next]);
+      setSelectedBoxId(id);
+    }
+    setDraftRect(null);
+  };
+
+  const handleBoxPointerDown = (
+    e: React.PointerEvent<HTMLElement>,
+    box: RedactBox,
+    mode: 'move' | 'resize'
+  ) => {
+    e.stopPropagation();
+    e.preventDefault();
+    setSelectedBoxId(box.id);
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore synthetic pointer capture failure
+    }
+    boxInteractionRef.current = {
+      type: mode,
+      boxId: box.id,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      startRect: {
+        xPct: box.xPct,
+        yPct: box.yPct,
+        wPct: box.wPct,
+        hPct: box.hPct,
+      },
+    };
+  };
+
+  const handleBoxPointerMove = (e: React.PointerEvent<HTMLElement>) => {
+    const active = boxInteractionRef.current;
+    if (!active) return;
+    const el = overlayRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+
+    const dxPct = (e.clientX - active.startClientX) / rect.width;
+    const dyPct = (e.clientY - active.startClientY) / rect.height;
+
+    setBoxes((prev) =>
+      prev.map((item) => {
+        if (item.id !== active.boxId) return item;
+        if (active.type === 'move') {
+          const moved = clampRedactBoxRect({
+            ...active.startRect,
+            xPct: active.startRect.xPct + dxPct,
+            yPct: active.startRect.yPct + dyPct,
+          });
+          return { ...item, ...moved };
+        }
+        const resized = resizeRedactBoxRect(active.startRect, dxPct, dyPct);
+        return { ...item, ...resized };
+      })
+    );
+  };
+
+  const handleBoxPointerUp = () => {
+    boxInteractionRef.current = null;
+  };
+
+  const handleToggleBoxEnabled = (id: string) => {
+    setBoxes((prev) =>
+      prev.map((b) => (b.id === id ? { ...b, enabled: !b.enabled } : b))
+    );
+  };
+
+  const handleDeleteBox = (id: string) => {
+    setBoxes((prev) => prev.filter((b) => b.id !== id));
+    if (selectedBoxId === id) setSelectedBoxId(null);
+  };
+
+  const handleApplyRedaction = async () => {
+    if (!sourceFile) return;
+    const enabledCount = boxes.filter((b) => b.enabled).length;
+    if (enabledCount === 0) {
+      setError('Draw, search, or auto-detect at least one active redaction box first.');
+      return;
+    }
+
+    setProcessing(true);
+    setProgress(5);
+    setStatusMsg('Preparing permanent pixel redaction...');
+    setError(null);
+    setResult(null);
+
+    try {
+      const output = await applyRedactionsToPdf(
+        sourceFile,
+        boxes,
+        pdfjsLib,
+        (pct, msg) => {
+          setProgress(pct);
+          setStatusMsg(msg);
+        }
+      );
+      setResult(output);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to apply permanent redaction.');
+    } finally {
+      setProcessing(false);
+    }
+  };
+
+  if (!sourceFile) {
+    return (
+      <div className="mx-auto max-w-4xl space-y-4">
+        <DropZone
+          accept=".pdf,application/pdf"
+          multiple={false}
+          title="Drop your PDF file to permanently redact"
+          subtitle="Draw black boxes, search phrases, or auto-detect emails, phones, and IDs locally in RAM"
+          sampleLabel="Try with Sample PDF"
+          onUseSample={async () => handleFileSelected([await createSampleRedactPdf()])}
+          onFilesSelected={handleFileSelected}
+        />
+        {error && (
+          <div
+            role="alert"
+            className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800 dark:border-rose-900/80 dark:bg-rose-950/40 dark:text-rose-200"
+          >
+            {error}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  if (result) {
+    return (
+      <ProtectPreviewCard
+        result={result}
+        readyTitle="Redacted PDF Ready"
+        downloadLabel="Download Redacted PDF"
+        clearLabel="Clear / Redact Another File"
+        testId="protect-redact-result"
+        onAdjustSettings={() => setResult(null)}
+        onReset={handleResetAll}
+      />
+    );
+  }
+
+  const currentPageBoxes = boxes.filter((b) => b.pageNumber === currentPage);
+  const enabledCount = boxes.filter((b) => b.enabled).length;
+
+  return (
+    <div className="grid grid-cols-1 gap-6 lg:grid-cols-[1fr_360px]">
+      {/* Center / Main Column: Single-Page PDF Canvas & Interactive Draw/Edit Overlay */}
+      <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5 dark:border-slate-800 dark:bg-[#131A26]">
+        {/* Top Viewer Controls */}
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3 dark:border-slate-800">
+          <div className="min-w-0">
+            <div className="truncate text-sm font-bold text-slate-900 dark:text-white">
+              {sourceFile.name}
+            </div>
+            <div className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+              {formatFileSize(sourceFile.size)} ·{' '}
+              {currentPageBoxes.filter((b) => b.enabled).length} redaction
+              {currentPageBoxes.filter((b) => b.enabled).length === 1 ? '' : 's'} on this page
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Zoom Controls */}
+            <div className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5 dark:border-slate-700 dark:bg-slate-800">
+              <button
+                type="button"
+                aria-label="Zoom out"
+                onClick={() => setZoomScale((z) => Math.max(0.75, Math.round((z - 0.25) * 100) / 100))}
+                disabled={zoomScale <= 0.75}
+                className="rounded-md p-1.5 text-slate-600 hover:bg-white disabled:opacity-40 dark:text-slate-300 dark:hover:bg-slate-700"
+              >
+                <ZoomOut className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                aria-label="Reset zoom to fit width"
+                onClick={() => setZoomScale(1)}
+                className="px-2 text-[11px] font-semibold text-slate-700 hover:text-rose-600 dark:text-slate-200 tabular-nums"
+              >
+                {zoomScale === 1 ? 'Fit' : `${Math.round(zoomScale * 100)}%`}
+              </button>
+              <button
+                type="button"
+                aria-label="Zoom in"
+                onClick={() => setZoomScale((z) => Math.min(2, Math.round((z + 0.25) * 100) / 100))}
+                disabled={zoomScale >= 2}
+                className="rounded-md p-1.5 text-slate-600 hover:bg-white disabled:opacity-40 dark:text-slate-300 dark:hover:bg-slate-700"
+              >
+                <ZoomIn className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </div>
+
+            {/* Pagination */}
+            <button
+              type="button"
+              onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+              disabled={pageLoading || currentPage <= 1}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-45 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+            >
+              <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
+              Prev
+            </button>
+            <span className="px-1 text-xs font-semibold text-slate-600 dark:text-slate-300 tabular-nums">
+              {pageLoading || totalPages === 0 ? 'Loading...' : `Page ${currentPage} of ${totalPages}`}
+            </span>
+            <button
+              type="button"
+              onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+              disabled={pageLoading || currentPage >= totalPages}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-45 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+            >
+              Next
+              <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              onClick={handleResetAll}
+              className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+            >
+              Change PDF
+            </button>
+          </div>
+        </div>
+
+        {/* Mode Selector Bar */}
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div className="inline-flex items-center gap-1 rounded-lg bg-slate-100 p-1 dark:bg-slate-900">
+            <button
+              type="button"
+              aria-pressed={drawMode}
+              onClick={() => setDrawMode(true)}
+              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
+                drawMode
+                  ? 'bg-white text-rose-600 shadow-xs dark:bg-slate-800 dark:text-rose-400'
+                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-300'
+              }`}
+            >
+              <Square className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+              Draw Redact Box
+            </button>
+            <button
+              type="button"
+              aria-pressed={!drawMode}
+              onClick={() => setDrawMode(false)}
+              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
+                !drawMode
+                  ? 'bg-white text-rose-600 shadow-xs dark:bg-slate-800 dark:text-rose-400'
+                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-300'
+              }`}
+            >
+              <MousePointer2 className="h-3.5 w-3.5" aria-hidden="true" />
+              Select / Edit Boxes
+            </button>
+          </div>
+
+          <span className="text-[11px] text-slate-500 dark:text-slate-400">
+            {drawMode
+              ? 'Click and drag on page to draw black redaction rectangles'
+              : 'Click any redaction box to move, resize, or delete it'}
+          </span>
+        </div>
+
+        {/* Canvas + Interactive Redact Overlay */}
+        <div className="relative flex min-h-[400px] items-center justify-center overflow-auto rounded-lg bg-slate-100 p-3 dark:bg-slate-950">
+          {(pageLoading || pageRendering) && (
+            <div className="absolute inset-0 z-20 flex items-center justify-center bg-white/60 dark:bg-slate-950/60">
+              <span className="inline-flex items-center gap-1.5 rounded-md bg-white px-3 py-1.5 text-xs font-medium text-slate-600 shadow-xs dark:bg-slate-800 dark:text-slate-300">
+                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                Rendering Page {currentPage}...
+              </span>
+            </div>
+          )}
+
+          <div
+            ref={overlayRef}
+            data-testid="redact-page-overlay"
+            onPointerDown={handleOverlayPointerDown}
+            onPointerMove={handleOverlayPointerMove}
+            onPointerUp={handleOverlayPointerUp}
+            onPointerCancel={handleOverlayPointerUp}
+            className={`relative inline-block max-w-full touch-none select-none shadow-sm ${
+              drawMode ? 'cursor-crosshair' : 'cursor-default'
+            }`}
+          >
+            <canvas
+              ref={canvasRef}
+              data-testid="redact-editor-canvas"
+              className="block max-w-full rounded border border-slate-300 bg-white dark:border-slate-700"
+            />
+
+            {/* Draft Rectangle During Drag */}
+            {draftRect && draftRect.wPct > 0 && draftRect.hPct > 0 && (
+              <div
+                style={{
+                  left: `${draftRect.xPct * 100}%`,
+                  top: `${draftRect.yPct * 100}%`,
+                  width: `${draftRect.wPct * 100}%`,
+                  height: `${draftRect.hPct * 100}%`,
+                }}
+                className="pointer-events-none absolute border border-rose-500 bg-black/85"
+              />
+            )}
+
+            {/* Existing Redact Boxes */}
+            {currentPageBoxes.map((box) => {
+              const selected = selectedBoxId === box.id;
+              return (
+                <div
+                  key={box.id}
+                  data-testid={`redact-box-${box.source}`}
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Delete' || e.key === 'Backspace') {
+                      e.preventDefault();
+                      handleDeleteBox(box.id);
+                    }
+                  }}
+                  onPointerDown={(e) => handleBoxPointerDown(e, box, 'move')}
+                  onPointerMove={handleBoxPointerMove}
+                  onPointerUp={handleBoxPointerUp}
+                  onPointerCancel={handleBoxPointerUp}
+                  onClick={(e) => e.stopPropagation()}
+                  style={{
+                    left: `${box.xPct * 100}%`,
+                    top: `${box.yPct * 100}%`,
+                    width: `${box.wPct * 100}%`,
+                    height: `${box.hPct * 100}%`,
+                  }}
+                  className={`group absolute touch-none cursor-move transition-shadow ${
+                    box.enabled
+                      ? selected
+                        ? 'bg-black ring-2 ring-rose-500'
+                        : 'bg-black/95 ring-1 ring-rose-500/60 hover:ring-rose-500'
+                      : 'border border-dashed border-amber-500 bg-amber-500/15'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    aria-label={`Delete redaction ${box.label}`}
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleDeleteBox(box.id);
+                    }}
+                    className="absolute -right-2 -top-2 flex h-4 w-4 items-center justify-center rounded-full bg-rose-600 text-white opacity-90 shadow-xs hover:bg-rose-700"
+                  >
+                    <X className="h-2.5 w-2.5" aria-hidden="true" />
+                  </button>
+
+                  <button
+                    type="button"
+                    aria-label={`Resize redaction ${box.label}`}
+                    onPointerDown={(e) => handleBoxPointerDown(e, box, 'resize')}
+                    onPointerMove={handleBoxPointerMove}
+                    onPointerUp={handleBoxPointerUp}
+                    onPointerCancel={handleBoxPointerUp}
+                    className="absolute -bottom-1 -right-1 h-3 w-3 cursor-nwse-resize rounded-xs border border-white bg-rose-600 shadow-xs"
+                  />
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+
+      {/* Right Column: Search & Offline Smart Auto-Detect + Review Queue */}
+      <div className="space-y-4">
+        {/* Search Text */}
+        <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-[#131A26]">
+          <h2 className="text-sm font-bold text-slate-900 dark:text-white">
+            Search &amp; Redact Text
+          </h2>
+          <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+            Find any word or phrase across all pages in 1 click.
+          </p>
+
+          <form onSubmit={(e) => void handleSearchAndAdd(e)} className="mt-3 flex gap-2">
+            <input
+              type="text"
+              aria-label="Search text to redact"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="e.g. CONFIDENTIAL or name"
+              className="h-9 min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-900 focus:border-rose-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+            />
+            <button
+              type="submit"
+              disabled={extractingText}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-slate-900 px-3 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50 dark:bg-white dark:text-slate-900 dark:hover:bg-slate-200 shrink-0"
+            >
+              <Search className="h-3.5 w-3.5" aria-hidden="true" />
+              Find &amp; Mark
+            </button>
+          </form>
+
+          {searchStatusMsg && (
+            <p
+              data-testid="redact-search-status"
+              className="mt-2 text-xs font-medium text-slate-600 dark:text-slate-300"
+            >
+              {searchStatusMsg}
+            </p>
+          )}
+        </div>
+
+        {/* Quick Smart Detect (100% Offline Regex) */}
+        <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-[#131A26]">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-sm font-bold text-slate-900 dark:text-white">
+              Quick Smart Detect
+            </h2>
+            <span className="text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
+              Offline Regex
+            </span>
+          </div>
+          <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+            Auto-detect sensitive patterns to review before flattening.
+          </p>
+
+          <div className="mt-3 grid grid-cols-3 gap-2">
+            <button
+              type="button"
+              disabled={extractingText}
+              onClick={() => void handleSmartDetect('email')}
+              className="flex flex-col items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-2.5 text-[11px] font-semibold text-slate-700 hover:border-rose-300 hover:bg-rose-50/60 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-rose-700"
+            >
+              <Mail className="h-4 w-4 text-rose-600 dark:text-rose-400" aria-hidden="true" />
+              Emails
+            </button>
+            <button
+              type="button"
+              disabled={extractingText}
+              onClick={() => void handleSmartDetect('phone')}
+              className="flex flex-col items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-2.5 text-[11px] font-semibold text-slate-700 hover:border-rose-300 hover:bg-rose-50/60 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-rose-700"
+            >
+              <Phone className="h-4 w-4 text-rose-600 dark:text-rose-400" aria-hidden="true" />
+              Phones
+            </button>
+            <button
+              type="button"
+              disabled={extractingText}
+              onClick={() => void handleSmartDetect('id-card')}
+              className="flex flex-col items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-2.5 text-[11px] font-semibold text-slate-700 hover:border-rose-300 hover:bg-rose-50/60 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-rose-700"
+            >
+              <CreditCard className="h-4 w-4 text-rose-600 dark:text-rose-400" aria-hidden="true" />
+              IDs / Cards
+            </button>
+          </div>
+
+          {detectStatusMsg && (
+            <p
+              data-testid="redact-detect-status"
+              className="mt-2 text-xs font-medium text-slate-600 dark:text-slate-300"
+            >
+              {detectStatusMsg}
+            </p>
+          )}
+        </div>
+
+        {/* Review Queue & Permanent Redaction Action */}
+        <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-[#131A26]">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-bold text-slate-800 dark:text-slate-200 tabular-nums">
+              Queued Redactions ({enabledCount} active)
+            </span>
+            {boxes.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setBoxes([]);
+                  setSelectedBoxId(null);
+                  setSearchStatusMsg(null);
+                  setDetectStatusMsg(null);
+                }}
+                className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 hover:text-rose-600 dark:text-slate-400 dark:hover:text-rose-400"
+              >
+                <Eraser className="h-3 w-3" aria-hidden="true" />
+                Clear All
+              </button>
+            )}
+          </div>
+
+          {boxes.length === 0 ? (
+            <p className="mt-2 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+              Draw a black box directly on the page or use Search / Smart Detect above. Uncheck any false positive before applying.
+            </p>
+          ) : (
+            <ul
+              data-testid="redact-review-list"
+              className="mt-2.5 max-h-48 space-y-1.5 overflow-y-auto"
+            >
+              {boxes.map((box) => (
+                <li
+                  key={box.id}
+                  className={`flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-xs ${
+                    box.enabled
+                      ? 'border-slate-200 bg-slate-50 dark:border-slate-700 dark:bg-slate-900'
+                      : 'border-slate-200/60 bg-slate-50/40 opacity-60 dark:border-slate-800 dark:bg-slate-950'
+                  }`}
+                >
+                  <label className="flex cursor-pointer items-center gap-2 shrink-0">
+                    <input
+                      type="checkbox"
+                      checked={box.enabled}
+                      aria-label={`Include redaction ${box.label}`}
+                      onChange={() => handleToggleBoxEnabled(box.id)}
+                      className="h-3.5 w-3.5 rounded accent-rose-600"
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCurrentPage(box.pageNumber);
+                      setSelectedBoxId(box.id);
+                    }}
+                    className="min-w-0 flex-1 truncate text-left font-medium text-slate-700 dark:text-slate-200"
+                  >
+                    <span className="font-mono text-[11px] text-slate-400">
+                      P{box.pageNumber}
+                    </span>{' '}
+                    {box.label}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteBox(box.id)}
+                    aria-label={`Remove redaction ${box.label}`}
+                    className="rounded p-1 text-slate-400 hover:bg-rose-100 hover:text-rose-600 dark:hover:bg-rose-950/60 dark:hover:text-rose-400"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+
+          {error && (
+            <div
+              role="alert"
+              className="mt-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800 dark:border-rose-900/80 dark:bg-rose-950/40 dark:text-rose-200"
+            >
+              {error}
+            </div>
+          )}
+
+          {processing && (
+            <div className="mt-3 space-y-1.5">
+              <div className="flex items-center justify-between text-xs font-medium text-slate-600 dark:text-slate-300">
+                <span>{statusMsg}</span>
+                <span className="font-mono tabular-nums text-rose-600 dark:text-rose-400">
+                  {progress}%
+                </span>
+              </div>
+              <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+                <div
+                  className="h-full rounded-full bg-rose-600 transition-all duration-150"
+                  style={{ width: `${Math.max(4, progress)}%` }}
+                />
+              </div>
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={() => void handleApplyRedaction()}
+            disabled={processing || enabledCount === 0}
+            className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-lg bg-rose-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-rose-700 disabled:opacity-50 transition-colors shadow-xs"
+          >
+            <ShieldAlert className="h-4 w-4" aria-hidden="true" />
+            Apply Redaction
+          </button>
+
+          <p className="mt-2 text-[11px] leading-snug text-slate-500 dark:text-slate-400">
+            Redacted pages are burned into 2.0× pixel images with #000000 boxes—no selectable text or Ctrl+F data remains underneath. Untouched pages stay crisp vectors.
+          </p>
+        </div>
+      </div>
+    </div>
+  );
+};
