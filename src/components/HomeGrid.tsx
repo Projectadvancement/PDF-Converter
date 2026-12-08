@@ -30,7 +30,7 @@ const MAIN_TOOLS: Array<{
     id: 'merge',
     title: 'Merge PDF',
     description:
-      'Combine multiple PDF files in your preferred order. Drag or nudge files up and down before saving.',
+      'Combine and reorder multiple PDFs into one clean file.',
     icon: Layers,
     iconBg: 'bg-rose-50 text-rose-600 dark:bg-rose-950/60 dark:text-rose-400',
     cta: 'Open Merge Tool',
@@ -39,7 +39,7 @@ const MAIN_TOOLS: Array<{
     id: 'split',
     title: 'Split PDF',
     description:
-      'See every page as a thumbnail. Click to extract or delete pages, rotate pages, or enter ranges like 1-3, 5.',
+      'Extract, delete, or rotate pages visually or by range.',
     icon: Scissors,
     iconBg: 'bg-amber-50 text-amber-600 dark:bg-amber-950/60 dark:text-amber-400',
     cta: 'Open Split Tool',
@@ -48,7 +48,7 @@ const MAIN_TOOLS: Array<{
     id: 'compress',
     title: 'Compress PDF',
     description:
-      'Choose Low, Medium, or High compression to shrink large PDFs while comparing exact size saved.',
+      'Shrink PDFs from Gentle to Compact with live size comparison.',
     icon: Minimize2,
     iconBg: 'bg-emerald-50 text-emerald-600 dark:bg-emerald-950/60 dark:text-emerald-400',
     cta: 'Open Compress Tool',
@@ -57,7 +57,7 @@ const MAIN_TOOLS: Array<{
     id: 'convert',
     title: 'Document & Image Converter',
     description:
-      'Convert between PDF, Word (.docx), Markdown, TXT, HTML, PNG, JPG, and WebP with one click.',
+      'Convert PDF, Word, Excel, PowerPoint, and images offline.',
     icon: RefreshCw,
     iconBg: 'bg-indigo-50 text-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-400',
     cta: 'Open Converter',
@@ -66,7 +66,7 @@ const MAIN_TOOLS: Array<{
     id: 'protect',
     title: 'Protect PDF',
     description:
-      'Sign PDFs by drawing, typing, or uploading a PNG, and place date or text stamps cleanly in RAM.',
+      'Sign, watermark, number pages, and permanently redact secrets.',
     icon: FileSignature,
     iconBg: 'bg-sky-50 text-sky-600 dark:bg-sky-950/60 dark:text-sky-400',
     cta: 'Open Protect Tool',
