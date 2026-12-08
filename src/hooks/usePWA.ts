@@ -156,15 +156,7 @@ export function usePWAInstall(): PWAInstallState {
 
   const baseUrl = import.meta.env.BASE_URL || '/';
 
-  const sharedAppUrl = useMemo(
-    () =>
-      resolveSharedAppUrl(
-        origin,
-        import.meta.env.VITE_SHARED_APP_URL as string | undefined,
-        baseUrl
-      ),
-    [origin, baseUrl]
-  );
+  const sharedAppUrl = useMemo(() => resolveSharedAppUrl(origin, baseUrl), [origin, baseUrl]);
 
   const standaloneInstallUrl = useMemo(
     () => buildStandaloneInstallUrl(origin, baseUrl),
