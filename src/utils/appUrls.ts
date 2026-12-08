@@ -5,16 +5,7 @@ function normalizeBasePath(basePath = '/'): string {
   return withLeading.endsWith('/') ? withLeading : `${withLeading}/`;
 }
 
-export function resolveSharedAppUrl(
-  currentOrigin: string,
-  envSharedUrl?: string,
-  basePath = '/'
-): string {
-  const configured = envSharedUrl?.trim();
-  if (configured && /^https?:\/\//i.test(configured)) {
-    return configured.replace(/\/+$/, '');
-  }
-
+export function resolveSharedAppUrl(currentOrigin: string, basePath = '/'): string {
   const trimmedOrigin = currentOrigin.trim().replace(/\/+$/, '');
   if (!trimmedOrigin) return '';
 
@@ -22,13 +13,7 @@ export function resolveSharedAppUrl(
   const suffix = normalizedBase === '/' ? '' : normalizedBase;
 
   try {
-    const parsed = new URL(trimmedOrigin);
-    if (parsed.hostname.startsWith('ais-dev-')) {
-      parsed.hostname = parsed.hostname.replace(/^ais-dev-/, 'ais-pre-');
-      parsed.protocol = 'https:';
-      return `${parsed.origin}${suffix}`;
-    }
-    return `${parsed.origin}${suffix}`;
+    return `${new URL(trimmedOrigin).origin}${suffix}`;
   } catch {
     return `${trimmedOrigin}${suffix}`;
   }
