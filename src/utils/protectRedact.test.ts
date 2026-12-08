@@ -1,13 +1,64 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { PDFDocument, PDFName, PDFRawStream, StandardFonts, decodePDFRawStream } from 'pdf-lib';
 import {
   buildTextLinesFromSpans,
   clampRedactBoxRect,
   detectSmartPatternsInDocumentLines,
   findSearchMatchesInDocumentLines,
   mapPdfTextItemToVisualSpan,
+  replaceWithBlankPage,
   resizeRedactBoxRect,
+  saveVisiblePagesOnly,
 } from './protectRedact';
+
+// Builds a 2-page PDF: page 2 holds the secret, page 1 links to page 2, author is set.
+async function makeSecretPdf(): Promise<Uint8Array> {
+  const doc = await PDFDocument.create();
+  doc.setAuthor('Alice Example');
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+  const first = doc.addPage([300, 300]);
+  const second = doc.addPage([300, 300]);
+  second.drawText('TOPSECRET', { x: 20, y: 150, size: 18, font });
+  const link = doc.context.register(
+    doc.context.obj({ Type: 'Annot', Subtype: 'Link', Rect: [0, 0, 50, 50], Dest: [second.ref, 'Fit'] })
+  );
+  first.node.set(PDFName.of('Annots'), doc.context.obj([link]));
+  return doc.save();
+}
+
+// Looks through every object in the file, hidden ones included, for the secret and the author.
+async function findLeftovers(bytes: Uint8Array) {
+  const doc = await PDFDocument.load(bytes);
+  const secretHex = Buffer.from('TOPSECRET').toString('hex').toUpperCase();
+  let secret = false;
+  let pageObjects = 0;
+  for (const [, obj] of doc.context.enumerateIndirectObjects()) {
+    if (obj instanceof PDFRawStream) {
+      const text = Buffer.from(decodePDFRawStream(obj).decode()).toString('latin1').toUpperCase();
+      if (text.includes(secretHex) || text.includes('TOPSECRET')) secret = true;
+    } else if (obj.toString().includes('/Type /Page') && !obj.toString().includes('/Type /Pages')) {
+      pageObjects++;
+    }
+  }
+  return { secret, author: doc.getAuthor() ?? '', pageObjects, visiblePages: doc.getPageCount() };
+}
+
+test('redacting a page leaves no hidden copy of its text, even when another page links to it', async () => {
+  // Control: the old way (removePage + insertPage + save) keeps the secret, so the check below can see it.
+  const before = await PDFDocument.load(await makeSecretPdf());
+  before.removePage(1);
+  before.insertPage(1, [300, 300]);
+  assert.equal((await findLeftovers(await before.save())).secret, true);
+
+  const doc = await PDFDocument.load(await makeSecretPdf());
+  replaceWithBlankPage(doc, 1, 300, 300);
+  const found = await findLeftovers(await saveVisiblePagesOnly(doc));
+
+  assert.equal(found.visiblePages, 2);
+  assert.equal(found.secret, false);
+  assert.equal(found.author, '');
+});
 
 test('mapPdfTextItemToVisualSpan maps 0 deg and 90 deg rotated viewport transforms into 0..1 visual coords', () => {
   // Upright 600x800 viewport: transform scales Y downward: [1, 0, 0, -1, 0, 800]

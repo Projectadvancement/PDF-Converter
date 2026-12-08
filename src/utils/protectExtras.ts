@@ -1,4 +1,4 @@
-import { PDFDocument, StandardFonts, degrees, rgb } from 'pdf-lib';
+import { PDFDocument, type PDFPage, StandardFonts, degrees, rgb } from 'pdf-lib';
 import { parseHexRgbColor, sanitizeWinAnsiText } from './formatters';
 import {
   getUprightPageDimensions,
@@ -6,6 +6,7 @@ import {
   normalizePageRotation,
   type PdfVisibleBox,
   resolveVisiblePageBox,
+  trimCanvasToTransparentPng,
 } from './protectPdf';
 
 export type WatermarkStyle = 'diagonal' | 'tiled';
@@ -199,6 +200,28 @@ export function computePageNumberPlacement(
   };
 }
 
+async function renderWatermarkTextPng(text: string, colorHex: string) {
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Canvas 2D context unavailable.');
+  try {
+    const fontCss = 'bold 160px Arial, "Helvetica Neue", sans-serif';
+    ctx.font = fontCss;
+    canvas.width = Math.ceil(ctx.measureText(text).width) + 40;
+    canvas.height = 260;
+    ctx.font = fontCss; // resizing a canvas resets its font
+    ctx.fillStyle = colorHex;
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, 20, canvas.height / 2);
+    const png = await trimCanvasToTransparentPng(canvas, 2);
+    if (!png) throw new Error('Could not draw the watermark text.');
+    return png;
+  } finally {
+    canvas.width = 0;
+    canvas.height = 0;
+  }
+}
+
 export async function applyWatermarkToPdf(
   sourceFile: File,
   options: WatermarkOptions,
@@ -220,6 +243,36 @@ export async function applyWatermarkToPdf(
   const requestedFontSize = clampWatermarkFontSize(options.fontSize);
   const parsedColor = parseHexRgbColor(options.colorHex) ?? { r: 0.39, g: 0.45, b: 0.55 };
   const color = rgb(parsedColor.r, parsedColor.g, parsedColor.b);
+
+  // Helvetica only covers Latin-1, so letters such as Vietnamese "ả" or "ớ" become "?".
+  // When the sanitizer had to add a "?", draw a picture of the real text instead.
+  const countQuestionMarks = (s: string) => s.split('?').length - 1;
+  const textPng =
+    countQuestionMarks(safeText) > countQuestionMarks(options.text)
+      ? await renderWatermarkTextPng(
+          options.text.trim(),
+          parseHexRgbColor(options.colorHex) ? options.colorHex : '#64738C'
+        )
+      : null;
+  const textImage = textPng ? await pdfDoc.embedPng(textPng.pngBytes) : null;
+  // The picture fills the same box drawText centers on: cap height (0.72 x font size) tall.
+  const measureWidth = (size: number) =>
+    textPng ? textPng.aspectRatio * size * 0.72 : font.widthOfTextAtSize(safeText, size);
+  const drawWatermark = (
+    page: PDFPage,
+    placement: ReturnType<typeof computeRotatedTextCenterPlacement>
+  ) => {
+    const common = { x: placement.x, y: placement.y, opacity, rotate: degrees(placement.rotateDegrees) };
+    if (textImage) {
+      page.drawImage(textImage, {
+        ...common,
+        width: measureWidth(placement.fontSize),
+        height: placement.fontSize * 0.72,
+      });
+    } else {
+      page.drawText(safeText, { ...common, size: placement.fontSize, font, color });
+    }
+  };
 
   let stampedPages = 0;
 
@@ -247,22 +300,14 @@ export async function applyWatermarkToPdf(
         visibleBox,
         rotation,
         requestedFontSize,
-        (size) => font.widthOfTextAtSize(safeText, size),
+        measureWidth,
         diagonalSpan * 0.84
       );
 
-      page.drawText(safeText, {
-        x: placement.x,
-        y: placement.y,
-        size: placement.fontSize,
-        font,
-        color,
-        opacity,
-        rotate: degrees(placement.rotateDegrees),
-      });
+      drawWatermark(page, placement);
     } else {
       const tileFontSize = Math.min(requestedFontSize, Math.max(14, Math.round(dispW * 0.14)));
-      const textWidth = font.widthOfTextAtSize(safeText, tileFontSize);
+      const textWidth = measureWidth(tileFontSize);
       const centers = computeTiledWatermarkCenters(dispW, dispH, textWidth, tileFontSize);
       const tileAngle = 35;
 
@@ -274,17 +319,9 @@ export async function applyWatermarkToPdf(
           visibleBox,
           rotation,
           tileFontSize,
-          (size) => font.widthOfTextAtSize(safeText, size)
+          measureWidth
         );
-        page.drawText(safeText, {
-          x: placement.x,
-          y: placement.y,
-          size: placement.fontSize,
-          font,
-          color,
-          opacity,
-          rotate: degrees(placement.rotateDegrees),
-        });
+        drawWatermark(page, placement);
       }
     }
 

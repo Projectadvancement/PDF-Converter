@@ -1,4 +1,4 @@
-import { PDFDocument, PageSizes, StandardFonts, rgb } from 'pdf-lib';
+import { PDFDocument, type PDFPage, PageSizes, StandardFonts, rgb } from 'pdf-lib';
 import type * as pdfjsTypes from 'pdfjs-dist';
 import type { ProtectOutputResult } from './protectExtras';
 
@@ -412,6 +412,37 @@ export async function extractDocumentTextLines(
  *   the flattened image (zero underlying text or Ctrl+F data left underneath).
  * - Pages with NO enabled redaction boxes remain completely untouched original vector pages.
  */
+/**
+ * Swaps a page for a blank one. removePage() alone only unlinks the page: its object, with the
+ * original text, stays in the file, and links on other pages can still point at it. So the old
+ * object is emptied too.
+ */
+export function replaceWithBlankPage(
+  pdfDoc: PDFDocument,
+  pageIndex: number,
+  width: number,
+  height: number
+): PDFPage {
+  const originalPageRef = pdfDoc.getPage(pageIndex).ref;
+  pdfDoc.removePage(pageIndex);
+  pdfDoc.context.assign(
+    originalPageRef,
+    pdfDoc.context.obj({ Type: 'Page', MediaBox: [0, 0, width, height] })
+  );
+  return pdfDoc.insertPage(pageIndex, [width, height]);
+}
+
+/**
+ * pdf-lib saves every object it ever loaded, reachable or not. Copying the visible pages into a
+ * fresh document leaves hidden leftovers (and the source's author/title metadata) behind.
+ */
+export async function saveVisiblePagesOnly(pdfDoc: PDFDocument): Promise<Uint8Array> {
+  const cleanDoc = await PDFDocument.create();
+  const keptPages = await cleanDoc.copyPages(pdfDoc, pdfDoc.getPageIndices());
+  keptPages.forEach((page) => cleanDoc.addPage(page));
+  return cleanDoc.save({ useObjectStreams: true });
+}
+
 export async function applyRedactionsToPdf(
   sourceFile: File,
   boxes: RedactBox[],
@@ -506,9 +537,7 @@ export async function applyRedactionsToPdf(
         const pngBytes = new Uint8Array(await pngBlob.arrayBuffer());
         const embeddedPng = await pdfDoc.embedPng(pngBytes);
 
-        // Replace page completely in pdf-lib so zero underlying text/Ctrl+F data remains
-        pdfDoc.removePage(pageIndex);
-        const flattenedPage = pdfDoc.insertPage(pageIndex, [uprightW, uprightH]);
+        const flattenedPage = replaceWithBlankPage(pdfDoc, pageIndex, uprightW, uprightH);
         flattenedPage.drawImage(embeddedPng, {
           x: 0,
           y: 0,
@@ -531,7 +560,7 @@ export async function applyRedactionsToPdf(
   }
 
   onProgress?.(93, 'Building permanently redacted PDF...');
-  const outBytes = await pdfDoc.save({ useObjectStreams: true });
+  const outBytes = await saveVisiblePagesOnly(pdfDoc);
   const baseName = sourceFile.name.replace(/\.pdf$/i, '') || 'document';
   onProgress?.(100, 'Done');
 
