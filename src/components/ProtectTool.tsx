@@ -19,6 +19,7 @@ import {
   RotateCcw,
   ShieldAlert,
   ShieldCheck,
+  Sparkles,
   Trash2,
   Type,
   X,
@@ -38,6 +39,7 @@ import {
   trimCanvasToTransparentPng,
 } from '../utils/protectPdf';
 import { createSamplePdf } from '../utils/sampleGenerator';
+import { CleanTab } from './CleanTab';
 import { DropZone } from './DropZone';
 import { PageNumbersTab } from './PageNumbersTab';
 import { RedactTab } from './RedactTab';
@@ -50,7 +52,7 @@ interface ProtectToolProps {
   onBack: () => void;
 }
 
-type ProtectSubTab = 'sign-stamp' | 'watermark' | 'page-numbers' | 'redact';
+type ProtectSubTab = 'sign-stamp' | 'watermark' | 'page-numbers' | 'redact' | 'clean';
 type StampCreatorTab = 'draw' | 'type' | 'upload' | 'text';
 
 const PROTECT_SUB_TABS: Array<{
@@ -62,6 +64,7 @@ const PROTECT_SUB_TABS: Array<{
   { id: 'watermark', label: 'Watermark', icon: Droplets },
   { id: 'page-numbers', label: 'Page Numbers', icon: Hash },
   { id: 'redact', label: 'Redact', icon: ShieldAlert },
+  { id: 'clean', label: 'Clean', icon: Sparkles },
 ];
 
 const INK_COLORS: Array<{ id: string; label: string; hex: string }> = [
@@ -853,7 +856,9 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ onBack }) => {
         ? 'Stamp clean page numbers in any corner or margin with flexible formats and cover-skip options in RAM.'
         : activeSubTab === 'redact'
           ? 'Permanently black out sensitive regions, searched text, emails, phones, and IDs by flattening redacted pages cleanly in RAM.'
-          : 'Sign PDFs with drawn, typed, or uploaded PNG signatures and add date or text stamps cleanly in RAM.';
+          : activeSubTab === 'clean'
+            ? 'Strip hidden author details, attached files, scripts, and leftover data from a PDF before sharing it, cleanly in RAM.'
+            : 'Sign PDFs with drawn, typed, or uploaded PNG signatures and add date or text stamps cleanly in RAM.';
 
   const activeStep2Label =
     activeSubTab === 'watermark'
@@ -862,7 +867,9 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ onBack }) => {
         ? 'Configure Page Numbers'
         : activeSubTab === 'redact'
           ? 'Mark & Redact'
-          : 'Sign & Place Stamps';
+          : activeSubTab === 'clean'
+            ? 'Choose What to Remove'
+            : 'Sign & Place Stamps';
 
   return (
     <section className="mx-auto max-w-6xl px-4 py-8 sm:px-6">
@@ -916,6 +923,10 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ onBack }) => {
 
       {activeSubTab === 'redact' && (
         <RedactTab onStepChange={setExtraTabStep} />
+      )}
+
+      {activeSubTab === 'clean' && (
+        <CleanTab onStepChange={setExtraTabStep} />
       )}
 
       {activeSubTab === 'sign-stamp' && (

@@ -66,7 +66,7 @@ const MAIN_TOOLS: Array<{
     id: 'protect',
     title: 'Protect PDF',
     description:
-      'Sign, watermark, number pages, and permanently redact secrets.',
+      'Sign, watermark, number pages, redact secrets, and clean hidden data.',
     icon: FileSignature,
     iconBg: 'bg-sky-50 text-sky-600 dark:bg-sky-950/60 dark:text-sky-400',
     cta: 'Open Protect Tool',

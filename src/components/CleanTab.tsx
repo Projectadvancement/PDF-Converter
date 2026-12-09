@@ -1,0 +1,263 @@
+import React, { useEffect, useState } from 'react';
+import { CheckCircle2, FileText, Info, Sparkles } from 'lucide-react';
+import { formatFileSize } from '../utils/formatters';
+import { cleanPdf, type CleanResult } from '../utils/protectClean';
+import { createSamplePdf } from '../utils/sampleGenerator';
+import { DropZone } from './DropZone';
+import { ProtectPreviewCard } from './ProtectPreviewCard';
+
+interface CleanTabProps {
+  onStepChange: (step: 1 | 2 | 3) => void;
+}
+
+const CHOICES = [
+  {
+    key: 'removeDetails',
+    title: 'Hidden details',
+    desc: 'Author, title, software name, dates and the names of people who left comments',
+  },
+  {
+    key: 'removeHiddenContent',
+    title: 'Hidden content',
+    desc: 'Attached files, scripts, auto-run actions and page thumbnails',
+  },
+] as const;
+
+export const CleanTab: React.FC<CleanTabProps> = ({ onStepChange }) => {
+  const [sourceFile, setSourceFile] = useState<File | null>(null);
+  const [choices, setChoices] = useState({ removeDetails: true, removeHiddenContent: true });
+
+  const [processing, setProcessing] = useState<boolean>(false);
+  const [progress, setProgress] = useState<number>(0);
+  const [statusMsg, setStatusMsg] = useState<string>('');
+  const [error, setError] = useState<string | null>(null);
+  const [result, setResult] = useState<CleanResult | null>(null);
+
+  useEffect(() => {
+    const step: 1 | 2 | 3 = result ? 3 : sourceFile ? 2 : 1;
+    onStepChange(step);
+  }, [sourceFile, result, onStepChange]);
+
+  const handleReset = () => {
+    setSourceFile(null);
+    setResult(null);
+    setProcessing(false);
+    setProgress(0);
+    setStatusMsg('');
+    setError(null);
+  };
+
+  const handleFileSelected = (picked: File[]) => {
+    const file = picked[0];
+    if (!file) return;
+    if (!file.name.toLowerCase().endsWith('.pdf') && file.type !== 'application/pdf') {
+      setError('Please choose a valid PDF (.pdf) file.');
+      return;
+    }
+    setResult(null);
+    setError(null);
+    setSourceFile(file);
+  };
+
+  const handleApply = async () => {
+    if (!sourceFile) return;
+
+    setProcessing(true);
+    setProgress(8);
+    setStatusMsg('Preparing to clean...');
+    setError(null);
+    setResult(null);
+
+    try {
+      const output = await cleanPdf(sourceFile, choices, (pct, msg) => {
+        setProgress(pct);
+        setStatusMsg(msg);
+      });
+      setResult(output);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to clean this PDF.');
+    } finally {
+      setProcessing(false);
+    }
+  };
+
+  if (!sourceFile) {
+    return (
+      <div className="mx-auto max-w-4xl space-y-4">
+        <DropZone
+          accept=".pdf,application/pdf"
+          multiple={false}
+          title="Drop your PDF file to clean it"
+          subtitle="Remove hidden author details, attachments and scripts cleanly in RAM"
+          sampleLabel="Try with Sample PDF"
+          onUseSample={async () => handleFileSelected([await createSamplePdf('Annual Report', 4)])}
+          onFilesSelected={handleFileSelected}
+        />
+        {error && (
+          <div
+            role="alert"
+            className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800 dark:border-rose-900/80 dark:bg-rose-950/40 dark:text-rose-200"
+          >
+            {error}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  if (result) {
+    return (
+      <div className="mx-auto max-w-5xl space-y-4">
+        <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-[#131A26]">
+          <div className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+            What was found and removed
+          </div>
+          {result.report.length > 0 ? (
+            <ul className="mt-2 space-y-1.5">
+              {result.report.map((line) => (
+                <li
+                  key={line}
+                  className="flex items-center gap-2 text-sm text-slate-700 dark:text-slate-300"
+                >
+                  <CheckCircle2
+                    className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400"
+                    aria-hidden="true"
+                  />
+                  {line}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">
+              Nothing hidden was found. This file was already clean.
+            </p>
+          )}
+        </div>
+        <ProtectPreviewCard
+          result={result}
+          readyTitle="PDF Cleaned"
+          downloadLabel="Download Clean PDF"
+          clearLabel="Clear / Clean Another File"
+          testId="protect-clean-result"
+          onAdjustSettings={() => setResult(null)}
+          onReset={handleReset}
+        />
+      </div>
+    );
+  }
+
+  const nothingChosen = !choices.removeDetails && !choices.removeHiddenContent;
+
+  return (
+    <div className="mx-auto grid max-w-5xl grid-cols-1 gap-6 lg:grid-cols-[320px_1fr]">
+      {/* Left: File Banner + Good to know */}
+      <div className="space-y-4">
+        <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-[#131A26]">
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-rose-50 text-rose-600 dark:bg-rose-950/60 dark:text-rose-400">
+                <FileText className="h-4 w-4" aria-hidden="true" />
+              </div>
+              <div className="min-w-0">
+                <div className="truncate text-sm font-bold text-slate-900 dark:text-white">
+                  {sourceFile.name}
+                </div>
+                <div className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                  {formatFileSize(sourceFile.size)}
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={handleReset}
+              className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800 shrink-0"
+            >
+              Change
+            </button>
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-[#131A26]">
+          <div className="flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-200">
+            <Info className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
+            Good to know
+          </div>
+          <ul className="mt-2 space-y-1.5 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+            <li>Pages, text, images, links and form fields stay exactly as they are.</li>
+            <li>Old pages and unused data left behind by earlier edits are always cleared.</li>
+            <li>
+              Photos inside the PDF may carry their own hidden camera or location data. This tool
+              cannot clean those.
+            </li>
+          </ul>
+        </div>
+      </div>
+
+      {/* Right: What to remove */}
+      <div className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 dark:border-slate-800 dark:bg-[#131A26]">
+        <h2 className="text-base font-bold text-slate-900 dark:text-white">What to Remove</h2>
+        <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+          Clean a PDF before sharing it, so it carries only what people can see.
+        </p>
+
+        <div className="mt-5 space-y-3">
+          {CHOICES.map((choice) => (
+            <label
+              key={choice.key}
+              className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 dark:border-slate-700 dark:bg-slate-900"
+            >
+              <div>
+                <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                  {choice.title}
+                </div>
+                <div className="text-[11px] text-slate-500 dark:text-slate-400">{choice.desc}</div>
+              </div>
+              <input
+                type="checkbox"
+                checked={choices[choice.key]}
+                onChange={(e) => setChoices({ ...choices, [choice.key]: e.target.checked })}
+                className="h-4 w-4 shrink-0 rounded accent-rose-600"
+              />
+            </label>
+          ))}
+
+          {error && (
+            <div
+              role="alert"
+              className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800 dark:border-rose-900/80 dark:bg-rose-950/40 dark:text-rose-200"
+            >
+              {error}
+            </div>
+          )}
+
+          {processing && (
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between text-xs font-medium text-slate-600 dark:text-slate-300">
+                <span>{statusMsg}</span>
+                <span className="font-mono tabular-nums text-rose-600 dark:text-rose-400">
+                  {progress}%
+                </span>
+              </div>
+              <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+                <div
+                  className="h-full rounded-full bg-rose-600 transition-all duration-150"
+                  style={{ width: `${Math.max(4, progress)}%` }}
+                />
+              </div>
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={() => void handleApply()}
+            disabled={processing || nothingChosen}
+            className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-rose-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-rose-700 disabled:opacity-50 transition-colors shadow-xs"
+          >
+            <Sparkles className={`h-4 w-4 ${processing ? 'animate-pulse' : ''}`} aria-hidden="true" />
+            Clean PDF
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
