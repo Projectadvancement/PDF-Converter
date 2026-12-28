@@ -65,6 +65,7 @@ export const ConverterTool: React.FC<ConverterToolProps> = ({
   const [fromFormat, setFromFormat] = useState<SourceFormat>(initialFrom);
   const [toFormat, setToFormat] = useState<TargetFormat>(initialTo);
   const [files, setFiles] = useState<File[]>([]);
+  const [skippedNote, setSkippedNote] = useState('');
   const [imagePageSize, setImagePageSize] = useState<ImagePageSize>('a4');
   const [documentTier, setDocumentTier] = useState<DocumentQualityTier>('standard');
   const [imageOutputMode, setImageOutputMode] = useState<ImageOutputMode>('individual');
@@ -113,15 +114,20 @@ export const ConverterTool: React.FC<ConverterToolProps> = ({
     }
 
     const isImage = firstDetected === 'png' || firstDetected === 'jpg' || firstDetected === 'webp';
-    if (isImage) {
-      const validImages = picked.filter((f) => {
-        const fmt = detectSourceFormat(f.name, f.type);
-        return fmt === 'png' || fmt === 'jpg' || fmt === 'webp';
-      });
-      setFiles(validImages);
-    } else {
-      setFiles([picked[0]]);
-    }
+    const accepted = isImage
+      ? picked.filter((f) => {
+          const fmt = detectSourceFormat(f.name, f.type);
+          return fmt === 'png' || fmt === 'jpg' || fmt === 'webp';
+        })
+      : [picked[0]];
+    setFiles(accepted);
+    setSkippedNote(
+      accepted.length === picked.length
+        ? ''
+        : isImage
+          ? 'Only the images were added. Convert other files separately.'
+          : `Only "${picked[0].name}" was added. Documents are converted one at a time.`
+    );
   };
 
   const isPdfToImage =
@@ -169,9 +175,7 @@ export const ConverterTool: React.FC<ConverterToolProps> = ({
     setStatusMsg('');
   };
 
-  const acceptAll = Object.values(FORMAT_META)
-    .map((m) => m.accept)
-    .join(',');
+  const acceptAll = SOURCE_OPTIONS.map((format) => FORMAT_META[format].accept).join(',');
 
   const isImageToPdf =
     (fromFormat === 'png' || fromFormat === 'jpg' || fromFormat === 'webp') &&
@@ -190,7 +194,10 @@ export const ConverterTool: React.FC<ConverterToolProps> = ({
       />
 
       {/* Clear From -> To Format Selector Bar */}
-      <div className="mb-6 rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-[#131A26]">
+      <fieldset
+        disabled={processing}
+        className="mb-6 min-w-0 rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-[#131A26]"
+      >
         <div className="grid grid-cols-1 items-end gap-4 sm:grid-cols-[1fr_auto_1fr]">
           <div>
             <label
@@ -434,16 +441,14 @@ export const ConverterTool: React.FC<ConverterToolProps> = ({
             </fieldset>
           )}
         </div>
-      </div>
+      </fieldset>
 
       <div className="space-y-6">
         {files.length === 0 ? (
           <>
             <DropZone
               accept={acceptAll}
-              multiple={
-                fromFormat === 'png' || fromFormat === 'jpg' || fromFormat === 'webp'
-              }
+              multiple
               title={`Drop your ${FORMAT_META[fromFormat].extension.toUpperCase()} or any supported file`}
               subtitle="Accepts PDF, DOCX, PowerPoint (.pptx), Excel (.xlsx, .xls, .csv), Markdown (.md), TXT, PNG, JPG, and WebP — auto-detects on drop"
               onFilesSelected={handleFilesSelected}
@@ -491,7 +496,10 @@ export const ConverterTool: React.FC<ConverterToolProps> = ({
             </div>
           </>
         ) : (
-          <div className="rounded-xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-[#131A26]">
+          <fieldset
+            disabled={processing}
+            className="min-w-0 rounded-xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-[#131A26]"
+          >
             {/* Loaded File Summary */}
             <div className="flex items-center justify-between gap-3 border-b border-slate-100 pb-4 dark:border-slate-800">
               <div>
@@ -530,7 +538,10 @@ export const ConverterTool: React.FC<ConverterToolProps> = ({
                   {files.length > 1 && (
                     <button
                       type="button"
-                      onClick={() => setFiles((prev) => prev.filter((_, i) => i !== idx))}
+                      onClick={() => {
+                        setFiles((prev) => prev.filter((_, i) => i !== idx));
+                        setResult(null);
+                      }}
                       aria-label={`Remove ${f.name}`}
                       className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/40 dark:hover:text-rose-400"
                     >
@@ -540,6 +551,11 @@ export const ConverterTool: React.FC<ConverterToolProps> = ({
                 </li>
               ))}
             </ul>
+            {skippedNote && (
+              <p role="status" className="mt-2 text-xs text-amber-700 dark:text-amber-300">
+                {skippedNote}
+              </p>
+            )}
 
             {/* Target Format Buttons */}
             <div className="mt-5 border-t border-slate-100 pt-5 dark:border-slate-800">
@@ -578,7 +594,10 @@ export const ConverterTool: React.FC<ConverterToolProps> = ({
                   <div className="mt-2 inline-flex rounded-lg bg-slate-100 p-1 dark:bg-slate-900">
                     <button
                       type="button"
-                      onClick={() => setImagePageSize('a4')}
+                      onClick={() => {
+                        setImagePageSize('a4');
+                        setResult(null);
+                      }}
                       className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
                         imagePageSize === 'a4'
                           ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white'
@@ -589,7 +608,10 @@ export const ConverterTool: React.FC<ConverterToolProps> = ({
                     </button>
                     <button
                       type="button"
-                      onClick={() => setImagePageSize('fit')}
+                      onClick={() => {
+                        setImagePageSize('fit');
+                        setResult(null);
+                      }}
                       className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
                         imagePageSize === 'fit'
                           ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white'
@@ -614,7 +636,7 @@ export const ConverterTool: React.FC<ConverterToolProps> = ({
                 Convert Now
               </button>
             </div>
-          </div>
+          </fieldset>
         )}
 
         <ResultCard

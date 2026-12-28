@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Check, RotateCw, Scissors, Trash2 } from 'lucide-react';
 import { formatFileSize, parsePageRanges } from '../utils/formatters';
 import {
@@ -19,6 +19,8 @@ interface SplitToolProps {
 export const SplitTool: React.FC<SplitToolProps> = ({ onBack }) => {
   const [file, setFile] = useState<File | null>(null);
   const [thumbnails, setThumbnails] = useState<PageThumbnail[]>([]);
+  const [totalPages, setTotalPages] = useState(0);
+  const loadIdRef = useRef(0);
   const [loadingThumbs, setLoadingThumbs] = useState(false);
   const [thumbProgress, setThumbProgress] = useState(0);
   const [selectedPages, setSelectedPages] = useState<number[]>([]);
@@ -41,8 +43,10 @@ export const SplitTool: React.FC<SplitToolProps> = ({ onBack }) => {
       return;
     }
 
+    const loadId = ++loadIdRef.current;
     setFile(picked);
     setThumbnails([]);
+    setTotalPages(0);
     setSelectedPages([]);
     setRotations({});
     setRangeInput('');
@@ -53,24 +57,22 @@ export const SplitTool: React.FC<SplitToolProps> = ({ onBack }) => {
     setThumbProgress(0);
 
     try {
-      const thumbs = await renderPdfThumbnails(picked, (pct, thumb, total) => {
+      await renderPdfThumbnails(picked, (pct, thumb, total) => {
+        // Another file was opened meanwhile: stop, so its pages do not mix with these.
+        if (loadId !== loadIdRef.current) throw new Error('Replaced by another file.');
         setThumbProgress(pct);
         setThumbnails((prev) => [...prev, thumb]);
-        if (thumb.pageNumber === total) {
-          const all = Array.from({ length: total }, (_, i) => i + 1);
-          setSelectedPages(all);
+        if (thumb.pageNumber === 1) {
+          setTotalPages(total);
+          setSelectedPages(Array.from({ length: total }, (_, i) => i + 1));
           setRangeInput(total > 1 ? `1-${total}` : '1');
         }
       });
-      if (thumbs.length > 0 && selectedPages.length === 0) {
-        const all = thumbs.map((t) => t.pageNumber);
-        setSelectedPages(all);
-        setRangeInput(thumbs.length > 1 ? `1-${thumbs.length}` : '1');
-      }
     } catch (err) {
+      if (loadId !== loadIdRef.current) return;
       setError(err instanceof Error ? err.message : 'Failed to read PDF pages.');
     } finally {
-      setLoadingThumbs(false);
+      if (loadId === loadIdRef.current) setLoadingThumbs(false);
     }
   };
 
@@ -98,20 +100,24 @@ export const SplitTool: React.FC<SplitToolProps> = ({ onBack }) => {
     }));
   };
 
-  const applyRange = () => {
-    if (thumbnails.length === 0) return;
-    const parsed = parsePageRanges(rangeInput, thumbnails.length);
+  const applyRange = (): number[] | null => {
+    if (totalPages === 0) return null;
+    const parsed = parsePageRanges(rangeInput, totalPages);
     if (parsed.error) {
       setRangeError(parsed.error);
-      return;
+      return null;
     }
     setRangeError(null);
     setResult(null);
     setSelectedPages(parsed.pages);
+    return parsed.pages;
   };
 
   const handleExport = async () => {
     if (!file) return;
+    // Uses what is typed in the range box, even if "Apply Range" was not pressed.
+    const pages = applyRange();
+    if (!pages) return;
     setProcessing(true);
     setProgress(10);
     setStatusMsg('Preparing pages...');
@@ -122,7 +128,7 @@ export const SplitTool: React.FC<SplitToolProps> = ({ onBack }) => {
       const out = await splitOrModifyPdf(
         file,
         {
-          selectedPages,
+          selectedPages: pages,
           rotations,
           mode: outputMode,
         },
@@ -140,8 +146,11 @@ export const SplitTool: React.FC<SplitToolProps> = ({ onBack }) => {
   };
 
   const handleReset = () => {
+    loadIdRef.current++;
+    setLoadingThumbs(false);
     setFile(null);
     setThumbnails([]);
+    setTotalPages(0);
     setSelectedPages([]);
     setRotations({});
     setRangeInput('');
@@ -175,7 +184,10 @@ export const SplitTool: React.FC<SplitToolProps> = ({ onBack }) => {
             onUseSample={handleLoadSample}
           />
         ) : (
-          <div className="rounded-xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-[#131A26]">
+          <fieldset
+            disabled={processing}
+            className="min-w-0 rounded-xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-[#131A26]"
+          >
             {/* File & Range Toolbar */}
             <div className="flex flex-col gap-4 border-b border-slate-100 pb-5 dark:border-slate-800 lg:flex-row lg:items-end lg:justify-between">
               <div>
@@ -185,7 +197,7 @@ export const SplitTool: React.FC<SplitToolProps> = ({ onBack }) => {
                   <span className="mx-1.5" aria-hidden="true">
                     ·
                   </span>
-                  {selectedPages.length} of {thumbnails.length} pages selected
+                  {selectedPages.length} of {totalPages} pages selected
                 </div>
               </div>
 
@@ -202,7 +214,13 @@ export const SplitTool: React.FC<SplitToolProps> = ({ onBack }) => {
                       id="page-range-input"
                       type="text"
                       value={rangeInput}
-                      onChange={(e) => setRangeInput(e.target.value)}
+                      onChange={(e) => {
+                        setRangeInput(e.target.value);
+                        setResult(null);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') applyRange();
+                      }}
                       placeholder="1-3, 5"
                       className="h-9 w-44 rounded-lg border border-slate-300 bg-white px-3 font-mono text-xs text-slate-900 focus:border-rose-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                     />
@@ -219,10 +237,10 @@ export const SplitTool: React.FC<SplitToolProps> = ({ onBack }) => {
                 <button
                   type="button"
                   onClick={() => {
-                    const all = thumbnails.map((t) => t.pageNumber);
-                    setSelectedPages(all);
-                    setRangeInput(all.length > 1 ? `1-${all.length}` : '1');
+                    setSelectedPages(Array.from({ length: totalPages }, (_, i) => i + 1));
+                    setRangeInput(totalPages > 1 ? `1-${totalPages}` : '1');
                     setRangeError(null);
+                    setResult(null);
                   }}
                   className="h-9 rounded-lg px-2.5 text-xs font-medium text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
                 >
@@ -234,6 +252,7 @@ export const SplitTool: React.FC<SplitToolProps> = ({ onBack }) => {
                     setSelectedPages([]);
                     setRangeInput('');
                     setRangeError(null);
+                    setResult(null);
                   }}
                   className="h-9 rounded-lg px-2.5 text-xs font-medium text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
                 >
@@ -328,7 +347,10 @@ export const SplitTool: React.FC<SplitToolProps> = ({ onBack }) => {
               <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-1 dark:bg-slate-900">
                 <button
                   type="button"
-                  onClick={() => setOutputMode('extract-single')}
+                  onClick={() => {
+                    setOutputMode('extract-single');
+                    setResult(null);
+                  }}
                   className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
                     outputMode === 'extract-single'
                       ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white'
@@ -339,7 +361,10 @@ export const SplitTool: React.FC<SplitToolProps> = ({ onBack }) => {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setOutputMode('split-zip')}
+                  onClick={() => {
+                    setOutputMode('split-zip');
+                    setResult(null);
+                  }}
                   className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
                     outputMode === 'split-zip'
                       ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white'
@@ -362,7 +387,7 @@ export const SplitTool: React.FC<SplitToolProps> = ({ onBack }) => {
                   : `Extract ${selectedPages.length} Selected ${selectedPages.length === 1 ? 'Page' : 'Pages'}`}
               </button>
             </div>
-          </div>
+          </fieldset>
         )}
 
         <ResultCard

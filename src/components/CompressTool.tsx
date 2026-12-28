@@ -107,7 +107,10 @@ export const CompressTool: React.FC<CompressToolProps> = ({ onBack }) => {
             onUseSample={handleSample}
           />
         ) : (
-          <div className="rounded-xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-[#131A26]">
+          <fieldset
+            disabled={processing}
+            className="min-w-0 rounded-xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-[#131A26]"
+          >
             <div className="flex items-center justify-between gap-4 border-b border-slate-100 pb-4 dark:border-slate-800">
               <div className="flex items-center gap-3 min-w-0">
                 <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-emerald-600 dark:bg-emerald-950/60 dark:text-emerald-400">
@@ -185,7 +188,7 @@ export const CompressTool: React.FC<CompressToolProps> = ({ onBack }) => {
                 Compress PDF
               </button>
             </div>
-          </div>
+          </fieldset>
         )}
 
         <ResultCard

@@ -1,6 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import * as pdfjsLib from 'pdfjs-dist';
-import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
+import type * as pdfjsLib from 'pdfjs-dist';
 import {
   CheckCircle2,
   ChevronLeft,
@@ -12,14 +11,13 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { formatFileSize } from '../utils/formatters';
+import { openPdf } from '../utils/openPdf';
 import {
   PROTECT_PREVIEW_MAX_BYTES,
   PROTECT_PREVIEW_MAX_PAGES,
   shouldAutoRenderProtectPreview,
 } from '../utils/protectPdf';
 import type { ProtectOutputResult } from '../utils/protectExtras';
-
-pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
 interface ProtectPreviewCardProps {
   result: ProtectOutputResult;
@@ -106,10 +104,7 @@ export const ProtectPreviewCard: React.FC<ProtectPreviewCardProps> = ({
       try {
         const buf = await result.blob.arrayBuffer();
         if (cancelled) return;
-        const task = pdfjsLib.getDocument({
-          data: new Uint8Array(buf),
-          useSystemFonts: true,
-        });
+        const task = openPdf(new Uint8Array(buf));
         const doc = await task.promise;
         if (cancelled) {
           await doc.cleanup().catch(() => {});

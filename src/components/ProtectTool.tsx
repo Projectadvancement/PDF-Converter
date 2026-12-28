@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import * as pdfjsLib from 'pdfjs-dist';
-import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
+import type * as pdfjsLib from 'pdfjs-dist';
 import {
   Calendar,
   CheckCircle2,
@@ -25,6 +24,8 @@ import {
   X,
 } from 'lucide-react';
 import { formatFileSize } from '../utils/formatters';
+import { describePdfError } from '../utils/loadPdf';
+import { openPdf, openPdfForEditing } from '../utils/openPdf';
 import {
   applyProtectStampsToPdf,
   clampStampRect,
@@ -45,8 +46,6 @@ import { PageNumbersTab } from './PageNumbersTab';
 import { RedactTab } from './RedactTab';
 import { StepHeader } from './StepHeader';
 import { WatermarkTab } from './WatermarkTab';
-
-pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
 interface ProtectToolProps {
   onBack: () => void;
@@ -239,18 +238,14 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ onBack }) => {
     setPageLoading(true);
     setError(null);
 
-    const openPdf = async () => {
+    const loadSourcePdf = async () => {
       try {
         const buf = await sourceFile.arrayBuffer();
         if (cancelled) return;
-        const task = pdfjsLib.getDocument({
-          data: new Uint8Array(buf),
-          useSystemFonts: true,
-        });
-        const doc = await task.promise;
+        const doc = await openPdfForEditing(new Uint8Array(buf));
         if (cancelled) {
           await doc.cleanup().catch(() => {});
-          await task.destroy().catch(() => {});
+          await doc.loadingTask.destroy().catch(() => {});
           return;
         }
         editorPdfDocRef.current = doc;
@@ -258,15 +253,15 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ onBack }) => {
         setCurrentPage(1);
         setPageLoading(false);
         setEditorDocReadyTick((t) => t + 1);
-      } catch {
+      } catch (err) {
         if (!cancelled) {
-          setError('Could not read this PDF file. Please ensure it is a valid, uncorrupted PDF.');
+          setError(describePdfError(err, sourceFile.name));
           setPageLoading(false);
         }
       }
     };
 
-    void openPdf();
+    void loadSourcePdf();
 
     return () => {
       cancelled = true;
@@ -371,10 +366,7 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ onBack }) => {
       try {
         const buf = await protectedResult.blob.arrayBuffer();
         if (cancelled) return;
-        const task = pdfjsLib.getDocument({
-          data: new Uint8Array(buf),
-          useSystemFonts: true,
-        });
+        const task = openPdf(new Uint8Array(buf));
         const doc = await task.promise;
         if (cancelled) {
           await doc.cleanup().catch(() => {});
@@ -1499,6 +1491,7 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ onBack }) => {
                 <button
                   type="button"
                   onClick={handleResetAll}
+                  disabled={processing}
                   className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
                 >
                   Change PDF

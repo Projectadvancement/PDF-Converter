@@ -70,6 +70,7 @@ export const MergeTool: React.FC<MergeToolProps> = ({ onBack }) => {
   const moveItem = (index: number, delta: -1 | 1) => {
     const target = index + delta;
     if (target < 0 || target >= items.length) return;
+    setResult(null);
     setItems((prev) => {
       const next = [...prev];
       const [moved] = next.splice(index, 1);
@@ -143,7 +144,10 @@ export const MergeTool: React.FC<MergeToolProps> = ({ onBack }) => {
             onUseSample={handleLoadSamples}
           />
         ) : (
-          <div className="rounded-xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-[#131A26]">
+          <fieldset
+            disabled={processing}
+            className="min-w-0 rounded-xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-[#131A26]"
+          >
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4 dark:border-slate-800">
               <div>
                 <h2 className="text-base font-bold text-slate-900 dark:text-white">
@@ -188,11 +192,12 @@ export const MergeTool: React.FC<MergeToolProps> = ({ onBack }) => {
               {items.map((item, idx) => (
                 <li
                   key={item.id}
-                  draggable
+                  draggable={!processing}
                   onDragStart={() => setDragIndex(idx)}
                   onDragOver={(e) => e.preventDefault()}
                   onDrop={() => {
                     if (dragIndex === null || dragIndex === idx) return;
+                    setResult(null);
                     setItems((prev) => {
                       const next = [...prev];
                       const [moved] = next.splice(dragIndex, 1);
@@ -280,7 +285,7 @@ export const MergeTool: React.FC<MergeToolProps> = ({ onBack }) => {
                 Merge PDFs
               </button>
             </div>
-          </div>
+          </fieldset>
         )}
 
         <ResultCard

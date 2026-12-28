@@ -1,6 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
 import * as pdfjsLib from 'pdfjs-dist';
-import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import {
   ChevronLeft,
   ChevronRight,
@@ -19,14 +18,18 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import { formatFileSize } from '../utils/formatters';
+import { describePdfError } from '../utils/loadPdf';
+import { openPdf, openPdfForEditing } from '../utils/openPdf';
 import type { ProtectOutputResult } from '../utils/protectExtras';
 import {
   applyRedactionsToPdf,
   clampRedactBoxRect,
   createSampleRedactPdf,
+  describeTextlessPages,
   detectSmartPatternsInDocumentLines,
   extractDocumentTextLines,
   findSearchMatchesInDocumentLines,
+  measureLetterWidths,
   type PageExtractedLines,
   type RedactBox,
   type RedactPatternKind,
@@ -34,8 +37,6 @@ import {
 } from '../utils/protectRedact';
 import { DropZone } from './DropZone';
 import { ProtectPreviewCard } from './ProtectPreviewCard';
-
-pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
 interface RedactTabProps {
   onStepChange: (step: 1 | 2 | 3) => void;
@@ -68,6 +69,8 @@ export const RedactTab: React.FC<RedactTabProps> = ({ onStepChange }) => {
 
   // Reviewable Redact Boxes (RAM-only)
   const [boxes, setBoxes] = useState<RedactBox[]>([]);
+  const boxesRef = useRef<RedactBox[]>(boxes);
+  boxesRef.current = boxes;
   const [selectedBoxId, setSelectedBoxId] = useState<string | null>(null);
   const [draftRect, setDraftRect] = useState<{
     xPct: number;
@@ -132,18 +135,14 @@ export const RedactTab: React.FC<RedactTabProps> = ({ onStepChange }) => {
     setPageLoading(true);
     setError(null);
 
-    const openPdf = async () => {
+    const loadSourcePdf = async () => {
       try {
         const buf = await sourceFile.arrayBuffer();
         if (cancelled) return;
-        const task = pdfjsLib.getDocument({
-          data: new Uint8Array(buf),
-          useSystemFonts: true,
-        });
-        const doc = await task.promise;
+        const doc = await openPdfForEditing(new Uint8Array(buf));
         if (cancelled) {
           await doc.cleanup().catch(() => {});
-          await task.destroy().catch(() => {});
+          await doc.loadingTask.destroy().catch(() => {});
           return;
         }
         pdfDocRef.current = doc;
@@ -151,15 +150,15 @@ export const RedactTab: React.FC<RedactTabProps> = ({ onStepChange }) => {
         setCurrentPage(1);
         setPageLoading(false);
         setDocReadyTick((t) => t + 1);
-      } catch {
+      } catch (err) {
         if (!cancelled) {
-          setError('Could not read this PDF file. Please ensure it is a valid, uncorrupted PDF.');
+          setError(describePdfError(err, sourceFile.name));
           setPageLoading(false);
         }
       }
     };
 
-    void openPdf();
+    void loadSourcePdf();
     return () => {
       cancelled = true;
       destroyEditorDoc();
@@ -288,29 +287,50 @@ export const RedactTab: React.FC<RedactTabProps> = ({ onStepChange }) => {
     }
   };
 
+  /** Finds text, then places the boxes again using the real letter widths of the pages it is on. */
+  const findBoxes = async (
+    find: (pages: PageExtractedLines[]) => RedactBox[]
+  ): Promise<{ hits: RedactBox[]; textlessNote: string } | null> => {
+    const pages = await ensureExtractedText();
+    const doc = pdfDocRef.current;
+    if (!pages || !doc) return null;
+    const hitPages = new Set(find(pages).map((hit) => hit.pageNumber));
+    setExtractingText(true);
+    try {
+      await measureLetterWidths(
+        doc,
+        pages.filter((page) => hitPages.has(page.pageNumber)),
+        pdfjsLib.OPS
+      );
+    } catch {
+      setError('Could not inspect text content on this PDF.');
+      return null;
+    } finally {
+      setExtractingText(false);
+    }
+    return { hits: find(pages), textlessNote: describeTextlessPages(pages) };
+  };
+
   const mergeUniqueBoxes = (incoming: RedactBox[]): { addedCount: number; firstHitPage: number | null } => {
-    let addedCount = 0;
-    let firstHitPage: number | null = null;
-    setBoxes((prev) => {
-      const next = [...prev];
-      for (const cand of incoming) {
-        const duplicate = next.some(
-          (existing) =>
-            existing.pageNumber === cand.pageNumber &&
-            existing.source === cand.source &&
-            Math.abs(existing.xPct - cand.xPct) < 0.008 &&
-            Math.abs(existing.yPct - cand.yPct) < 0.008 &&
-            Math.abs(existing.wPct - cand.wPct) < 0.015
-        );
-        if (!duplicate) {
-          next.push(cand);
-          addedCount++;
-          if (firstHitPage === null) firstHitPage = cand.pageNumber;
-        }
+    // Counted here because React runs a setBoxes updater later, after the count is needed.
+    const next = [...boxesRef.current];
+    const added: RedactBox[] = [];
+    for (const cand of incoming) {
+      const duplicate = next.some(
+        (existing) =>
+          existing.pageNumber === cand.pageNumber &&
+          existing.source === cand.source &&
+          Math.abs(existing.xPct - cand.xPct) < 0.008 &&
+          Math.abs(existing.yPct - cand.yPct) < 0.008 &&
+          Math.abs(existing.wPct - cand.wPct) < 0.015
+      );
+      if (!duplicate) {
+        next.push(cand);
+        added.push(cand);
       }
-      return next;
-    });
-    return { addedCount, firstHitPage };
+    }
+    setBoxes((prev) => [...prev, ...added]);
+    return { addedCount: added.length, firstHitPage: added[0]?.pageNumber ?? null };
   };
 
   const handleSearchAndAdd = async (e?: React.FormEvent) => {
@@ -321,56 +341,54 @@ export const RedactTab: React.FC<RedactTabProps> = ({ onStepChange }) => {
       return;
     }
     setError(null);
-    const pages = await ensureExtractedText();
-    if (!pages) return;
-
-    const hits = findSearchMatchesInDocumentLines(pages, query);
+    const found = await findBoxes((pages) => findSearchMatchesInDocumentLines(pages, query));
+    if (!found) return;
+    const { hits, textlessNote } = found;
     if (hits.length === 0) {
-      setSearchStatusMsg(`No matches found for "${query}".`);
+      setSearchStatusMsg(`No matches found for "${query}".${textlessNote}`);
       return;
     }
 
     const { addedCount, firstHitPage } = mergeUniqueBoxes(hits);
     if (addedCount > 0) {
       setSearchStatusMsg(
-        `Added ${addedCount} ${addedCount === 1 ? 'match' : 'matches'} for "${query}"`
+        `Added ${addedCount} ${addedCount === 1 ? 'match' : 'matches'} for "${query}".${textlessNote}`
       );
       if (firstHitPage && firstHitPage !== currentPage) {
         setCurrentPage(firstHitPage);
       }
     } else {
       setSearchStatusMsg(
-        `Found ${hits.length} ${hits.length === 1 ? 'match' : 'matches'} (already queued)`
+        `Found ${hits.length} ${hits.length === 1 ? 'match' : 'matches'} (already queued).${textlessNote}`
       );
     }
   };
 
   const handleSmartDetect = async (kind: RedactPatternKind) => {
     setError(null);
-    const pages = await ensureExtractedText();
-    if (!pages) return;
-
-    const hits = detectSmartPatternsInDocumentLines(pages, kind);
+    const found = await findBoxes((pages) => detectSmartPatternsInDocumentLines(pages, kind));
+    if (!found) return;
+    const { hits, textlessNote } = found;
     const labelMap: Record<RedactPatternKind, string> = {
       email: 'email',
       phone: 'phone number',
       'id-card': 'ID / card number',
     };
     if (hits.length === 0) {
-      setDetectStatusMsg(`No ${labelMap[kind]}s detected.`);
+      setDetectStatusMsg(`No ${labelMap[kind]}s detected.${textlessNote}`);
       return;
     }
 
     const { addedCount, firstHitPage } = mergeUniqueBoxes(hits);
     if (addedCount > 0) {
       setDetectStatusMsg(
-        `Detected ${addedCount} ${labelMap[kind]}${addedCount === 1 ? '' : 's'} — review below`
+        `Detected ${addedCount} ${labelMap[kind]}${addedCount === 1 ? '' : 's'} — review below.${textlessNote}`
       );
       if (firstHitPage && firstHitPage !== currentPage) {
         setCurrentPage(firstHitPage);
       }
     } else {
-      setDetectStatusMsg(`All detected ${labelMap[kind]}s are already listed.`);
+      setDetectStatusMsg(`All detected ${labelMap[kind]}s are already listed.${textlessNote}`);
     }
   };
 
@@ -532,7 +550,7 @@ export const RedactTab: React.FC<RedactTabProps> = ({ onStepChange }) => {
       const output = await applyRedactionsToPdf(
         sourceFile,
         boxes,
-        pdfjsLib,
+        openPdf,
         (pct, msg) => {
           setProgress(pct);
           setStatusMsg(msg);
@@ -660,6 +678,7 @@ export const RedactTab: React.FC<RedactTabProps> = ({ onStepChange }) => {
             <button
               type="button"
               onClick={handleResetAll}
+              disabled={processing}
               className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
             >
               Change PDF

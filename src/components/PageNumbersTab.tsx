@@ -168,6 +168,7 @@ export const PageNumbersTab: React.FC<PageNumbersTabProps> = ({ onStepChange }) 
             <button
               type="button"
               onClick={handleReset}
+              disabled={processing}
               className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800 shrink-0"
             >
               Change

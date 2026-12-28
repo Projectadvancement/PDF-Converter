@@ -254,10 +254,11 @@ export const Header: React.FC<HeaderProps> = ({
               <button
                 type="button"
                 onClick={handleInstallClick}
+                aria-label="Install App"
                 className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-rose-600 px-3.5 text-xs font-semibold text-white hover:bg-rose-700 transition-colors whitespace-nowrap shrink-0 shadow-xs"
               >
                 <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Install App</span>
+                <span className="hidden sm:inline">Install App</span>
               </button>
             ) : (
               <span className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 text-xs font-semibold text-emerald-700 dark:border-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-300 whitespace-nowrap shrink-0">

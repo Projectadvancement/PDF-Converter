@@ -1,14 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
-import * as pdfjsLib from 'pdfjs-dist';
-import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
+import type * as pdfjsLib from 'pdfjs-dist';
 import JSZip from 'jszip';
 import mammoth from 'mammoth';
 import * as XLSX from 'xlsx';
 import { ChevronLeft, ChevronRight, Eye, EyeOff, Loader2 } from 'lucide-react';
 import { getDefaultPreviewOpen, normalizePreviewText } from '../utils/formatters';
+import { openPdf } from '../utils/openPdf';
 import type { ConversionOutput } from '../utils/pdfEngine';
-
-pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
 interface ConvertResultPreviewProps {
   result: ConversionOutput;
@@ -135,10 +133,7 @@ export const ConvertResultPreview: React.FC<ConvertResultPreviewProps> = ({ resu
       try {
         const buf = await result.blob.arrayBuffer();
         if (cancelled) return;
-        const task = pdfjsLib.getDocument({
-          data: new Uint8Array(buf),
-          useSystemFonts: true,
-        });
+        const task = openPdf(new Uint8Array(buf));
         const doc = await task.promise;
         if (cancelled) {
           await doc.cleanup().catch(() => {});
