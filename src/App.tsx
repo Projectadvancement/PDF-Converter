@@ -10,6 +10,23 @@ import { SplitTool } from './components/SplitTool';
 import { useOfflineStatus, usePWAInstall } from './hooks/usePWA';
 import type { SourceFormat, TargetFormat } from './utils/formatters';
 
+// Browsers can block storage (strict privacy settings, embedded pages). The app must still open.
+function readSavedTheme(): string | null {
+  try {
+    return window.localStorage.getItem('pdfconverter-theme');
+  } catch {
+    return null;
+  }
+}
+
+function saveTheme(theme: 'dark' | 'light') {
+  try {
+    window.localStorage.setItem('pdfconverter-theme', theme);
+  } catch {
+    // The choice just lasts until the page closes.
+  }
+}
+
 export default function App() {
   const [activeTool, setActiveTool] = useState<ActiveTool>('home');
   const [convertPreset, setConvertPreset] = useState<{
@@ -19,7 +36,7 @@ export default function App() {
 
   const [darkMode, setDarkMode] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
-    const saved = window.localStorage.getItem('pdfconverter-theme');
+    const saved = readSavedTheme();
     if (saved === 'dark') return true;
     if (saved === 'light') return false;
     return window.matchMedia('(prefers-color-scheme: dark)').matches;
@@ -32,10 +49,10 @@ export default function App() {
     const root = document.documentElement;
     if (darkMode) {
       root.classList.add('dark');
-      window.localStorage.setItem('pdfconverter-theme', 'dark');
+      saveTheme('dark');
     } else {
       root.classList.remove('dark');
-      window.localStorage.setItem('pdfconverter-theme', 'light');
+      saveTheme('light');
     }
   }, [darkMode]);
 
