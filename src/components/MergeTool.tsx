@@ -194,7 +194,10 @@ export const MergeTool: React.FC<MergeToolProps> = ({ onBack }) => {
                   key={item.id}
                   draggable={!processing}
                   onDragStart={() => setDragIndex(idx)}
-                  onDragOver={(e) => e.preventDefault()}
+                  onDragOver={(e) => {
+                    if (dragIndex !== null) e.preventDefault();
+                  }}
+                  onDragEnd={() => setDragIndex(null)}
                   onDrop={() => {
                     if (dragIndex === null || dragIndex === idx) return;
                     setResult(null);
