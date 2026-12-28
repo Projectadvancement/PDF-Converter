@@ -185,6 +185,7 @@ test('search finds phrases that wrap, are widely spaced, or store their accents 
   assert.deepEqual(search('Nguyen Van Anh', 'signed by Nguyen Van', 'Anh on Monday'), ['Nguyen Van', 'Anh']);
   assert.deepEqual(search('secret plan', 'T H E S E C R E T P L A N'), ['S E C R E T P L A N']);
   assert.equal(search('Nguy\u1EC5n', 'Nguy\u00EA\u0303n').length, 1);
+  assert.deepEqual(search('Suite 300', 'Scottsdale R o a d , S u i t e 3 0 0 Arizona'), ['S u i t e 3 0 0']);
   assert.deepEqual(search('cat', 'epic at noon'), []);
 });
 

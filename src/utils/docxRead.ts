@@ -78,7 +78,10 @@ export interface TextBox {
   fitsText: boolean;
   /** 0 puts the text at the top of the box, 1 at the bottom. */
   align: number;
+  /** Corners of a shape that is not a plain box, in points from its top left. */
+  outline?: { points: Point[]; closed: boolean; arrows: [start: boolean, end: boolean] };
 }
+export type Point = [x: number, y: number];
 
 /** A picture or text box, placed either in the text line or at a position on the page. */
 export interface Drawing {
@@ -128,6 +131,8 @@ export interface Cell {
   borders: Borders;
   margins: { top: number; bottom: number; left: number; right: number };
   align: string;
+  /** Text turned sideways, read from the bottom up or from the top down. */
+  turned?: 'up' | 'down';
 }
 
 export interface TableBlock {
@@ -151,6 +156,8 @@ export interface Section {
   firstPageNumber?: number;
   numberFormat: string;
   titlePage: boolean;
+  /** Frame around the page, measured from the page edge or from the text. */
+  frame: { borders: Borders; fromPage: boolean; pages: string };
   headers: Record<string, Block[]>;
   footers: Record<string, Block[]>;
 }
@@ -194,6 +201,8 @@ interface Style {
 }
 
 interface Inherited {
+  /** Colour behind the text. */
+  paper?: string;
   paragraph: ParagraphProps;
   run: RunProps;
 }
@@ -213,9 +222,15 @@ const child = (el: Element | null | undefined, ...path: string[]): Element | und
 const descendants = (el: Element, name: string) => Array.from(el.getElementsByTagNameNS('*', name));
 const attribute = (el: Element | null | undefined, name: string, prefix = 'w'): string | undefined =>
   el?.getAttribute(prefix ? `${prefix}:${name}` : name) || undefined;
+const POINTS: Record<string, number> = { pt: 1, in: 72, cm: 72 / 2.54, mm: 72 / 25.4, pc: 12, pi: 12 };
 const number = (el: Element | null | undefined, name: string, scale: number, prefix = 'w') => {
-  const value = Number.parseFloat(attribute(el, name, prefix) ?? '');
-  return Number.isFinite(value) ? value * scale : undefined;
+  const text = attribute(el, name, prefix) ?? '';
+  const value = Number.parseFloat(text);
+  if (!Number.isFinite(value)) return undefined;
+  // "Strict Open XML" files write "72pt" and "50%" where others write 1440 and 2500.
+  const points = POINTS[/[a-z]+$/.exec(text)?.[0] ?? ''];
+  if (points) return value * points * (scale === 1 / 2 ? 1 : 20 * scale);
+  return value * (text.endsWith('%') ? (prefix ? 50 : 1000) : 1) * scale;
 };
 const TWIP = 1 / 20;
 const EMU = 1 / 12700;
@@ -284,6 +299,57 @@ export function formatNumber(value: number, format: string): string {
   return format === 'decimalZero' ? String(value).padStart(2, '0') : String(value);
 }
 
+/** The outline of a Word shape in a frame of 1 by 1; `sx` and `sy` are the length of its shortest side. */
+function shapePoints(name: string, [sx, sy]: Point): Point[] | undefined {
+  const around = (from: number, to: number, x: number, y: number, rx: number, ry: number) =>
+    Array.from({ length: 13 }, (_, i): Point => {
+      const angle = ((from + ((to - from) * i) / 12) * Math.PI) / 180;
+      return [x + rx * Math.cos(angle), y + ry * Math.sin(angle)];
+    });
+  const rounded = (size: number) => {
+    const [rx, ry] = [sx * size, sy * size];
+    return [
+      ...around(180, 270, rx, ry, rx, ry), ...around(270, 360, 1 - rx, ry, rx, ry),
+      ...around(0, 90, 1 - rx, 1 - ry, rx, ry), ...around(90, 180, rx, 1 - ry, rx, ry),
+    ];
+  };
+  const right: Point[] = [[0, 0.25], [1 - sx / 2, 0.25], [1 - sx / 2, 0], [1, 0.5], [1 - sx / 2, 1], [1 - sx / 2, 0.75], [0, 0.75]];
+  const down: Point[] = [[0.25, 0], [0.25, 1 - sy / 2], [0, 1 - sy / 2], [0.5, 1], [1, 1 - sy / 2], [0.75, 1 - sy / 2], [0.75, 0]];
+  switch (name) {
+    case 'rect': case 'flowChartProcess': return [[0, 0], [1, 0], [1, 1], [0, 1]];
+    case 'line': case 'straightConnector1': return [[0, 0], [1, 1]];
+    case 'bentConnector2': return [[0, 0], [1, 0], [1, 1]];
+    case 'bentConnector3': case 'curvedConnector3': return [[0, 0], [0.5, 0], [0.5, 1], [1, 1]];
+    case 'ellipse': case 'flowChartConnector': return [0, 90, 180, 270].flatMap((at) => around(at, at + 90, 0.5, 0.5, 0.5, 0.5));
+    case 'roundRect': case 'flowChartAlternateProcess': return rounded(1 / 6);
+    case 'flowChartTerminator': return rounded(0.5);
+    case 'triangle': return [[0.5, 0], [1, 1], [0, 1]];
+    case 'rtTriangle': return [[0, 0], [1, 1], [0, 1]];
+    case 'diamond': case 'flowChartDecision': return [[0.5, 0], [1, 0.5], [0.5, 1], [0, 0.5]];
+    case 'parallelogram': case 'flowChartInputOutput': return [[sx / 4, 0], [1, 0], [1 - sx / 4, 1], [0, 1]];
+    case 'hexagon': return [[sx / 4, 0], [1 - sx / 4, 0], [1, 0.5], [1 - sx / 4, 1], [sx / 4, 1], [0, 0.5]];
+    case 'homePlate': return [[0, 0], [1 - sx / 2, 0], [1, 0.5], [1 - sx / 2, 1], [0, 1]];
+    case 'chevron': return [[0, 0], [1 - sx / 2, 0], [1, 0.5], [1 - sx / 2, 1], [0, 1], [sx / 2, 0.5]];
+    case 'rightArrow': return right;
+    case 'leftArrow': return right.map(([x, y]) => [1 - x, y]);
+    case 'downArrow': return down;
+    case 'upArrow': return down.map(([x, y]) => [x, 1 - y]);
+    case 'star5':
+      return Array.from({ length: 10 }, (_, i): Point => {
+        const [angle, r] = [((i * 36 - 90) * Math.PI) / 180, i % 2 ? 0.2 : 0.5];
+        return [0.5 + r * Math.cos(angle), 0.5 + r * Math.sin(angle)];
+      });
+  }
+  return undefined;
+}
+
+/** Word writes text without a colour of its own in white on a dark background. */
+function isDark(paper: string | undefined): boolean {
+  if (!paper) return false;
+  const [r, g, b] = [0, 2, 4].map((at) => Number.parseInt(paper.slice(at, at + 2), 16));
+  return r * 0.3 + g * 0.59 + b * 0.11 < 62;
+}
+
 /** Letters typed in a symbol font are pictures there; this gives the matching standard characters. */
 function readSymbols(text: string, font: string): string {
   const isPrivate = /[\uf000-\uf0ff]/.test(text);
@@ -296,6 +362,19 @@ function readSymbols(text: string, font: string): string {
       return symbol?.string ?? (code >= 0xf000 ? '•' : char);
     })
     .join('');
+}
+
+// Letters 0xA1 to 0xFE in the old Vietnamese ".Vn" fonts (TCVN3); a dot marks codes that they do not use.
+const TCVN3 =
+  'ĂÂÊÔƠƯĐăâêôơưđ......àảãáạ.ằẳẵắ.......ặầẩẫấậè.ẻẽéẹềểễếệìỉ...ĩíịò.ỏõóọồổỗốộờởỡớợù.ủũúụừửữứựỳỷỹýỵ';
+
+/** Without those fonts their text reads as "Céng hßa"; this gives the normal letters. */
+function readTcvn3(text: string): string {
+  if (/[\u0100-\u1eff]/.test(text)) return text; // Normal letters already.
+  return text.replace(/[\u00a1-\u00fe\uf0a1-\uf0fe]/g, (char) => {
+    const letter = TCVN3[(char.charCodeAt(0) & 0xff) - 0xa1];
+    return letter === '.' ? char : letter;
+  });
 }
 
 const BASE_RUN: RunStyle = {
@@ -392,6 +471,29 @@ export async function readWordDocument(zip: JSZip): Promise<WordDocument> {
     return attribute(child(latin, 'latin'), 'typeface', '');
   };
 
+  /** The first colour in a drawing's fill or line; theme colours come with changes in brightness. */
+  const drawingColor = (el: Element | undefined): string | undefined => {
+    const [plain] = el ? descendants(el, 'srgbClr') : [];
+    const [themed] = el ? descendants(el, 'schemeClr') : [];
+    const name = attribute(themed, 'val', '') ?? '';
+    const entry = theme && themed && child(descendants(theme, 'clrScheme')[0], { bg1: 'lt1', tx1: 'dk1', bg2: 'lt2', tx2: 'dk2' }[name] ?? name);
+    const base =
+      color(attribute(plain, 'val', '')) ??
+      color(attribute(child(entry, 'srgbClr'), 'val', '') ?? attribute(child(entry, 'sysClr'), 'lastClr', ''));
+    if (!base) return undefined;
+    const change = (kind: string, otherwise: number) => number(child(plain ?? themed, kind), 'val', 1 / 100000, '') ?? otherwise;
+    const scale = change('lumMod', 1) * change('shade', 1);
+    const lift = change('lumOff', 0);
+    const tint = change('tint', 1);
+    return [0, 2, 4]
+      .map((at) => {
+        const value = (Number.parseInt(base.slice(at, at + 2), 16) / 255) * scale + lift;
+        return Math.round(Math.min(1, value * tint + 1 - tint) * 255).toString(16).padStart(2, '0');
+      })
+      .join('')
+      .toUpperCase();
+  };
+
   const readRunProps = (el: Element | undefined): RunProps => {
     const props: RunProps = {};
     for (const p of children(el)) {
@@ -459,7 +561,8 @@ export async function readWordDocument(zip: JSZip): Promise<WordDocument> {
         case 'tabs':
           props.tabs = children(p, 'tab').map((tab) => ({
             position: number(tab, 'pos', TWIP) ?? 0,
-            align: attribute(tab, 'val') ?? 'left',
+            // "num" is the old name for the tab stop behind a list number.
+            align: attribute(tab, 'val')?.replace(/^(num|start)$/, 'left').replace('end', 'right') ?? 'left',
             leader: attribute(tab, 'leader'),
           }));
           break;
@@ -595,6 +698,8 @@ export async function readWordDocument(zip: JSZip): Promise<WordDocument> {
     showsResult: boolean;
     pageField?: string;
     style?: RunStyle;
+    /** Settings of a tick box or drop-down list. */
+    form?: Element;
   }
   const fields: Field[] = [];
   const noteNumbers = { footnote: 0, endnote: 0 };
@@ -602,7 +707,10 @@ export async function readWordDocument(zip: JSZip): Promise<WordDocument> {
 
   const addText = (out: Inline[], raw: string, style: RunStyle) => {
     if (style.hidden || !raw) return;
-    const text = readSymbols(raw, style.font).normalize('NFC').replace(/[\r\n]/g, ' ');
+    const isTcvn3 = /^\.vn/i.test(style.font) && !doc.embeddedFonts.has(style.font.toLowerCase());
+    // The fonts with an H at the end have capitals only.
+    if (isTcvn3 && /[a-z]H$/.test(style.font)) style = { ...style, caps: true };
+    const text = readSymbols(isTcvn3 ? readTcvn3(raw) : raw, style.font).normalize('NFC').replace(/[\r\n]/g, ' ');
     text.split('\t').forEach((part, i) => {
       if (i > 0) out.push({ kind: 'tab', style });
       if (!part) return;
@@ -618,20 +726,53 @@ export async function readWordDocument(zip: JSZip): Promise<WordDocument> {
     return { path: rel.target, crop: [0, 0, 0, 0], rotation: 0 };
   };
 
-  const readShapeText = (shape: Element, part: Part, inherited: Inherited): TextBox | undefined => {
+  const readShapeText = (
+    shape: Element, part: Part, inherited: Inherited, width: number, height: number
+  ): TextBox | undefined => {
     const content = descendants(shape, 'txbxContent')[0];
     const props = child(shape, 'spPr');
     const line = child(props, 'ln');
-    const fill = color(attribute(child(props, 'solidFill', 'srgbClr'), 'val', ''));
-    const lineColor = color(attribute(child(line, 'solidFill', 'srgbClr'), 'val', ''));
-    if (!content && !fill && !lineColor) return undefined;
+    // What the shape does not set itself comes from its style.
+    const look = (from: Element | undefined, style: string) => {
+      if (child(from, 'noFill')) return undefined;
+      const own = drawingColor(child(from, 'solidFill') ?? child(from, 'gradFill') ?? child(from, 'pattFill'));
+      const ref = child(shape, 'style', style);
+      return own ?? (attribute(ref, 'idx', '') !== '0' ? drawingColor(ref) : undefined);
+    };
+    const fill = look(props, 'fillRef');
+    const lineColor = look(line, 'lnRef');
+    const frame = child(props, 'xfrm');
+    const name = attribute(child(props, 'prstGeom'), 'prst', '') ?? (child(props, 'custGeom') ? 'custom' : 'rect');
+    const short = Math.min(width, height);
+    const points = shapePoints(name, [short / (width || 1), short / (height || 1)]);
+    if (!content && ((!fill && !lineColor) || !points)) return undefined;
     const body = child(shape, 'bodyPr');
+    const turn = ((number(frame, 'rot', 1 / 60000, '') ?? 0) * Math.PI) / 180;
+    const [flipX, flipY] = ['flipH', 'flipV'].map((flip) => /^(1|true)$/.test(attribute(frame, flip, '') ?? ''));
+    const isLine = /line|connector\d/i.test(name);
+    const ends = ['headEnd', 'tailEnd'].map((end) => !/^(none)?$/.test(attribute(child(line, end), 'type', '') ?? ''));
     return {
-      blocks: content ? readBlocks(content, part, inherited) : [],
-      fill,
+      blocks: content
+        ? readBlocks(content, part, {
+            ...inherited, paper: fill,
+            run: { ...inherited.run, ...(child(shape, 'style', 'fontRef') && { color: drawingColor(child(shape, 'style', 'fontRef')) }) },
+          })
+        : [],
+      fill: isLine ? undefined : fill,
       line: lineColor
-        ? { width: number(line, 'w', EMU, '') ?? 0.75, color: lineColor, style: 'single', space: 0 }
+        ? { width: number(line, 'w', EMU, '') ?? 0.75, color: lineColor, style: attribute(child(line, 'prstDash'), 'val', '') ?? 'single', space: 0 }
         : undefined,
+      outline:
+        points && (name !== 'rect' || turn !== 0)
+          ? {
+              points: points.map(([px, py]): Point => {
+                const [x, y] = [((flipX ? 1 - px : px) - 0.5) * width, ((flipY ? 1 - py : py) - 0.5) * height];
+                return [x * Math.cos(turn) - y * Math.sin(turn) + width / 2, x * Math.sin(turn) + y * Math.cos(turn) + height / 2];
+              }),
+              closed: !isLine,
+              arrows: [ends[0], ends[1]],
+            }
+          : undefined,
       inset: [
         number(body, 'lIns', EMU, '') ?? 7.2, number(body, 'tIns', EMU, '') ?? 3.6,
         number(body, 'rIns', EMU, '') ?? 7.2, number(body, 'bIns', EMU, '') ?? 3.6,
@@ -644,7 +785,7 @@ export async function readWordDocument(zip: JSZip): Promise<WordDocument> {
   /** Collects pictures and text boxes, also those inside groups, relative to the drawing's corner. */
   const readShapes = (
     el: Element, part: Part, inherited: Inherited, parts: Drawing['parts'],
-    x: number, y: number, scaleX: number, scaleY: number
+    x: number, y: number, scaleX: number, scaleY: number, whole: Point = [0, 0]
   ) => {
     for (const shape of children(el)) {
       const props = child(shape, 'spPr') ?? child(shape, 'grpSpPr');
@@ -652,8 +793,8 @@ export async function readWordDocument(zip: JSZip): Promise<WordDocument> {
       const [off, ext] = [child(frame, 'off'), child(frame, 'ext')];
       const left = x + (number(off, 'x', EMU, '') ?? 0) * scaleX;
       const top = y + (number(off, 'y', EMU, '') ?? 0) * scaleY;
-      const width = (number(ext, 'cx', EMU, '') ?? 0) * scaleX;
-      const height = (number(ext, 'cy', EMU, '') ?? 0) * scaleY;
+      const width = (number(ext, 'cx', EMU, '') ?? whole[0]) * scaleX;
+      const height = (number(ext, 'cy', EMU, '') ?? whole[1]) * scaleY;
       if (shape.localName === 'grpSp' || shape.localName === 'wgp') {
         const [inner, innerSize] = [child(frame, 'chOff'), child(frame, 'chExt')];
         const sx = width / (number(innerSize, 'cx', EMU, '') || width || 1);
@@ -668,7 +809,7 @@ export async function readWordDocument(zip: JSZip): Promise<WordDocument> {
         picture.rotation = number(frame, 'rot', 1 / 60000, '') ?? 0;
         parts.push({ x: left, y: top, width, height, picture });
       } else if (shape.localName === 'wsp') {
-        const box = readShapeText(shape, part, inherited);
+        const box = readShapeText(shape, part, inherited, width, height);
         if (box) parts.push({ x: left, y: top, width, height, box });
         else doc.leftOut.drawings += 1;
       }
@@ -686,7 +827,7 @@ export async function readWordDocument(zip: JSZip): Promise<WordDocument> {
       height: number(extent, 'cy', EMU, '') ?? 0,
       parts: [],
     };
-    readShapes(data, part, inherited, drawing.parts, 0, 0, 1, 1);
+    readShapes(data, part, inherited, drawing.parts, 0, 0, 1, 1, [drawing.width, drawing.height]);
     // A drawing of a single thing fills the whole frame; its own offset is not always written.
     if (drawing.parts.length === 1) {
       Object.assign(drawing.parts[0], { x: 0, y: 0, width: drawing.width, height: drawing.height });
@@ -739,7 +880,7 @@ export async function readWordDocument(zip: JSZip): Promise<WordDocument> {
     }
     const frame = { x: 0, y: 0, width: size('width'), height: size('height') };
     const picture = readPicture(child(shape, 'imagedata'), part);
-    const box = picture ? undefined : readShapeText(shape, part, inherited);
+    const box = picture ? undefined : readShapeText(shape, part, inherited, frame.width, frame.height);
     if (!picture && !box) {
       doc.leftOut.drawings += 1;
       return undefined;
@@ -756,6 +897,7 @@ export async function readWordDocument(zip: JSZip): Promise<WordDocument> {
       ...(characterStyle ? getStyle(characterStyle).run : {}),
       ...readRunProps(props),
     };
+    if (!style.color && isDark(style.background ?? inherited.paper)) style.color = 'FFFFFF';
     const fieldLink = fields.map((f) => /^\s*HYPERLINK\s+(\\l\s+)?"([^"]+)"/i.exec(f.instruction)).find(Boolean);
     style.link = link ?? (fieldLink ? `${fieldLink[1] ? '#' : ''}${fieldLink[2]}` : undefined);
 
@@ -764,7 +906,7 @@ export async function readWordDocument(zip: JSZip): Promise<WordDocument> {
         const type = attribute(el, 'fldCharType');
         const field = fields[fields.length - 1];
         if (type === 'begin') {
-          fields.push({ instruction: '', showsResult: false });
+          fields.push({ instruction: '', showsResult: false, form: child(el, 'ffData') });
         } else if (type === 'separate' && field) {
           field.pageField = /^\s*(PAGE|NUMPAGES|SECTIONPAGES)\b/i.exec(field.instruction)?.[1].toUpperCase();
           field.showsResult = !field.pageField || part === main;
@@ -776,6 +918,15 @@ export async function readWordDocument(zip: JSZip): Promise<WordDocument> {
             const shown = field.style ?? style;
             doc.texts.push({ text: '0', style: shown });
             out.push({ kind: 'field', name: pageField, style: shown });
+          }
+          const tick = child(field.form, 'checkBox');
+          const choice = child(field.form, 'ddList');
+          if (tick) {
+            const state = child(tick, 'checked') ?? child(tick, 'default');
+            addText(out, state && isOn(state) ? '☒' : '☐', style);
+          } else if (choice) {
+            const chosen = number(child(choice, 'result') ?? child(choice, 'default'), 'val', 1) ?? 0;
+            addText(out, attribute(children(choice, 'listEntry')[chosen], 'val') ?? '', style);
           }
           fields.pop();
         }
@@ -897,7 +1048,9 @@ export async function readWordDocument(zip: JSZip): Promise<WordDocument> {
     } as ParagraphStyle;
     style.tabs = style.tabs.filter((tab) => tab.align !== 'clear' && tab.align !== 'bar');
     const run: RunProps = { ...inherited.run, ...named.run };
+    const paper = style.background ?? inherited.paper;
     const mark: RunStyle = { ...BASE_RUN, ...run, ...readRunProps(child(props, 'rPr')) };
+    if (!mark.color && isDark(paper)) mark.color = 'FFFFFF';
     const block: ParagraphBlock = { kind: 'paragraph', style, inlines: [], mark };
     if (list && level) {
       const raw = nextLabel(list, at);
@@ -908,7 +1061,7 @@ export async function readWordDocument(zip: JSZip): Promise<WordDocument> {
       doc.texts.push({ text, style: labelStyle });
       if (text && !labelStyle.hidden) block.label = { text, style: labelStyle, suffix: level.suffix, align: level.align };
     }
-    for (const c of children(el)) readInline(c, block.inlines, part, { paragraph: inherited.paragraph, run });
+    for (const c of children(el)) readInline(c, block.inlines, part, { paragraph: inherited.paragraph, run, paper });
     return block;
   };
 
@@ -971,11 +1124,15 @@ export async function readWordDocument(zip: JSZip): Promise<WordDocument> {
           ...(isLastRow ? conditional('lastRow') : []),
         ];
         const styled = [...chain, ...formats];
+        const cellChain = [...styled.map((s) => child(s, 'tcPr')), cellProps];
+        const background = cellChain
+          .map((p) => child(p, 'shd'))
+          .reduce<string | undefined>((found, shd) => (shd ? readShading(shd) : found), undefined);
         const cellInherited: Inherited = {
+          paper: background ?? inherited.paper,
           paragraph: mergeParagraph(inherited.paragraph, ...styled.map((s) => readParagraphProps(child(s, 'pPr')))),
           run: Object.assign({}, inherited.run, ...styled.map((s) => readRunProps(child(s, 'rPr')))) as RunProps,
         };
-        const cellChain = [...styled.map((s) => child(s, 'tcPr')), cellProps];
         // Inside borders become this cell's own left/right/top/bottom where it is not on the edge.
         const place = (borders: Borders, own: boolean): Borders => {
           const placed: Borders = {};
@@ -992,9 +1149,6 @@ export async function readWordDocument(zip: JSZip): Promise<WordDocument> {
         };
         const merge = child(cellProps, 'vMerge');
         const cellWidth = child(cellProps, 'tcW');
-        const background = cellChain
-          .map((p) => child(p, 'shd'))
-          .reduce<string | undefined>((found, shd) => (shd ? readShading(shd) : found), undefined);
         return {
           blocks: readBlocks(tc, part, cellInherited),
           span: number(child(cellProps, 'gridSpan'), 'val', 1) || 1,
@@ -1008,6 +1162,7 @@ export async function readWordDocument(zip: JSZip): Promise<WordDocument> {
             readBorders(child(cellProps, 'tcBorders'))
           ) as Borders,
           margins: { ...tableMargins, ...readMargins(child(cellProps, 'tcMar')) },
+          turned: { btLr: 'up' as const, tbRl: 'down' as const }[attribute(child(cellProps, 'textDirection'), 'val') ?? ''],
           align: attribute(cellChain.map((p) => child(p, 'vAlign')).reduce((a, b) => b ?? a, undefined), 'val') ?? 'top',
         };
       });
@@ -1068,6 +1223,11 @@ export async function readWordDocument(zip: JSZip): Promise<WordDocument> {
       firstPageNumber: number(pages, 'start', 1),
       numberFormat: attribute(pages, 'fmt') ?? 'decimal',
       titlePage: children(el, 'titlePg').some(isOn),
+      frame: {
+        borders: readBorders(child(el, 'pgBorders')),
+        fromPage: attribute(child(el, 'pgBorders'), 'offsetFrom') === 'page',
+        pages: attribute(child(el, 'pgBorders'), 'display') ?? 'allPages',
+      },
       headers: readEdges('headerReference'),
       footers: readEdges('footerReference'),
     };

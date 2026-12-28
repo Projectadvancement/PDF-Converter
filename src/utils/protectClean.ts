@@ -4,6 +4,7 @@ import {
   type PDFDocument,
   PDFName,
   type PDFObject,
+  PDFPageLeaf,
   PDFRef,
   PDFStream,
 } from 'pdf-lib';
@@ -20,7 +21,8 @@ export interface CleanResult extends ProtectOutputResult {
   report: string[];
 }
 
-const DETAIL_KEYS = ['Metadata', 'PieceInfo'];
+// The PTEX ones are kept by LaTeX for every figure: its author, dates and file name.
+const DETAIL_KEYS = ['Metadata', 'PieceInfo', 'LastModified', 'PTEX.InfoDict', 'PTEX.FileName', 'Author'];
 const HIDDEN_CONTENT_KEYS = ['OpenAction', 'AA', 'JS', 'XFA', 'AF', 'Thumb', 'EmbeddedFiles', 'JavaScript'];
 const ATTACHMENT_ANNOTATIONS = new Set(['/FileAttachment', '/Sound', '/Movie', '/Screen', '/RichMedia', '/3D']);
 const SAFE_ACTIONS = new Set(['/GoTo', '/URI']);
@@ -45,6 +47,40 @@ function stripKeys(node: PDFObject, keys: string[], onRemoved: (key: string) => 
   } else if (node instanceof PDFArray) {
     for (const item of node.asArray()) if (!(item instanceof PDFRef)) stripKeys(item, keys, onRemoved);
   }
+}
+
+/**
+ * Pages taken out of the document can hang on through a link or form field. Deletes them, with the
+ * fields (and typed answers) shown only on them. Returns how many pages went.
+ */
+function deleteRemovedPages(pdfDoc: PDFDocument): number {
+  const { context } = pdfDoc;
+  const shown = new Set<PDFObject>(pdfDoc.getPages().map((page) => page.node));
+  const removed = context
+    .enumerateIndirectObjects()
+    .filter(([, obj]) => obj instanceof PDFPageLeaf && !shown.has(obj))
+    .map(([ref]) => ref);
+  if (removed.length === 0) return 0;
+
+  const isOnlyOnRemoved = (field: PDFObject): boolean => {
+    const dict = dictOf(context.lookup(field));
+    if (!dict) return false;
+    const kids = context.lookup(dict.get(name('Kids')));
+    if (!(kids instanceof PDFArray) || kids.size() === 0) {
+      return removed.includes(dict.get(name('P')) as PDFRef);
+    }
+    dropFields(kids);
+    return kids.size() === 0;
+  };
+  const dropFields = (list: PDFArray) => {
+    for (let i = list.size() - 1; i >= 0; i--) if (isOnlyOnRemoved(list.get(i))) list.remove(i);
+  };
+  const form = dictOf(context.lookup(pdfDoc.catalog.get(name('AcroForm'))));
+  const fields = context.lookup(form?.get(name('Fields')));
+  if (fields instanceof PDFArray) dropFields(fields);
+
+  for (const ref of removed) context.delete(ref);
+  return removed.length;
 }
 
 /** Tags of every object that can still be reached from the document's root. */
@@ -124,6 +160,7 @@ export function cleanPdfDocument(pdfDoc: PDFDocument, options: CleanOptions): st
     }
   }
 
+  if (options.removeHiddenContent) hiddenPages += deleteRemovedPages(pdfDoc);
   const reachable = findReachable(pdfDoc);
   for (const [ref, obj] of context.enumerateIndirectObjects()) {
     if (reachable.has(ref.tag)) continue;

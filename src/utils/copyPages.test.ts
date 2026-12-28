@@ -11,13 +11,14 @@ import {
   StandardFonts,
   decodePDFRawStream,
 } from 'pdf-lib';
-import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
+import { OPS, getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { copyPagesInto } from './copyPages';
 import { getPageText } from './pageText';
 import {
   detectSmartPatternsInDocumentLines,
   extractDocumentTextLines,
   findSearchMatchesInDocumentLines,
+  measureLetterWidths,
   replaceWithBlankPage,
   saveVisiblePagesOnly,
 } from './protectRedact';
@@ -214,4 +215,65 @@ test('hidden layers stay hidden and visible ones stay visible', async () => {
     await pdf.loadingTask.destroy();
     assert.deepEqual(layers, [['Shown', true], ['Hidden', false], ['Shown', true], ['Hidden', false]]);
   }
+});
+
+test('redaction also finds the choices of a form list that nobody picked', async () => {
+  const doc = await PDFDocument.create();
+  const list = doc.getForm().createOptionList('people');
+  list.setOptions(['Anna Example', 'Bao Example']);
+  list.select('Bao Example');
+  list.addToPage(doc.addPage([400, 400]), { x: 20, y: 200, width: 200, height: 60 });
+  const pdf = await getDocument({ data: await doc.save() }).promise;
+  assert.deepEqual((await getPageText(await pdf.getPage(1))).map((item) => item.str), ['Bao Example']);
+  const pages = await extractDocumentTextLines(pdf);
+  assert.equal(findSearchMatchesInDocumentLines(pages, 'Anna').length, 1);
+  assert.equal(findSearchMatchesInDocumentLines(pages, 'Bao').length, 1);
+  await pdf.loadingTask.destroy();
+});
+
+test('redaction boxes sit on the word when a scan stretches every word differently', async () => {
+  const doc = await PDFDocument.create();
+  const page = doc.addPage([400, 200]);
+  const font = page.node.newFontDictionary('F', (await doc.embedFont('Courier')).ref);
+  // In Courier every letter is 6 wide at size 10, so "tape" runs from 20 + 15 to 20 + 15 + 48.
+  const words = '50 Tz (many ) Tj 200 Tz (tape ) Tj 40 Tz (recorder with ) Tj 150 Tz (play) Tj';
+  const stream = doc.context.flateStream(`BT ${font} 10 Tf 1 0 0 1 20 100 Tm 3 Tr ${words} ET`);
+  page.node.set(PDFName.of('Contents'), doc.context.register(stream));
+  const pdf = await getDocument({ data: await doc.save() }).promise;
+  const pages = await extractDocumentTextLines(pdf);
+  assert.equal(pages[0].lines.length, 1);
+  await measureLetterWidths(pdf, pages, OPS);
+  const [box] = findSearchMatchesInDocumentLines(pages, 'tape');
+  assert.ok(box.xPct * 400 <= 35 && box.xPct * 400 > 30, `left ${box.xPct * 400}`);
+  const right = (box.xPct + box.wPct) * 400;
+  assert.ok(right >= 83 && right < 88, `right ${right}`);
+  await pdf.loadingTask.destroy();
+});
+
+test('the words inside a signature or stamp are read, and found for redaction', async () => {
+  const doc = await PDFDocument.create();
+  const page = doc.addPage([400, 400]);
+  const font = (await doc.embedFont(StandardFonts.Helvetica)).ref;
+  const look = (text: string) =>
+    doc.context.register(
+      doc.context.flateStream(`BT /F 10 Tf 12 TL 5 30 Td (Signed by) Tj T* ${text} TJ ET`, {
+        Type: 'XObject',
+        Subtype: 'Form',
+        BBox: [0, 0, 150, 50],
+        Resources: { Font: { F: font } },
+      })
+    );
+  const base = { Type: 'Annot', F: 4 };
+  const annots = [
+    { ...base, Subtype: 'Widget', FT: 'Sig', Rect: [20, 20, 170, 70], AP: { N: look('[(Anna) -300 (Example)]') } },
+    { ...base, Subtype: 'Stamp', Rect: [20, 200, 170, 250], AP: { N: look('[(Bao)]') } },
+  ];
+  page.node.set(name('Annots'), doc.context.obj(annots.map((a) => doc.context.register(doc.context.obj(a)))));
+  const pdf = await getDocument({ data: await doc.save() }).promise;
+  const texts = (await getPageText(await pdf.getPage(1))).map((item) => item.str);
+  assert.deepEqual(texts.sort(), ['Anna Example', 'Bao', 'Signed by', 'Signed by']);
+  const [box] = findSearchMatchesInDocumentLines(await extractDocumentTextLines(pdf), 'Anna Example');
+  assert.ok(box.xPct * 400 <= 20 && (box.xPct + box.wPct) * 400 >= 170);
+  assert.ok(box.yPct * 400 <= 330 && (box.yPct + box.hPct) * 400 >= 380);
+  await pdf.loadingTask.destroy();
 });

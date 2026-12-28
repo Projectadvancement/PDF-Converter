@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { PDFDocument } from 'pdf-lib';
+import { PDFDocument, PDFName } from 'pdf-lib';
 import { loadPdfForEditing } from './loadPdf';
 
 test('loadPdfForEditing opens normal files and refuses locked and damaged ones in plain words', async () => {
@@ -17,4 +17,11 @@ test('loadPdfForEditing opens normal files and refuses locked and damaged ones i
     loadPdfForEditing(new TextEncoder().encode('not a pdf'), 'bad.pdf'),
     /"bad\.pdf" could not be read/
   );
+});
+
+test('loadPdfForEditing gives a page without a size the size viewers use', async () => {
+  const doc = await PDFDocument.create();
+  doc.addPage().node.delete(PDFName.MediaBox);
+  const opened = await loadPdfForEditing(await doc.save(), 'no-size.pdf');
+  assert.deepEqual(opened.getPage(0).getSize(), { width: 612, height: 792 });
 });

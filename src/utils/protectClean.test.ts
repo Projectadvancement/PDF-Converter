@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { PDFDocument, PDFName, PDFRawStream, StandardFonts, decodePDFRawStream } from 'pdf-lib';
+import { PDFDocument, PDFName, PDFRawStream, PDFString, StandardFonts, decodePDFRawStream } from 'pdf-lib';
 import { cleanPdfDocument } from './protectClean';
 
 // Page 1 has a safe link, a "launch a program" link and a form field. Page 2 holds TOPSECRET and is
@@ -84,4 +84,41 @@ test('cleaning only the details leaves attachments alone', async () => {
   assert.equal(out.getAuthor(), undefined);
   assert.equal(scan(out).filespecs, 1);
   assert.equal(out.catalog.has(PDFName.of('OpenAction')), true);
+});
+
+test('cleaning drops removed pages that a link or form still holds, and the details inside figures', async () => {
+  const doc = await PDFDocument.create();
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+  const first = doc.addPage([300, 300]);
+  const second = doc.addPage([300, 300]);
+  first.drawText('Visible text', { x: 20, y: 250, size: 14, font });
+  second.drawText('TOPSECRET', { x: 20, y: 150, size: 18, font });
+  const link = doc.context.obj({ Type: 'Annot', Subtype: 'Link', Rect: [0, 0, 50, 50], Dest: [second.ref, 'Fit'] });
+  first.node.set(PDFName.of('Annots'), doc.context.obj([doc.context.register(link)]));
+  const form = doc.getForm();
+  const place = { x: 20, y: 100, width: 120, height: 20 };
+  form.createTextField('kept').addToPage(first, place);
+  const gone = form.createTextField('gone.answer');
+  gone.setText('TOPSECRET');
+  gone.addToPage(second, place);
+  const both = form.createTextField('both');
+  both.addToPage(first, place);
+  both.addToPage(second, place);
+  const figure = doc.context.stream('', {
+    'PTEX.FileName': PDFString.of('./figures/plan.pdf'),
+    'PTEX.InfoDict': { Author: PDFString.of('Alice Example') },
+  });
+  first.node.Resources()!.set(PDFName.of('XObject'), doc.context.obj({ Fig: doc.context.register(figure) }));
+  doc.removePage(1);
+
+  const messy = await PDFDocument.load(await doc.save(), { updateMetadata: false });
+  assert.equal(scan(messy).pageObjects, 2);
+  const report = cleanPdfDocument(messy, { removeDetails: true, removeHiddenContent: true });
+  const clean = await PDFDocument.load(await messy.save(), { updateMetadata: false });
+  const after = scan(clean);
+  assert.deepEqual([after.pageObjects, after.secret, after.visible], [1, false, true]);
+  assert.deepEqual(clean.getForm().getFields().map((f) => f.getName()), ['kept', 'both']);
+  assert.ok(report.some((line) => line.startsWith('1 hidden old page')));
+  const everything = clean.context.enumerateIndirectObjects().map(([, obj]) => String(obj)).join();
+  assert.equal(hasWord(everything, 'TOPSECRET') || everything.includes('PTEX'), false);
 });

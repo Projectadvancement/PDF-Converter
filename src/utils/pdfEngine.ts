@@ -3,7 +3,13 @@ import {
   type PDFImage,
   PDFString,
   PageSizes,
+  clip,
+  concatTransformationMatrix,
   degrees,
+  endPath,
+  popGraphicsState,
+  pushGraphicsState,
+  rectangle,
   rgb,
 } from 'pdf-lib';
 import * as pdfjsLib from 'pdfjs-dist/legacy/build/pdf.mjs';
@@ -46,6 +52,7 @@ import {
   type ImageOutputMode,
   limitRenderScale,
   linesToMarkdown,
+  createPdfTextCleaner,
   needsUnicodePdfFont,
   parseHexRgbColor,
   pdfLinesToBlocks,
@@ -53,8 +60,6 @@ import {
   type PdfTextLine,
   readTextFile,
   resolvePptxTargetPath,
-  sanitizeUnicodePdfText,
-  sanitizeWinAnsiText,
   type SourceFormat,
   stripExtension,
   type TableCell,
@@ -75,7 +80,14 @@ import { openPdf } from './openPdf';
 import { getPageText } from './pageText';
 import { readPageRules } from './pdfTables';
 import { addUnicodeFontToJsPdf, embedPdfFont } from './pdfFonts';
-import { readWorkbookForDisplay, removeHiddenRowsAndColumns, sheetToDisplayedRows } from './spreadsheetCells';
+import {
+  type DisplayWorkbook,
+  readCsvForDisplay,
+  readWorkbookForDisplay,
+  removeHiddenRowsAndColumns,
+  sheetToDisplayedRows,
+  splitColumns,
+} from './spreadsheetCells';
 
 export class ScannedPdfError extends Error {
   constructor(
@@ -633,7 +645,7 @@ async function renderBlocksToPdfBlob(
   const pdfDoc = await PDFDocument.create();
   if (title) pdfDoc.setTitle(title);
   const unicode = blocks.some((block) => needsUnicodePdfFont(block.text));
-  const cleanText = unicode ? sanitizeUnicodePdfText : sanitizeWinAnsiText;
+  const { cleanText, lostLettersNote } = createPdfTextCleaner(unicode);
   const regularFont = await embedPdfFont(pdfDoc, 'regular', unicode);
   const boldFont = await embedPdfFont(pdfDoc, 'bold', unicode);
   const monoFont = await embedPdfFont(pdfDoc, 'mono', unicode);
@@ -1082,13 +1094,17 @@ async function renderBlocksToPdfBlob(
     blob: new Blob([bytes.buffer as ArrayBuffer], { type: 'application/pdf' }),
     pageCount: pdfDoc.getPageCount(),
     note:
-      missingImages > 0
-        ? `${missingImages} image${missingImages === 1 ? '' : 's'} left out${
+      [
+        missingImages > 0 &&
+          `${missingImages} image${missingImages === 1 ? '' : 's'} left out${
             profile.skipGraphics
               ? ' (Eco quality skips images).'
               : ': linked from elsewhere or in a format the browser cannot read.'
-          }`
-        : undefined,
+          }`,
+        lostLettersNote(),
+      ]
+        .filter(Boolean)
+        .join(' ') || undefined,
   };
 }
 
@@ -2122,11 +2138,9 @@ ${rendered}
     targetFormat === 'pdf'
   ) {
     onProgress?.(20, 'Reading spreadsheet locally...');
-    let workbook: XLSX.WorkBook;
+    let workbook: DisplayWorkbook;
     if (sourceFormat === 'csv') {
-      const text = await readTextFile(primary);
-      // raw keeps CSV text as written instead of guessing dates and numbers.
-      workbook = XLSX.read(text, { type: 'string', raw: true });
+      workbook = readCsvForDisplay(await readTextFile(primary));
     } else {
       let rawBuf: ArrayBuffer | null = await primary.arrayBuffer();
       try {
@@ -2204,7 +2218,7 @@ ${rendered}
     const unicode = [baseName, ...parsedSheets.flatMap((sheet) => [sheet.name, ...sheet.rows.flat()])].some(
       needsUnicodePdfFont
     );
-    const cleanText = unicode ? sanitizeUnicodePdfText : sanitizeWinAnsiText;
+    const { cleanText, lostLettersNote } = createPdfTextCleaner(unicode);
     const fontFamily = unicode ? await addUnicodeFontToJsPdf(doc) : 'helvetica';
 
     const isEco = docProfile.tier === 'eco';
@@ -2224,14 +2238,10 @@ ${rendered}
         `Formatting sheet "${sheet.name}"...`
       );
 
-      doc.setFont(fontFamily, 'bold');
-      doc.setFontSize(isEco ? 10.5 : isUltra ? 13 : 12);
-      doc.setTextColor(15, 23, 42);
       const sheetLabel =
         parsedSheets.length > 1
           ? `${cleanText(baseName)} -- ${cleanText(sheet.name)}`
           : cleanText(baseName);
-      doc.text(sheetLabel, marginH, isEco ? 28 : 34);
 
       const rows = sheet.rows.map((row) => row.map(cleanText));
       const hasHeader = rows.length > 1;
@@ -2251,46 +2261,83 @@ ${rendered}
               ? 7.5
               : 8.5;
 
-      autoTable(doc, {
-        startY: isEco ? 38 : 46,
-        head: hasHeader ? [rows[0]] : undefined,
-        body: hasHeader ? rows.slice(1) : rows,
-        theme: isEco ? 'plain' : 'grid',
-        styles: {
-          font: fontFamily,
-          fontSize: baseFontSize,
-          cellPadding: isEco ? 3 : isUltra ? 6 : isPro ? 5.5 : 4.5,
-          overflow: 'linebreak',
-          valign: 'middle',
-          textColor: [15, 23, 42],
-          lineColor: isUltra ? [148, 163, 184] : [203, 213, 225],
-          lineWidth: isEco ? 0.25 : isUltra ? 0.85 : isPro ? 0.65 : 0.5,
-        },
-        headStyles: isEco
-          ? {
-              fillColor: [241, 245, 249],
-              textColor: [15, 23, 42],
-              fontStyle: 'bold',
-            }
-          : {
-              fillColor: [30, 41, 59],
-              textColor: [255, 255, 255],
-              fontStyle: 'bold',
-            },
-        alternateRowStyles: isEco
-          ? undefined
-          : {
-              fillColor: [248, 250, 252],
-            },
-        margin: {
-          top: isEco ? 36 : 44,
-          right: marginH,
-          bottom: isEco ? 28 : 38,
-          left: marginH,
-        },
-        rowPageBreak: 'avoid',
-      });
-      await yieldToMain();
+      // Room each column needs so that no word is cut, except very long ones such as web addresses.
+      const cellPadding = isEco ? 3 : isUltra ? 6 : isPro ? 5.5 : 4.5;
+      doc.setFont(fontFamily, 'bold');
+      doc.setFontSize(baseFontSize);
+      const longest = new Array<number>(sheet.maxCols).fill(0);
+      const columnWidths = new Array<number>(sheet.maxCols).fill(0);
+      for (const row of rows) {
+        row.forEach((cell, c) => {
+          for (const word of cell.split(/\s+/)) {
+            // Measuring is slow, and a much shorter word is never the widest.
+            if (columnWidths[c] >= 150 || word.length < longest[c] * 0.6) continue;
+            longest[c] = Math.max(longest[c], word.length);
+            columnWidths[c] = Math.max(columnWidths[c], Math.min(150, doc.getTextWidth(word) + 1));
+          }
+        });
+      }
+      columnWidths.forEach((width, c) => (columnWidths[c] = width + cellPadding * 2));
+      const available = doc.internal.pageSize.getWidth() - marginH * 2;
+      const needed = columnWidths.reduce((sum, width) => sum + width, 0);
+      // Slightly smaller letters if that is enough; otherwise the columns continue on further pages.
+      const shrink = needed > available && needed * 0.75 <= available ? available / needed : 1;
+      const parts =
+        needed * shrink > available + 0.01
+          ? splitColumns(columnWidths, available).filter(
+              (columns, i) => i === 0 || columns.some((c) => c > 0 && longest[c] > 0)
+            )
+          : [columnWidths.map((_, c) => c)];
+
+      for (const [partIndex, columns] of parts.entries()) {
+        if (partIndex > 0) doc.addPage('a4', orientation);
+        doc.setFont(fontFamily, 'bold');
+        doc.setFontSize(isEco ? 10.5 : isUltra ? 13 : 12);
+        doc.setTextColor(15, 23, 42);
+        const partLabel = parts.length > 1 ? ` (columns, part ${partIndex + 1} of ${parts.length})` : '';
+        doc.text(sheetLabel + partLabel, marginH, isEco ? 28 : 34);
+        const partRows = parts.length > 1 ? rows.map((row) => columns.map((c) => row[c])) : rows;
+        autoTable(doc, {
+          startY: isEco ? 38 : 46,
+          head: hasHeader ? [partRows[0]] : undefined,
+          body: hasHeader ? partRows.slice(1) : partRows,
+          theme: isEco ? 'plain' : 'grid',
+          styles: {
+            font: fontFamily,
+            fontSize: baseFontSize * shrink,
+            cellPadding: cellPadding * shrink,
+            overflow: 'linebreak',
+            valign: 'middle',
+            textColor: [15, 23, 42],
+            lineColor: isUltra ? [148, 163, 184] : [203, 213, 225],
+            lineWidth: isEco ? 0.25 : isUltra ? 0.85 : isPro ? 0.65 : 0.5,
+          },
+          headStyles: isEco
+            ? {
+                fillColor: [241, 245, 249],
+                textColor: [15, 23, 42],
+                fontStyle: 'bold',
+              }
+            : {
+                fillColor: [30, 41, 59],
+                textColor: [255, 255, 255],
+                fontStyle: 'bold',
+              },
+          alternateRowStyles: isEco
+            ? undefined
+            : {
+                fillColor: [248, 250, 252],
+              },
+          margin: {
+            top: isEco ? 36 : 44,
+            right: marginH,
+            bottom: isEco ? 28 : 38,
+            left: marginH,
+          },
+          rowPageBreak: 'avoid',
+        });
+        await yieldToMain();
+      }
     }
 
     if (isPro || isUltra) {
@@ -2318,9 +2365,17 @@ ${rendered}
       fileName: `${baseName}.pdf`,
       mimeType: 'application/pdf',
       pageCount,
-      note: hiddenParts
-        ? 'Hidden sheets, rows or columns were left out, as when printing from Excel. Unhide them first if you want them in the PDF.'
-        : undefined,
+      note:
+        [
+          workbook.emptyFormulas &&
+            `${workbook.emptyFormulas} formula ${workbook.emptyFormulas === 1 ? 'cell is' : 'cells are'} empty in the PDF, because this file was saved without the results. Open it in Excel, save it, then convert it again.`,
+          lostLettersNote(),
+          workbook.hasPictures && 'Charts, pictures and text boxes in the spreadsheet were left out.',
+          hiddenParts &&
+            'Hidden sheets, rows or columns were left out, as when printing from Excel. Unhide them first if you want them in the PDF.',
+        ]
+          .filter(Boolean)
+          .join(' ') || undefined,
     };
   }
 
@@ -2477,7 +2532,7 @@ ${rendered}
         .map((entry) => entry.async('string'))
     );
     const unicode = slideXml.some(needsUnicodePdfFont);
-    const cleanText = unicode ? sanitizeUnicodePdfText : sanitizeWinAnsiText;
+    const { cleanText, lostLettersNote } = createPdfTextCleaner(unicode);
     const regularFont = await embedPdfFont(pdfDoc, 'regular', unicode);
     const boldFont = await embedPdfFont(pdfDoc, 'bold', unicode);
 
@@ -2524,62 +2579,16 @@ ${rendered}
       if (docProfile.skipGraphics) return null;
       const entry = zip.file(mediaPath);
       if (!entry) return null;
-      let mediaBytes: Uint8Array | null = await entry.async('uint8array');
-      const lower = mediaPath.toLowerCase();
-
-      try {
-        if (lower.endsWith('.png')) {
-          return await pdfDoc.embedPng(mediaBytes);
-        }
-        if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) {
-          return await pdfDoc.embedJpg(mediaBytes);
-        }
-
-        // Convert WebP / GIF / BMP / SVG via temporary Canvas + Object URL
-        const mimeGuess = lower.endsWith('.svg')
-          ? 'image/svg+xml'
-          : lower.endsWith('.webp')
-            ? 'image/webp'
-            : lower.endsWith('.gif')
-              ? 'image/gif'
-              : 'image/png';
-        const blob = new Blob([mediaBytes.buffer as ArrayBuffer], { type: mimeGuess });
-        const url = URL.createObjectURL(blob);
-        const canvas = document.createElement('canvas');
-        try {
-          const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-            const el = new Image();
-            el.onload = () => resolve(el);
-            el.onerror = () => reject(new Error(`Unsupported slide image: ${mediaPath}`));
-            el.src = url;
-          });
-          const rasterScale = docProfile.highPrecisionAssets ? docProfile.scale : 1;
-          canvas.width = Math.max(1, Math.round((img.naturalWidth || img.width) * rasterScale));
-          canvas.height = Math.max(1, Math.round((img.naturalHeight || img.height) * rasterScale));
-          const ctx = canvas.getContext('2d');
-          if (!ctx) return null;
-          if (docProfile.highPrecisionAssets) {
-            ctx.imageSmoothingEnabled = true;
-            ctx.imageSmoothingQuality = 'high';
-          }
-          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-          const pngBlob = await canvasToBlob(canvas, 'image/png');
-          const pngBytes = await pngBlob.arrayBuffer();
-          return await pdfDoc.embedPng(pngBytes);
-        } finally {
-          releaseCanvas(canvas);
-          URL.revokeObjectURL(url);
-        }
-      } catch {
-        return null;
-      } finally {
-        mediaBytes = null;
-      }
+      return embedOfficePicture(pdfDoc, await entry.async('uint8array'), mediaPath, docProfile);
     };
 
     type SlideMedia = Awaited<ReturnType<typeof embedSlideMedia>>;
     // A logo on the slide master is embedded once, not once per slide.
     const mediaCache = new Map<string, Promise<SlideMedia>>();
+    const missingPictures = new Set<string>();
+    // shortcut: shapes in theme colours and lines are only counted, draw them with shapePoints from docxRead.ts
+    let skippedShapes = 0;
+    let hiddenSlides = 0;
     const getSlideMedia = (mediaPath: string): Promise<SlideMedia> => {
       let media = mediaCache.get(mediaPath);
       if (!media) {
@@ -2924,6 +2933,7 @@ ${rendered}
       const page = pdfDoc.addPage([slideWidthPt, slideHeightPt]);
 
       if (!slideRoot) continue;
+      if (/^(0|false)$/.test(slideRoot.getAttribute('show') ?? '')) hiddenSlides += 1;
 
       const layout = await readSharedPart(
         [...slideRels.values()].find((p) => p.includes('/slideLayouts/'))
@@ -3005,15 +3015,41 @@ ${rendered}
         if (onTemplate && box.w * box.h > (slideWidthPt * slideHeightPt) / 2) return;
         const mediaPath = getRelTarget(getDirectChildByLocal(blipFill, 'blip'), 'embed', rels);
         const embedded = mediaPath ? await getSlideMedia(mediaPath) : null;
-        if (!embedded) return;
-        page.drawImage(embedded, {
-          x: box.x,
-          y: slideHeightPt - (box.y + box.h),
-          width: box.w,
-          height: box.h,
-        });
+        if (!embedded) {
+          if (mediaPath) missingPictures.add(mediaPath);
+          return;
+        }
+        // Only the part that was not cropped away; the frame cuts off the rest.
+        const srcRect = getDirectChildByLocal(blipFill, 'srcRect');
+        const [left, top, right, bottom] = ['l', 't', 'r', 'b'].map((side) => Number(srcRect?.getAttribute(side) ?? 0) / 100000);
+        const width = box.w / Math.max(0.01, 1 - left - right);
+        const height = box.h / Math.max(0.01, 1 - top - bottom);
+        const y = slideHeightPt - (box.y + box.h);
+        page.pushOperators(pushGraphicsState(), rectangle(box.x, y, box.w, box.h), clip(), endPath());
+        page.drawImage(embedded, { x: box.x - left * width, y: y - bottom * height, width, height });
+        page.pushOperators(popGraphicsState());
         painted.push({ box, luminance: null });
       };
+
+      /** Draws a shape turned or mirrored around its middle, as its settings say. */
+      const drawTurned = async (spPr: Element | null, box: SlideBox | null, draw: () => Promise<void> | void) => {
+        const xfrm = spPr && getDirectChildByLocal(spPr, 'xfrm');
+        const angle = (-Number(xfrm?.getAttribute('rot') ?? 0) / 60000) * (Math.PI / 180);
+        // Mirroring is for pictures: PowerPoint keeps text readable.
+        const flips = ['flipH', 'flipV'].map((name) => blipOnly(spPr) && /^(1|true)$/.test(xfrm?.getAttribute(name) ?? ''));
+        if (!box || (angle === 0 && !flips.includes(true))) return draw();
+        const [cos, sin] = [Math.cos(angle), Math.sin(angle)];
+        const [sx, sy] = flips.map((flip) => (flip ? -1 : 1));
+        const [x, y] = [box.x + box.w / 2, slideHeightPt - (box.y + box.h / 2)];
+        page.pushOperators(
+          pushGraphicsState(),
+          concatTransformationMatrix(cos * sx, sin * sx, -sin * sy, cos * sy, x, y),
+          concatTransformationMatrix(1, 0, 0, 1, -x, -y)
+        );
+        await draw();
+        page.pushOperators(popGraphicsState());
+      };
+      const blipOnly = (spPr: Element | null) => spPr?.parentElement?.localName === 'pic';
 
       const drawParagraphs = (paras: ExtractedPara[], box: SlideBox) => {
         if (paras.length === 0) return;
@@ -3249,7 +3285,7 @@ ${rendered}
           const box =
             parseXfrm(spPr, offsetX, offsetY, scaleX, scaleY) ??
             (phEl ? getInheritedBox(phEl, layoutShapes, masterShapes) : null);
-          await drawPicture(getDirectChildByLocal(node, 'blipFill'), box, rels);
+          await drawTurned(spPr, box, () => drawPicture(getDirectChildByLocal(node, 'blipFill'), box, rels));
           return;
         }
 
@@ -3263,33 +3299,43 @@ ${rendered}
             (phEl ? getInheritedBox(phEl, layoutShapes, masterShapes) : null);
           if (!box) return;
 
-          // Optional shape background fill (skipped in Eco tier)
-          if (spPr && !docProfile.skipGraphics) {
-            const shapeFill = getDirectChildByLocal(spPr, 'solidFill');
-            const shapeSrgb = shapeFill ? getDirectChildByLocal(shapeFill, 'srgbClr') : null;
-            const shapeRgb = shapeSrgb ? parseHexRgbColor(shapeSrgb.getAttribute('val') ?? '') : null;
-            if (shapeRgb) {
-              page.drawRectangle({
-                x: box.x,
-                y: slideHeightPt - (box.y + box.h),
-                width: box.w,
-                height: box.h,
-                color: rgb(shapeRgb.r, shapeRgb.g, shapeRgb.b),
-              });
-              painted.push({ box, luminance: luminanceOf(shapeRgb) });
+          await drawTurned(spPr, box, async () => {
+            // Optional shape background fill (skipped in Eco tier)
+            if (spPr && !docProfile.skipGraphics) {
+              const shapeFill = getDirectChildByLocal(spPr, 'solidFill');
+              const shapeSrgb = shapeFill ? getDirectChildByLocal(shapeFill, 'srgbClr') : null;
+              const shapeRgb = shapeSrgb ? parseHexRgbColor(shapeSrgb.getAttribute('val') ?? '') : null;
+              if (shapeRgb) {
+                page.drawRectangle({
+                  x: box.x,
+                  y: slideHeightPt - (box.y + box.h),
+                  width: box.w,
+                  height: box.h,
+                  color: rgb(shapeRgb.r, shapeRgb.g, shapeRgb.b),
+                });
+                painted.push({ box, luminance: luminanceOf(shapeRgb) });
+              } else if (!onTemplate && !phEl && !getDirectChildByLocal(spPr, 'noFill') && !getDirectChildByLocal(spPr, 'blipFill')) {
+                const look = getFirstDescendantByLocal(node, 'fillRef')?.getAttribute('idx') ?? '0';
+                if (look !== '0' || shapeFill || getDirectChildByLocal(spPr, 'gradFill')) skippedShapes += 1;
+              }
+              // shortcut: the picture fills the shape's frame, clip it if cropped shapes look wrong
+              await drawPicture(getDirectChildByLocal(spPr, 'blipFill'), box, rels);
             }
-            // shortcut: the picture fills the shape's frame, clip it if cropped shapes look wrong
-            await drawPicture(getDirectChildByLocal(spPr, 'blipFill'), box, rels);
-          }
 
-          const txBody = getDirectChildByLocal(node, 'txBody');
-          if (!txBody) return;
+            const txBody = getDirectChildByLocal(node, 'txBody');
+            if (!txBody) return;
 
-          drawParagraphs(
-            extractParagraphs(txBody, phType, firstSlideNumber + sIdx),
-            // SmartArt shapes keep a separate frame for their text
-            readBox(getDirectChildByLocal(node, 'txXfrm'), offsetX, offsetY, scaleX, scaleY) ?? box
-          );
+            drawParagraphs(
+              extractParagraphs(txBody, phType, firstSlideNumber + sIdx),
+              // SmartArt shapes keep a separate frame for their text
+              readBox(getDirectChildByLocal(node, 'txXfrm'), offsetX, offsetY, scaleX, scaleY) ?? box
+            );
+          });
+          return;
+        }
+
+        if (node.localName === 'cxnSp') {
+          if (!onTemplate) skippedShapes += 1;
           return;
         }
 
@@ -3389,6 +3435,18 @@ ${rendered}
       mimeType: 'application/pdf',
       pageCount: orderedSlidePaths.length,
       previewText: previewSnippets.join('\n').slice(0, 600) || undefined,
+      note:
+        [
+          missingPictures.size > 0 &&
+            `${missingPictures.size} picture${missingPictures.size === 1 ? '' : 's'} left out: in a format the browser cannot read.`,
+          skippedShapes > 0 &&
+            `${skippedShapes} drawn shape${skippedShapes === 1 ? ' was' : 's were'} left out; any text inside is kept.`,
+          hiddenSlides > 0 &&
+            `The PDF includes ${hiddenSlides} hidden slide${hiddenSlides === 1 ? '' : 's'}. Delete them first if others should not see them.`,
+          lostLettersNote(),
+        ]
+          .filter(Boolean)
+          .join(' ') || undefined,
     };
   }
 

@@ -1,4 +1,5 @@
 import type { PDFPageProxy } from 'pdfjs-dist';
+import { OPS } from 'pdfjs-dist/legacy/build/pdf.mjs';
 
 export interface PageTextItem {
   str: string;
@@ -14,19 +15,63 @@ export interface PageTextItem {
 const HIDDEN = 2;
 const NO_VIEW = 32;
 
-/** Text of a page, including what was typed into form fields and text boxes on top of it. */
-export async function getPageText(page: PDFPageProxy): Promise<PageTextItem[]> {
+/** Lines of text drawn by annotations, such as "Signed by ..." in a signature, by annotation id. */
+async function readDrawnAnnotationText(page: PDFPageProxy): Promise<Map<string, string[]>> {
+  const { fnArray, argsArray } = await page.getOperatorList();
+  const texts = new Map<string, string[]>();
+  let lines: string[] | null = null;
+  let baseline = NaN;
+  fnArray.forEach((fn, i) => {
+    const args = argsArray[i];
+    if (fn === OPS.beginAnnotation) {
+      lines = [''];
+      texts.set(args[0], lines);
+    } else if (fn === OPS.endAnnotation) lines = null;
+    if (!lines) return;
+    if (
+      fn === OPS.beginText ||
+      fn === OPS.nextLine ||
+      ((fn === OPS.moveText || fn === OPS.setLeadingMoveText) && args[1] !== 0) ||
+      (fn === OPS.setTextMatrix && args[0][5] !== baseline)
+    ) {
+      lines.push('');
+    }
+    if (fn === OPS.setTextMatrix) baseline = args[0][5];
+    if (fn !== OPS.showText) return;
+    for (const glyph of args[0]) {
+      // A big step between two letters is a space that was not written as one.
+      const letter = typeof glyph === 'number' ? (glyph < -200 ? ' ' : '') : (glyph?.unicode ?? '');
+      lines[lines.length - 1] += letter;
+    }
+  });
+  return texts;
+}
+
+/**
+ * Text of a page, including what was typed into form fields and text boxes on top of it, and
+ * the words in signatures, stamps and buttons. A list shows choices nobody picked too; `allChoices` includes those.
+ */
+export async function getPageText(page: PDFPageProxy, allChoices = false): Promise<PageTextItem[]> {
   const { items } = await page.getTextContent();
   const texts = items.filter((item): item is typeof item & PageTextItem => 'str' in item) as PageTextItem[];
 
-  for (const annotation of await page.getAnnotations()) {
+  const annotations = await page.getAnnotations();
+  const isDrawn = (a: (typeof annotations)[number]) =>
+    a.hasAppearance && (a.subtype === 'Stamp' || a.fieldType === 'Sig' || a.pushButton);
+  const drawnText = annotations.some(isDrawn) ? await readDrawnAnnotationText(page) : null;
+
+  for (const annotation of annotations) {
     const { subtype, fieldType, fieldValue, annotationFlags = 0, textContent, rect } = annotation;
     if (annotationFlags & (HIDDEN | NO_VIEW) || annotation.password || !rect) continue;
     const isTypedField = subtype === 'Widget' && (fieldType === 'Tx' || fieldType === 'Ch');
-    if (!isTypedField && subtype !== 'FreeText') continue;
+    const drawn = isDrawn(annotation) ? drawnText?.get(annotation.id) : undefined;
+    if (!isTypedField && subtype !== 'FreeText' && !drawn) continue;
 
-    const value = isTypedField ? [fieldValue].flat().join('\n') : (annotation.contentsObj?.str ?? '');
-    const shown = (textContent as string[] | undefined)?.filter((line) => line.trim()) ?? [];
+    const choices: { displayValue: string }[] =
+      allChoices && fieldType === 'Ch' && !annotation.combo ? (annotation.options ?? []) : [];
+    const picked = [...new Set([fieldValue, choices.map((choice) => choice.displayValue)].flat())];
+    const value = isTypedField ? picked.join('\n') : (annotation.contentsObj?.str ?? '');
+    const shown = (drawn ?? (textContent as string[] | undefined))?.filter((line) => line.trim()) ?? [];
     // Boxes for one letter each ("comb" fields) are drawn letter by letter, so use the stored value.
     const lines = (annotation.comb || shown.length === 0 ? value.split(/\r\n?|\n/) : shown).filter(
       (line: string) => line.trim()

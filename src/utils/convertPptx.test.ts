@@ -72,7 +72,7 @@ const MASTER =
 async function convertSlide(
   layout: string,
   slide: string,
-  extra: { slideRels?: [string, string][]; files?: Record<string, string> } = {}
+  extra: { slideRels?: [string, string][]; files?: Record<string, string | Uint8Array> } = {}
 ) {
   const zip = new JSZip();
   zip.file(
@@ -91,19 +91,21 @@ async function convertSlide(
   zip.file('ppt/slideMasters/slideMaster1.xml', tree('sldMaster', MASTER));
 
   const file = new File([await zip.generateAsync({ type: 'arraybuffer' })], 'deck.pptx');
-  const { blob } = await convertFiles([file], 'pptx', 'pdf');
+  const { blob, note } = await convertFiles([file], 'pptx', 'pdf');
   const task = getDocument({ data: await blob.arrayBuffer(), verbosity: 0 });
   const page = await (await task.promise).getPage(1);
   const { items } = await page.getTextContent();
   const ops = await page.getOperatorList();
   let fill = '';
   const textColors: string[] = [];
+  const matrices: number[][] = [];
   ops.fnArray.forEach((fn, i) => {
     if (fn === OPS.setFillRGBColor) fill = String(ops.argsArray[i][0]);
     if (fn === OPS.showText) textColors.push(fill);
+    if (fn === OPS.transform) matrices.push(Array.from(ops.argsArray[i] as number[], (n) => Math.round(n)));
   });
   await task.destroy();
-  return items
+  const lines = items
     .flatMap((item) => ('str' in item && item.str.trim() ? [item] : []))
     .map((item, i) => ({
       text: item.str,
@@ -111,6 +113,7 @@ async function convertSlide(
       y: 540 - item.transform[5],
       color: textColors[i],
     }));
+  return Object.assign(lines, { note, matrices });
 }
 
 const find = (items: Awaited<ReturnType<typeof convertSlide>>, text: string) => {
@@ -271,4 +274,23 @@ test('PPTX to PDF keeps content that PowerPoint stores in alternate versions', a
     `<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Choice Requires="p14">${textBox('Newer object', [40, 200, 300, 60])}</mc:Choice><mc:Fallback/></mc:AlternateContent>`
   );
   find(items, 'Newer object');
+});
+
+test('PPTX to PDF crops pictures, turns shapes, and says what it leaves out', async () => {
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+  const picture = (id: string) =>
+    `<p:pic><p:nvPicPr/><p:blipFill><a:blip r:embed="${id}"/><a:srcRect l="25000" r="25000"/></p:blipFill><p:spPr>${xfrm('a:xfrm', [100, 40, 200, 100])}</p:spPr></p:pic>`;
+  const lines = await convertSlide(
+    '',
+    picture('rId2') + picture('rId3') + textBox('Turned', [400, 200, 200, 50]).replace('<a:xfrm>', '<a:xfrm rot="16200000">') +
+      textBox('Themed', [100, 300, 200, 50], '<a:solidFill><a:schemeClr val="accent1"/></a:solidFill>') + textBox('Tick ✓', [100, 400, 200, 50]),
+    {
+      slideRels: [['image', '../media/image1.png'], ['image', '../media/image2.emf']],
+      files: { 'ppt/media/image1.png': new Uint8Array(png), 'ppt/media/image2.emf': 'x' },
+    }
+  );
+  assert.ok(lines.matrices.some(([a, , , d]) => a === 400 && d === 100), 'the whole picture is twice as wide as its frame');
+  assert.ok(lines.matrices.some(([a, b]) => a === 0 && b === 1), 'the text box is turned a quarter to the left');
+  find(lines, 'Turned');
+  assert.match(lines.note ?? '', /^1 picture left out.*1 drawn shape was left out.*show as "\?"/);
 });

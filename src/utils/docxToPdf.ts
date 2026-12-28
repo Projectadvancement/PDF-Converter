@@ -10,6 +10,7 @@ import {
   TextRenderingMode,
   beginText,
   clip,
+  closePath,
   concatTransformationMatrix,
   drawObject,
   endPath,
@@ -68,7 +69,7 @@ const SAME_WIDTHS: [RegExp, LookalikeFamily][] = [
   [/^(courier new|courier|cousine|liberation mono)$/, 'courier'],
 ];
 const SERIF =
-  /serif|roman|garamond|cambria|palatino|bookman|baskerville|century|antiqua|didot|merriweather|playfair|lora|slab|caladea|constantia|spectral|crimson|vollkorn|cormorant/;
+  /serif|^\.vntime|roman|garamond|cambria|palatino|bookman|baskerville|century|antiqua|didot|merriweather|playfair|lora|slab|caladea|constantia|spectral|crimson|vollkorn|cormorant/;
 const MONO = /mono|consol|courier|code|typewriter/;
 
 function chooseLookalike(font: string, kind: string): { family: LookalikeFamily; exact: boolean } {
@@ -197,6 +198,31 @@ class Pen {
     if (dash.length > 0) this.add('main', setDashPattern([], 0));
   }
 
+  /** Draws the outline of a shape, and an arrowhead where a line has one. */
+  shape(x: number, y: number, { fill: color, line: border, outline }: TextBox) {
+    const { points, closed, arrows } = outline!;
+    const at = points.map(([px, py]) => [x + px, this.section.height - y - py] as const);
+    const path = (corners: readonly (readonly [number, number])[]) => corners.map(([px, py], i) => (i === 0 ? moveTo(px, py) : lineTo(px, py)));
+    if (color) this.add('main', setFillingRgbColor(...toRgb(color)), ...path(at), fill());
+    if (!border) return;
+    const { width, style } = border;
+    const dash = /dash/i.test(style) ? [width * 4, width * 3] : /dot/i.test(style) ? [width, width * 1.5] : [];
+    this.add(
+      'main', setStrokingRgbColor(...toRgb(border.color)), setLineWidth(width), setDashPattern(dash, 0),
+      ...path(at), ...(closed ? [closePath()] : []), stroke(), setDashPattern([], 0)
+    );
+    const size = Math.max(5, width * 3);
+    for (const [tip, from, wanted] of [[at[0], at[1], arrows[0]], [at[at.length - 1], at[at.length - 2], arrows[1]]] as const) {
+      const length = Math.hypot(tip[0] - from[0], tip[1] - from[1]);
+      if (closed || !wanted || !length) continue;
+      const [dx, dy] = [((tip[0] - from[0]) / length) * size, ((tip[1] - from[1]) / length) * size];
+      this.add(
+        'main', setFillingRgbColor(...toRgb(border.color)),
+        ...path([tip, [tip[0] - dx - dy / 2, tip[1] - dy + dx / 2], [tip[0] - dx + dy / 2, tip[1] - dy - dx / 2]]), fill()
+      );
+    }
+  }
+
   image(
     image: PDFImage, x: number, y: number, width: number, height: number,
     crop: [number, number, number, number] = [0, 0, 0, 0], rotation = 0
@@ -223,6 +249,22 @@ class Pen {
     );
   }
 
+  /** Draws text turned sideways; (x, y) and `length` say where its lines start on the page and how long they are. */
+  turned(up: boolean, x: number, y: number, length: number, draw: () => void) {
+    const { height } = this.section;
+    this.within(this.only ?? 'main', () => {
+      this.add(
+        'main',
+        pushGraphicsState(),
+        up
+          ? concatTransformationMatrix(0, 1, -1, 0, x + height, height - y - length)
+          : concatTransformationMatrix(0, -1, 1, 0, x - height, height - y)
+      );
+      draw();
+      this.add('main', popGraphicsState());
+    });
+  }
+
   link(x: number, y: number, width: number, height: number, target: PDFRef | string) {
     const { context } = this.page.doc;
     const top = this.section.height - y;
@@ -231,7 +273,7 @@ class Pen {
         context.obj({
           Type: 'Annot', Subtype: 'Link', Border: [0, 0, 0],
           Rect: [x, top - height, x + width, top],
-          A: { Type: 'Action', S: 'URI', URI: PDFString.of(String(target).replace(/[()\\]/g, '\\$&')) },
+          A: { Type: 'Action', S: 'URI', URI: PDFString.of(String(target).replace(/[^\x21-\x7e]+/g, encodeURIComponent).replace(/[()\\]/g, '\\$&')) },
         })
       )
     );
@@ -431,6 +473,8 @@ export async function renderWordToPdf(
     piece: Piece;
     x: number;
     width: number;
+    /** The right or centre tab stop that placed the text after this tab. */
+    stop?: number;
   }
 
   /** Works out where every piece of a line starts, following the tab stops. */
@@ -439,6 +483,7 @@ export async function renderWordToPdf(
     let x = start;
     return line.map((piece, i) => {
       let pieceWidth = piece.width;
+      let reach: number | undefined;
       if (piece.tab) {
         const { stop } = piece.tab;
         const custom = stop && { align: stop, position: stop === 'center' ? width / 2 : stop === 'right' ? width : 0 };
@@ -455,6 +500,7 @@ export async function renderWordToPdf(
           };
         let following = 0;
         if (next.align !== 'left') {
+          reach = next.position;
           const until = line.findIndex((p, at) => at > i && p.tab);
           const rest = line.slice(i + 1, until < 0 ? undefined : until);
           while (rest[rest.length - 1]?.space) rest.pop();
@@ -473,7 +519,7 @@ export async function renderWordToPdf(
         pieceWidth = Math.max(0, next.position - x - following);
         piece = { ...piece, text: 'leader' in next ? (next.leader as string | undefined) : undefined };
       }
-      const placed = { piece, x, width: pieceWidth };
+      const placed = { piece, x, width: pieceWidth, stop: reach };
       x += pieceWidth;
       return placed;
     });
@@ -494,8 +540,9 @@ export async function renderWordToPdf(
     const chunks = layoutBlocks(box.blocks, { width: Math.max(10, w - left - right), section, obstacles: [], y: 0 });
     const content = heightOf(chunks) + top + bottom;
     const h = box.fitsText ? content : frameHeight;
-    if (box.fill) pen.rect(x, y, w, h, box.fill);
-    if (box.line) {
+    if (box.outline) pen.shape(x, y, box);
+    else if (box.fill) pen.rect(x, y, w, h, box.fill);
+    if (box.line && !box.outline) {
       for (const [x1, y1, x2, y2] of [[x, y, x + w, y], [x, y + h, x + w, y + h], [x, y, x, y + h], [x + w, y, x + w, y + h]]) {
         pen.line(x1, y1, x2, y2, box.line);
       }
@@ -636,7 +683,9 @@ export async function renderWordToPdf(
       const placed = place(candidate, room.left, block, width);
       while (placed[placed.length - 1]?.piece.space) placed.pop();
       const last = placed[placed.length - 1];
-      return last ? last.x + last.width : room.left;
+      // Headers often have a tab stop beyond the margin; Word lets their text reach that far.
+      const beyond = Math.max(0, ...placed.map(({ stop }) => (stop ?? 0) - room.limit));
+      return last ? last.x + last.width - beyond : room.left;
     };
     const hasTabs = pieces.some((piece) => piece.tab);
     // Newer Word versions squeeze the spaces of a justified line by up to a quarter to fit one more word.
@@ -975,7 +1024,7 @@ export async function renderWordToPdf(
       const most = new Array<number>(count).fill(8);
       eachCell((cell, column) => {
         if (cell.span > 1) return;
-        const [min, max] = measureBlocks(cell.blocks);
+        const [min, max] = cell.turned ? [sideways(cell), sideways(cell)] : measureBlocks(cell.blocks);
         const padding = cell.margins.left + cell.margins.right + 0.5;
         least[column] = Math.max(least[column], min + padding);
         most[column] = Math.max(most[column], max + padding);
@@ -997,6 +1046,33 @@ export async function renderWordToPdf(
     if (table.width?.type === 'pct' && wanted > 0 && Math.abs(total - wanted) > 1) return widths.map((w) => (w * wanted) / total);
     return widths;
   };
+
+  const turnedChunks = (cell: Cell, length: number, section: Section) =>
+    layoutBlocks(cell.blocks, { width: Math.max(1, length), section, obstacles: [], y: 0 });
+  /** Room that the lines of a turned cell need side by side. */
+  const sideways = (cell: Cell) => heightOf(turnedChunks(cell, 1e4, sections[0].section));
+
+  /** Text turned sideways in a cell; it is laid out once the height of the cell is known. */
+  const turnedChunk = (cell: Cell, placed: PlacedCell, height: number): Chunk => ({
+    height: 1, before: 0, after: 0, keep: false,
+    notes: turnedChunks(cell, 1e4, sections[0].section).flatMap((chunk) => chunk.notes),
+    draw: (pen, x, y) => {
+      const { top, bottom, left, right } = cell.margins;
+      // shortcut: a cell that goes on over several pages shows its turned text on the first one.
+      const length = Math.min(height - top - bottom, pen.section.height - Math.abs(pen.section.margins.bottom) - y);
+      const chunks = turnedChunks(cell, length, pen.section);
+      const spare = Math.max(0, placed.width - left - right - heightOf(chunks)) * ({ center: 0.5, bottom: 1 }[cell.align] ?? 0);
+      const isUp = cell.turned === 'up';
+      const start = isUp ? x + spare : x + placed.width - left - right - spare;
+      pen.turned(isUp, start, y, length, () => {
+        let at = 0;
+        for (const chunk of chunks) {
+          chunk.draw(pen, 0, at + chunk.before);
+          at += chunk.before + chunk.height + chunk.after;
+        }
+      });
+    },
+  });
 
   const layoutTable = (table: TableBlock, context: Context): Chunk[] => {
     if (table.rows.length === 0) return [];
@@ -1036,7 +1112,10 @@ export async function renderWordToPdf(
         } else {
           let y = cell.margins.top;
           const inner = Math.max(1, placed.width - cell.margins.left - cell.margins.right);
-          for (const chunk of layoutBlocks(cell.blocks, { ...context, width: inner, obstacles: [], y: 0 })) {
+          // Also readies the letters, as all pictures of letters are stored before drawing starts.
+          const longest = cell.turned ? measureBlocks(cell.blocks)[1] : 0;
+          if (longest > 0) y += Math.min(longest + 1, context.section.height / 3);
+          else for (const chunk of layoutBlocks(cell.blocks, { ...context, width: inner, obstacles: [], y: 0 })) {
             y += chunk.before;
             placed.items.push({ y, chunk });
             y += chunk.height + chunk.after;
@@ -1058,7 +1137,10 @@ export async function renderWordToPdf(
     for (const o of open) {
       const have = heights.slice(o.row, o.last + 1).reduce((sum, h) => sum + h, 0);
       const push = Math.max(0, have - o.content) * ({ center: 0.5, bottom: 1 }[o.cell.align] ?? 0);
-      const items = o.placed.items.map((item) => ({ ...item, y: item.y + push }));
+      const items =
+        o.cell.turned && o.placed.items.length === 0
+          ? [{ y: o.cell.margins.top, chunk: turnedChunk(o.cell, o.placed, have) }]
+          : o.placed.items.map((item) => ({ ...item, y: item.y + push }));
       // A cell merged over several rows hands its lines on to the row they fall in.
       let top = 0;
       for (let r = o.row; r <= o.last; r++) {
@@ -1323,6 +1405,17 @@ export async function renderWordToPdf(
     const { section } = page;
     const pen = new Pen(pdfDoc.addPage([section.width, section.height]), section);
     if (doc.pageColor) pen.rect(0, 0, section.width, section.height, doc.pageColor, 'behind');
+    if (section.frame.pages === 'allPages' || (section.frame.pages === 'firstPage') === page.isFirst) {
+      const { borders: { left, right, top, bottom }, fromPage } = section.frame;
+      const inset = (border: Border | null | undefined, margin: number) =>
+        !border ? 0 : fromPage ? border.space : Math.max(0, Math.abs(margin) - border.space);
+      const [x1, x2] = [inset(left, section.margins.left), section.width - inset(right, section.margins.right)];
+      const [y1, y2] = [inset(top, section.margins.top), section.height - inset(bottom, section.margins.bottom)];
+      if (left) pen.line(x1, y1, x1, y2, left);
+      if (right) pen.line(x2, y1, x2, y2, right);
+      if (top) pen.line(x1, y1, x2, y1, top);
+      if (bottom) pen.line(x1, y2, x2, y2, bottom);
+    }
     const stack = (chunks: Chunk[], top: number) => {
       let at = top;
       for (const chunk of chunks) {

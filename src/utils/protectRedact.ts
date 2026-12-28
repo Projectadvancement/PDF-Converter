@@ -66,10 +66,18 @@ export interface ExtractedTextLine {
 /** Real letter widths, in letter sizes, by font name and letter. */
 export type LetterWidths = Map<string, Map<string, number>>;
 
+/** A letter as drawn: the start and end of its place on the baseline, as fractions of the page. */
+export interface DrawnLetter {
+  text: string;
+  from: Point;
+  to: Point;
+}
+
 export interface PageExtractedLines {
   pageNumber: number;
   lines: ExtractedTextLine[];
   letterWidths?: LetterWidths;
+  drawnLetters?: DrawnLetter[];
 }
 
 export function clampRedactBoxRect(rect: {
@@ -270,14 +278,67 @@ function estimateCharAdvance(ch: string): number {
   return 0.52;
 }
 
+/**
+ * Finds a piece of text among the letters drawn on the page. Gives the start and end of each of its
+ * letters as fractions of its length, or null when the two do not agree.
+ */
+function locateDrawnLetters(
+  { text, layout }: TextLineSegment,
+  drawn: DrawnLetter[]
+): Array<[number, number] | null> | null {
+  if (!layout) return null;
+  const [origin, end, top] = layout.corners;
+  const along = { x: end.x - origin.x, y: end.y - origin.y };
+  const up = { x: top.x - origin.x, y: top.y - origin.y };
+  const area = along.x * up.y - along.y * up.x;
+  if (!area) return null;
+  const position = (p: Point) => {
+    const [dx, dy] = [p.x - origin.x, p.y - origin.y];
+    return { u: (dx * up.y - dy * up.x) / area, v: (along.x * dy - along.y * dx) / area };
+  };
+
+  let found = '';
+  const places: Array<[number, number]> = [];
+  for (const letter of drawn) {
+    const from = position(letter.from);
+    if (from.u < -0.05 || from.u > 1.05 || from.v < 0 || from.v > 0.5) continue;
+    const to = position(letter.to);
+    for (const part of letter.text) {
+      found += part;
+      for (let i = 0; i < part.length; i++) places.push([from.u, to.u]);
+    }
+  }
+  const wanted = Array.from({ length: text.length }, (_, i) => text[i].normalize('NFKC').trim());
+  const at = found.indexOf(wanted.join(''));
+  if (at < 0) return null;
+  let next = at;
+  const result = wanted.map((part): [number, number] | null => {
+    if (!part) return null;
+    const hit = places.slice(next, next + part.length);
+    next += part.length;
+    return [Math.min(...hit.map((h) => h[0])), Math.max(...hit.map((h) => h[1]))];
+  });
+  const letters = result.filter((r) => r !== null);
+  if (letters.length === 0) return null;
+  const fits = Math.abs(letters[0][0]) < 0.05 && Math.abs(letters[letters.length - 1][1] - 1) < 0.05;
+  return fits ? result : null;
+}
+
 /** Where the letters `from`..`to` of a piece of text start and end, as fractions of its length. */
 function findLetterRange(
-  { text, layout }: TextLineSegment,
+  segment: TextLineSegment,
   from: number,
   to: number,
-  letterWidths?: LetterWidths
+  { letterWidths, drawnLetters }: Pick<PageExtractedLines, 'letterWidths' | 'drawnLetters'>
 ): [number, number] {
+  const { text, layout } = segment;
   if (layout && !layout.splittable) return [0, 1];
+
+  const drawn = drawnLetters && locateDrawnLetters(segment, drawnLetters);
+  const picked = drawn?.slice(from, to).filter((place) => place !== null);
+  if (picked?.length) {
+    return [Math.min(...picked.map((p) => p[0])), Math.max(...picked.map((p) => p[1]))];
+  }
 
   const fontWidths = layout && letterWidths?.get(layout.fontName);
   const widths = Array.from({ length: text.length }, (_, i) =>
@@ -310,7 +371,7 @@ export function extractRectForLineMatch(
   line: ExtractedTextLine,
   matchStart: number,
   matchEnd: number,
-  letterWidths?: LetterWidths
+  measured: Pick<PageExtractedLines, 'letterWidths' | 'drawnLetters'> = {}
 ): { xPct: number; yPct: number; wPct: number; hPct: number } | null {
   let minX = Number.POSITIVE_INFINITY;
   let minY = Number.POSITIVE_INFINITY;
@@ -331,7 +392,7 @@ export function extractRectForLineMatch(
       { x: seg.xPct, y: seg.yPct },
       { x: right, y: seg.yPct },
     ];
-    for (const frac of findLetterRange(seg, localStart, localEnd, letterWidths)) {
+    for (const frac of findLetterRange(seg, localStart, localEnd, measured)) {
       for (const [a, b] of [
         [lowStart, lowEnd],
         [highStart, highEnd],
@@ -380,7 +441,14 @@ function toSearchLetters(text: string, line: ExtractedTextLine | null = null): S
   }));
   const gaps = letters.filter((letter) => letter.gapBefore).length;
   const spacedOut = letters.length > 3 && gaps > letters.length * 0.8;
-  return letters.map((letter) => ({ ...letter, spacedOut }));
+  // Some scans read as "S u i t e  3 0 0" for only part of a line.
+  const spacedParts = [...text.matchAll(/(?<!\S)\S\p{M}*(?:\s+\S\p{M}*(?!\S)){3,}/gu)];
+  return letters.map((letter) => ({
+    ...letter,
+    spacedOut:
+      spacedOut ||
+      spacedParts.some((m) => letter.start >= m.index && letter.end <= m.index + m[0].length),
+  }));
 }
 
 /** Finds a phrase, also where it wraps onto the next line; each line then gets its own box. */
@@ -411,7 +479,7 @@ export function findSearchMatchesInDocumentLines(
         const onLine = hit.filter((letter) => letter.line === line);
         const start = onLine[0].start;
         const end = onLine[onLine.length - 1].end;
-        const rect = extractRectForLineMatch(line, start, end, page.letterWidths);
+        const rect = extractRectForLineMatch(line, start, end, page);
         if (rect) {
           seq++;
           matches.push({
@@ -476,7 +544,7 @@ export function detectSmartPatternsInDocumentLines(
           line,
           m.index,
           m.index + raw.length,
-          page.letterWidths
+          page
         );
         if (rect) {
           seq++;
@@ -547,7 +615,7 @@ export async function extractDocumentTextLines(
       const viewport = page.getViewport({ scale: 1 });
       const spans: VisualTextSpan[] = [];
       const fieldLines: ExtractedTextLine[] = [];
-      for (const item of await getPageText(page)) {
+      for (const item of await getPageText(page, true)) {
         if (!item.str) continue;
         if (item.box) {
           fieldLines.push(boxToLine(p, item.str, item.box, viewport));
@@ -584,8 +652,9 @@ export function describeTextlessPages(pages: PageExtractedLines[]): string {
 }
 
 /**
- * Reads the real letter widths of each font on these pages, so that boxes sit exactly on the text.
- * Slow on pages with large pictures, so call it only for pages that need boxes.
+ * Reads where every letter on these pages is drawn, and the letter widths of each font as a
+ * fallback, so that boxes sit exactly on the text. Slow on pages with large pictures, so call it
+ * only for pages that need boxes.
  */
 export async function measureLetterWidths(
   pdfjsDoc: pdfjsTypes.PDFDocumentProxy,
@@ -596,21 +665,81 @@ export async function measureLetterWidths(
     if (target.letterWidths) continue;
     const page = await pdfjsDoc.getPage(target.pageNumber);
     const letterWidths: LetterWidths = new Map();
+    const drawnLetters: DrawnLetter[] = [];
     try {
       const { fnArray, argsArray } = await page.getOperatorList();
-      let font = '';
-      const savedFonts: string[] = [];
+      const viewport = page.getViewport({ scale: 1 });
+      let state = {
+        ctm: viewport.transform as readonly number[],
+        font: '',
+        size: 0,
+        charSpacing: 0,
+        wordSpacing: 0,
+        stretch: 1,
+        leading: 0,
+        rise: 0,
+      };
+      const saved: (typeof state)[] = [];
+      let textMatrix: readonly number[] = [1, 0, 0, 1, 0, 0];
+      let [x, y, lineX, lineY] = [0, 0, 0, 0];
+      const moveLine = (dx: number, dy: number) => {
+        x = lineX += dx;
+        y = lineY += dy;
+      };
+      const pointAt = (px: number): Point => {
+        const inText = applyAffinePoint(textMatrix, px, y + state.rise);
+        const p = applyAffinePoint(state.ctm, inText.x, inText.y);
+        return { x: p.x / viewport.width, y: p.y / viewport.height };
+      };
+      const transform = (m: readonly number[]) => {
+        const [a, b, c, d, e, f] = state.ctm;
+        state.ctm = [
+          a * m[0] + c * m[1],
+          b * m[0] + d * m[1],
+          a * m[2] + c * m[3],
+          b * m[2] + d * m[3],
+          a * m[4] + c * m[5] + e,
+          b * m[4] + d * m[5] + f,
+        ];
+      };
+
       fnArray.forEach((fn, i) => {
-        if (fn === OPS.save || fn === OPS.paintFormXObjectBegin) savedFonts.push(font);
-        else if (fn === OPS.restore || fn === OPS.paintFormXObjectEnd) font = savedFonts.pop() ?? font;
-        else if (fn === OPS.setFont) font = argsArray[i][0];
+        const args = argsArray[i];
+        if (fn === OPS.save) saved.push({ ...state });
+        else if (fn === OPS.paintFormXObjectBegin) {
+          saved.push({ ...state });
+          if (args[0]) transform(args[0]);
+        } else if (fn === OPS.restore || fn === OPS.paintFormXObjectEnd) state = saved.pop() ?? state;
+        else if (fn === OPS.transform) transform(args);
+        else if (fn === OPS.setFont) [state.font, state.size] = args;
+        else if (fn === OPS.setCharSpacing) state.charSpacing = args[0];
+        else if (fn === OPS.setWordSpacing) state.wordSpacing = args[0];
+        else if (fn === OPS.setHScale) state.stretch = args[0] / 100;
+        else if (fn === OPS.setLeading) state.leading = args[0];
+        else if (fn === OPS.setTextRise) state.rise = args[0];
+        else if (fn === OPS.beginText || fn === OPS.setTextMatrix) {
+          textMatrix = fn === OPS.setTextMatrix ? args[0] : [1, 0, 0, 1, 0, 0];
+          x = y = lineX = lineY = 0;
+        } else if (fn === OPS.moveText) moveLine(args[0], args[1]);
+        else if (fn === OPS.setLeadingMoveText) {
+          state.leading = -args[1];
+          moveLine(args[0], args[1]);
+        } else if (fn === OPS.nextLine) moveLine(0, -state.leading);
         else if (fn === OPS.showText) {
-          const widths = letterWidths.get(font) ?? new Map<string, number>();
-          letterWidths.set(font, widths);
-          for (const glyph of argsArray[i][0]) {
-            if (!glyph?.unicode) continue;
+          const widths = letterWidths.get(state.font) ?? new Map<string, number>();
+          letterWidths.set(state.font, widths);
+          for (const glyph of args[0]) {
+            if (typeof glyph === 'number') {
+              x -= ((glyph * state.size) / 1000) * state.stretch;
+              continue;
+            }
+            if (!glyph) continue;
+            const from = pointAt(x);
+            x += ((glyph.width * state.size) / 1000) * state.stretch;
             // One glyph can stand for several letters, such as "ﬁ".
-            const letters: string = glyph.unicode.normalize('NFKC');
+            const letters: string = (glyph.unicode ?? '').normalize('NFKC');
+            if (letters.trim()) drawnLetters.push({ text: letters.trim(), from, to: pointAt(x) });
+            x += (state.charSpacing + (glyph.isSpace ? state.wordSpacing : 0)) * state.stretch;
             for (const letter of letters) {
               if (letters.length === 1 || !widths.has(letter)) {
                 widths.set(letter, glyph.width / 1000 / letters.length);
@@ -620,6 +749,7 @@ export async function measureLetterWidths(
         }
       });
       target.letterWidths = letterWidths;
+      target.drawnLetters = drawnLetters;
     } finally {
       page.cleanup();
     }

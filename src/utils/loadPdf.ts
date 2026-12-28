@@ -1,4 +1,4 @@
-import { PDFDocument, type LoadOptions } from 'pdf-lib';
+import { PDFDocument, PDFName, type LoadOptions } from 'pdf-lib';
 
 /** Turns a library error about an unreadable PDF into something a person can act on. */
 export function describePdfError(err: unknown, fileName: string): string {
@@ -18,7 +18,14 @@ export async function loadPdfForEditing(
   options?: LoadOptions
 ): Promise<PDFDocument> {
   try {
-    return await PDFDocument.load(bytes, options);
+    const doc = await PDFDocument.load(bytes, options);
+    // Some files forget the page size. Viewers then use US Letter; pdf-lib would stop with an error.
+    for (const { node } of doc.getPages()) {
+      if (!node.getInheritableAttribute(PDFName.MediaBox)) {
+        node.set(PDFName.MediaBox, doc.context.obj([0, 0, 612, 792]));
+      }
+    }
+    return doc;
   } catch (err) {
     throw new Error(describePdfError(err, fileName));
   }

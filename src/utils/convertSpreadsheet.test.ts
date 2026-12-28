@@ -1,8 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
+import JSZip from 'jszip';
 import * as XLSX from 'xlsx';
 import {
+  readCsvForDisplay,
+  splitColumns,
   getShortDateFormat,
   readWorkbookForDisplay,
   removeHiddenRowsAndColumns,
@@ -144,4 +147,41 @@ test('a stray cell far from the data does not make the sheet endless', () => {
   assert.deepEqual(sheetToDisplayedRows(sheet), [['Name'], ['Ann']]);
   sheet.XFD1048576 = { t: 's', v: 'typed by accident' };
   assert.throws(() => sheetToDisplayedRows(sheet), /XFD1048576/);
+});
+
+test('formulas saved without a result, and charts, are reported instead of silently missing', async () => {
+  const zip = await JSZip.loadAsync(makeWorkbook([{ t: 'n', v: 2 }, { t: 'n', v: 4, f: 'A1*2' }], 'xlsx'));
+  const path = 'xl/worksheets/sheet1.xml';
+  const xml = await zip.file(path)!.async('string');
+  zip.file(path, xml.replace('<f>A1*2</f><v>4</v>', '<f>A1*2</f><v></v>')).file('xl/charts/chart1.xml', '<c/>');
+  const file = new File([await zip.generateAsync({ type: 'arraybuffer' })], 'a.xlsx');
+  const { note } = await convertFiles([file], 'xlsx', 'pdf');
+  assert.match(note ?? '', /^1 formula cell is empty in the PDF.*Charts, pictures/);
+  const whole = await convertFiles([new File([makeWorkbook([{ t: 'n', v: 4, f: 'A1*2' }], 'xlsx')], 'b.xlsx')], 'xlsx', 'pdf');
+  assert.equal(whole.note, undefined);
+});
+
+test('csv is read as csv even when it starts like another kind of file', () => {
+  for (const text of ['<a href="x">b</a>,2', 'TABLE,2', 'sep=;\nTABLE;2', 'TABLE\t2']) {
+    const workbook = readCsvForDisplay(text);
+    const [first] = sheetToDisplayedRows(workbook.Sheets[workbook.SheetNames[0]]);
+    assert.deepEqual([first.length, first[1]], [2, '2'], text);
+  }
+});
+
+test('columns that do not fit continue on further pages, with no word cut', async () => {
+  assert.deepEqual(splitColumns([10, 40, 40, 40], 95), [[0, 1, 2], [0, 3]]);
+  assert.deepEqual(splitColumns([50, 40, 40, 200], 95), [[0, 1], [2], [3]]);
+  const names = Array.from({ length: 40 }, (_, i) => `Department${i}`);
+  const file = new File([[names, names.map((n) => `Value${n}`)].map((row) => row.join()).join('\n')], 'wide.csv');
+  const { blob, pageCount } = await convertFiles([file], 'csv', 'pdf');
+  assert.ok(pageCount! > 1 && pageCount! < 8);
+  const pdf = await getDocument({ data: new Uint8Array(await blob.arrayBuffer()), verbosity: 0 }).promise;
+  const texts: string[] = [];
+  for (let p = 1; p <= pdf.numPages; p++) {
+    const { items } = await (await pdf.getPage(p)).getTextContent();
+    texts.push(...items.map((item) => ('str' in item ? item.str : '')));
+  }
+  await pdf.loadingTask.destroy();
+  for (const name of names) assert.ok(texts.includes(name) && texts.includes(`Value${name}`), name);
 });

@@ -21,16 +21,46 @@ export function getShortDateFormat(locale?: string): string {
     .replace(/\W+$/, '');
 }
 
+/** Reads CSV as written, without guessing dates and numbers. */
+export function readCsvForDisplay(text: string): XLSX.WorkBook {
+  // The library takes a first cell such as "<a>" or "TABLE" for another kind of file. A line of its
+  // own in front prevents that. Web pages and a "sep=;" line do need to come first.
+  const asIs = /^\s*(?:sep=|<(?:[!?]|html|table))/i.test(text);
+  const workbook = XLSX.read(asIs ? text : `x\n${text}`, { type: 'string', raw: true });
+  if (!asIs) delete workbook.Sheets[workbook.SheetNames[0]].A1;
+  return workbook;
+}
+
+/** What a workbook holds that its cells do not show. */
+export type DisplayWorkbook = XLSX.WorkBook & { emptyFormulas?: number; hasPictures?: boolean };
+
 // Reads a workbook so that sheetToDisplayedRows returns the text Excel shows in each cell.
-export function readWorkbookForDisplay(data: ArrayBuffer, locale?: string): XLSX.WorkBook {
+export function readWorkbookForDisplay(data: ArrayBuffer, locale?: string): DisplayWorkbook {
   const dateNF = getShortDateFormat(locale);
-  const workbook = XLSX.read(data, { type: 'array', cellNF: true, cellStyles: true, dateNF });
+  const options = { type: 'array', cellNF: true, cellStyles: true, dateNF, sheetStubs: true, bookFiles: true } as const;
+  const workbook: DisplayWorkbook & {
+    keys?: string[];
+    files?: Record<string, { content?: Uint8Array }>;
+  } = XLSX.read(data, options);
+  workbook.hasPictures = (workbook.keys ?? []).some(
+    (path) =>
+      /^\/?xl\/(media|charts)\/[^/]+$/.test(path) ||
+      // Shapes and text boxes. The file can be left behind empty after they are deleted.
+      (/^\/?xl\/drawings\/[^/]+\.xml$/.test(path) &&
+        new TextDecoder().decode(workbook.files?.[path]?.content).includes(':sp>'))
+  );
+  delete workbook.files; // Only the names are needed, so free the memory.
+  workbook.emptyFormulas = 0;
   // Workbooks that count days from 1904 are 1462 days behind the usual count.
   const dayOffset = workbook.Workbook?.WBProps?.date1904 ? 1462 : 0;
 
   for (const sheet of Object.values(workbook.Sheets)) {
-    for (const cell of Object.values(sheet) as XLSX.CellObject[]) {
-      if (cell?.t === 'e') {
+    for (const [address, cell] of Object.entries(sheet) as [string, XLSX.CellObject][]) {
+      if (cell?.t === 'z') {
+        // Files made by other programs can hold formulas that were never worked out.
+        if (cell.f) workbook.emptyFormulas += 1;
+        delete sheet[address];
+      } else if (cell?.t === 'e') {
         // sheet_to_json leaves error cells blank; Excel shows #N/A, #DIV/0! and so on.
         cell.t = 's';
         cell.v = cell.w;
@@ -101,4 +131,23 @@ export function sheetToDisplayedRows(sheet: XLSX.WorkSheet): string[][] {
   return columns.some((column) => column?.hidden)
     ? rows.map((row) => row.filter((_, c) => !columns[c]?.hidden))
     : rows;
+}
+
+/**
+ * Splits columns that cannot share one page into parts that each fit, as Excel does when printing.
+ * The first column is repeated in every part, unless it is wide, so rows can still be followed.
+ */
+export function splitColumns(widths: number[], available: number): number[][] {
+  const repeated = widths[0] <= available / 4 ? [0] : [];
+  const parts: number[][] = [[]];
+  let used = 0;
+  widths.forEach((width, column) => {
+    if (used + width > available && used > 0) {
+      parts.push([...repeated]);
+      used = repeated.length ? widths[0] : 0;
+    }
+    parts[parts.length - 1].push(column);
+    used += width;
+  });
+  return parts;
 }

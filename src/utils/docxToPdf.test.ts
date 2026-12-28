@@ -19,6 +19,7 @@ registerHooks({
 });
 Object.assign(globalThis, { DOMParser });
 const { renderWordToPdf } = await import('./docxToPdf');
+const { readWordDocument } = await import('./docxRead');
 
 const NS =
   'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
@@ -178,4 +179,70 @@ test('headers, footers and page numbers are on every page, and no text is lost o
   const body = texts.filter((t) => t.x > 300 && t.str !== 'Text').map((t) => t.str.trim()).join(' ');
   assert.equal(body.split(/\s+/).join(' '), rows.map(() => WORDS).join(' '));
   assert.ok(texts.every((t) => t.y > 30 && t.y < 770 && t.x >= 71 && t.end < 545));
+});
+
+test('list numbers stand apart from their text, and header text reaches a tab stop beyond the margin', async () => {
+  const tabs = (...stops: [string, number][]) => `<w:tabs>${stops.map(([kind, at]) => `<w:tab w:val="${kind}" w:pos="${at}"/>`).join('')}</w:tabs>`;
+  const { find, lines } = await convert(
+    await makeDocx(
+      para(run('Old list'), `${tabs(['num', 360])}<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr><w:ind w:left="360" w:hanging="360"/>`) +
+        para(`${run('Left')}<w:r><w:tab/></w:r><w:r><w:tab/></w:r>${run('Far right')}`, tabs(['center', 4680], ['right', 9760])) + page()
+    )
+  );
+  near(find('Old list').x, 72 + 18);
+  assert.equal(lines(1)[1].text, 'Left Far right');
+  near(lines(1)[1].end, 72 + 488);
+});
+
+test('tick boxes, old Vietnamese fonts, turned cells and accented links survive', async () => {
+  const box = (state: number) =>
+    `<w:r><w:fldChar w:fldCharType="begin"><w:ffData><w:checkBox><w:default w:val="${state}"/></w:checkBox></w:ffData></w:fldChar></w:r><w:r><w:instrText> FORMCHECKBOX </w:instrText></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>`;
+  const old = (font: string, text: string) => para(run(text, `<w:rFonts w:ascii="${font}" w:hAnsi="${font}"/>`));
+  const zip = await makeDocx(
+    old('.VnTime', 'C\u00e9ng h\u00dfa x\u00b7 h\u00e9i ch\u00f1 ngh\u00dca Vi\u00d6t Nam, n\u00ad\u00edc') + old('.VnTimeH', 'vi\u00d6t nam') +
+      para(box(1) + box(0)) +
+      `<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="600"/></w:tblGrid><w:tr><w:trPr><w:trHeight w:val="2000"/></w:trPr><w:tc><w:tcPr><w:textDirection w:val="btLr"/></w:tcPr>${para(run('Turned'))}</w:tc></w:tr></w:tbl>` +
+      para(`<w:hyperlink r:id="x">${run('Link')}</w:hyperlink>`) + page(),
+    {
+      'word/_rels/document.xml.rels': `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="x" Type="${OFFICE}/hyperlink" Target="https://vi.wikipedia.org/wiki/Tiếng_Việt" TargetMode="External"/></Relationships>`,
+    }
+  );
+  const doc = await readWordDocument(zip);
+  assert.deepEqual(doc.texts.slice(0, 4).map(({ text, style }) => (style.caps ? `${text} (caps)` : text)), [
+    'Cộng hòa xã hội chủ nghĩa Việt Nam, nước', 'việt nam (caps)', '☒', '☐',
+  ]);
+  const { blob } = await renderWordToPdf(zip, 'test', async () => null);
+  const sheet = await (await getDocument({ data: new Uint8Array(await blob.arrayBuffer()) }).promise).getPage(1);
+  const turned = (await sheet.getTextContent()).items.find((entry) => 'str' in entry && entry.str === 'Turned');
+  assert.ok(turned && 'transform' in turned && turned.transform[0] === 0 && turned.transform[1] > 0, 'reads from the bottom up');
+  assert.deepEqual((await sheet.getAnnotations()).map((link) => link.url), ['https://vi.wikipedia.org/wiki/Ti%E1%BA%BFng_Vi%E1%BB%87t']);
+});
+
+test('shapes keep their theme colours and form, and text stays readable on dark backgrounds', async () => {
+  const A = 'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"';
+  const shape = `<w:r><w:drawing><wp:inline xmlns:wp="wp"><wp:extent cx="1270000" cy="635000"/><a:graphic ${A}><a:graphicData uri="wps"><wps:wsp xmlns:wps="wps"><wps:spPr><a:prstGeom prst="rightArrow"/></wps:spPr><wps:style><a:lnRef idx="0"/><a:fillRef idx="1"><a:schemeClr val="accent1"><a:lumMod val="50000"/></a:schemeClr></a:fillRef><a:fontRef idx="minor"><a:schemeClr val="lt1"/></a:fontRef></wps:style><wps:txbx><w:txbxContent>${para(run('Step'))}</w:txbxContent></wps:txbx></wps:wsp></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>`;
+  const dark = `<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:shd w:val="clear" w:fill="000000"/></w:tcPr>${para(run('Dark cell'))}</w:tc></w:tr></w:tbl>`;
+  const frame = '<w:pgBorders w:offsetFrom="page"><w:top w:val="single" w:sz="8" w:space="24" w:color="FF0000"/></w:pgBorders>';
+  const doc = await readWordDocument(
+    await makeDocx(para(shape) + dark + para(run('Plain')) + page(frame), {
+      'word/theme/theme1.xml': `<a:theme ${A}><a:clrScheme><a:lt1><a:sysClr val="window" lastClr="FFFFFF"/></a:lt1><a:accent1><a:srgbClr val="4080C0"/></a:accent1></a:clrScheme></a:theme>`,
+      'word/_rels/document.xml.rels': `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="t" Type="${OFFICE}/theme" Target="theme/theme1.xml"/></Relationships>`,
+    })
+  );
+  assert.deepEqual(doc.texts.map(({ text, style }) => [text, style.color]), [['Step', 'FFFFFF'], ['Dark cell', 'FFFFFF'], ['Plain', undefined]]);
+  const [first] = doc.blocks;
+  const drawing = first.kind === 'paragraph' ? first.inlines[0] : undefined;
+  assert.ok(drawing?.kind === 'drawing');
+  const { fill, outline } = drawing.parts[0].box!;
+  assert.deepEqual([fill, outline?.points.length, outline?.points[3]], ['204060', 7, [100, 25]]);
+  const section = doc.blocks[doc.blocks.length - 1];
+  assert.ok(section.kind === 'section' && section.frame.fromPage && section.frame.borders.top?.color === 'FF0000');
+});
+
+test('files that write sizes with units ("Strict Open XML") look the same as others', async () => {
+  const body = para(run('Indented'), '<w:spacing w:before="240"/><w:ind w:left="720"/>') + para(run('Right'), align('right'));
+  const plain = await convert(await makeDocx(body + page()));
+  const strict = (body + page()).replace(/(w:(?:w|h|top|bottom|left|right|header|footer|before))="(\d+)"/g, (_, name, twips) => `${name}="${twips / 20}pt"`);
+  assert.match(strict, /w:w="612pt"/);
+  assert.deepEqual((await convert(await makeDocx(strict))).texts, plain.texts);
 });

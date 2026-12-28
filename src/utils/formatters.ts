@@ -887,6 +887,22 @@ export function sanitizeUnicodePdfText(text: string): string {
   return normalizePdfText(text).replace(NOT_IN_UNICODE_FONT, '?');
 }
 
+/** Cleans text for the PDF fonts, and remembers whether any letter had to become "?". */
+export function createPdfTextCleaner(unicode: boolean) {
+  const clean = unicode ? sanitizeUnicodePdfText : sanitizeWinAnsiText;
+  const marks = (text: string) => text.split('?').length;
+  let lost = false;
+  return {
+    cleanText: (text: string) => {
+      const cleaned = clean(text);
+      lost ||= marks(cleaned) > marks(text);
+      return cleaned;
+    },
+    lostLettersNote: () =>
+      lost ? 'Some symbols, such as emoji, ticks or Chinese letters, could not be drawn and show as "?".' : undefined,
+  };
+}
+
 export interface TextSpan {
   text: string;
   bold?: boolean;
