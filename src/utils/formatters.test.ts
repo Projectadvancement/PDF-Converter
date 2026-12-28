@@ -173,6 +173,8 @@ test('formatConvertedImageFileName swaps extensions and deduplicates colliding n
 test('parseSpreadsheetCellValue converts numbers while preserving leading-zero codes', () => {
   assert.equal(parseSpreadsheetCellValue('42'), 42);
   assert.equal(parseSpreadsheetCellValue(' -19.5 '), -19.5);
+  assert.equal(parseSpreadsheetCellValue('0.125'), 0.125);
+  assert.equal(parseSpreadsheetCellValue('150.000'), '150.000');
   assert.equal(parseSpreadsheetCellValue('00412'), '00412');
   assert.equal(parseSpreadsheetCellValue('Revenue'), 'Revenue');
 });

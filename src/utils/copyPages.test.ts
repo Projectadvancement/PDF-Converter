@@ -1,0 +1,163 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  PDFArray,
+  PDFDict,
+  PDFDocument,
+  PDFName,
+  PDFRawStream,
+  PDFRef,
+  StandardFonts,
+  decodePDFRawStream,
+} from 'pdf-lib';
+import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
+import { copyPagesInto } from './copyPages';
+import { getPageText } from './pageText';
+import {
+  detectSmartPatternsInDocumentLines,
+  extractDocumentTextLines,
+  findSearchMatchesInDocumentLines,
+  replaceWithBlankPage,
+  saveVisiblePagesOnly,
+} from './protectRedact';
+
+const name = PDFName.of;
+
+/** Two pages: each has its own field in the group "form1", and page 1 links to page 2. */
+async function makeForm(ssn = 'SECRET-123', rotate = 0): Promise<PDFDocument> {
+  const doc = await PDFDocument.create();
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+  const [first, second] = [doc.addPage([400, 400]), doc.addPage([400, 400])];
+  first.drawText('First page', { x: 20, y: 300, font, size: 12 });
+  second.drawText('Second page HIDDENTEXT', { x: 20, y: 300, font, size: 12 });
+  const form = doc.getForm();
+  const email = form.createTextField('form1.email');
+  email.setText('an@example.com');
+  email.addToPage(first, { x: 20, y: 200, width: 200, height: 20 });
+  const id = form.createTextField('form1.ssn');
+  id.setText(ssn);
+  id.addToPage(second, { x: 20, y: 200, width: 200, height: 20 });
+  const link = doc.context.register(
+    doc.context.obj({ Type: 'Annot', Subtype: 'Link', Rect: [0, 0, 50, 50], Dest: [second.ref, 'Fit'] })
+  );
+  first.node.addAnnot(link);
+  if (rotate) first.node.set(name('Rotate'), doc.context.obj(rotate));
+  return PDFDocument.load(await doc.save());
+}
+
+const reload = async (doc: PDFDocument) => PDFDocument.load(await doc.save());
+
+function everythingIn(doc: PDFDocument): string {
+  return doc.context
+    .enumerateIndirectObjects()
+    .map(([, obj]) => {
+      if (!(obj instanceof PDFRawStream)) return obj.toString();
+      const body = Buffer.from(decodePDFRawStream(obj).decode()).toString('latin1');
+      return obj.dict.toString() + body.replace(/<([0-9a-f]+)>/gi, (_, hex) => Buffer.from(hex, 'hex').toString('latin1'));
+    })
+    .join('\n');
+}
+
+function linkTarget(doc: PDFDocument, pageIndex: number): unknown {
+  const annots = doc.getPage(pageIndex).node.Annots()!;
+  for (let i = 0; i < annots.size(); i++) {
+    const annot = annots.lookup(i, PDFDict);
+    if (annot.get(name('Subtype')) === name('Link')) return annot.lookup(name('Dest'), PDFArray).get(0);
+  }
+  return undefined;
+}
+
+test('pages left out leave nothing behind through links or form fields', async () => {
+  const source = await makeForm();
+  assert.match(everythingIn(source), /HIDDENTEXT/);
+  assert.match(everythingIn(source), /SECRET-123/);
+
+  const target = await PDFDocument.create();
+  (await copyPagesInto(target, source, [0])).forEach((page) => target.addPage(page));
+  const out = await reload(target);
+  assert.doesNotMatch(everythingIn(out), /HIDDENTEXT|SECRET-123/);
+  assert.deepEqual(out.getForm().getFields().map((f) => f.getName()), ['form1.email']);
+  assert.ok(!(linkTarget(out, 0) instanceof PDFRef));
+});
+
+test('a redacted page does not survive through a form field on another page', async () => {
+  const doc = await makeForm();
+  replaceWithBlankPage(doc, 1, 400, 400);
+  const out = await PDFDocument.load(await saveVisiblePagesOnly(doc));
+  assert.doesNotMatch(everythingIn(out), /HIDDENTEXT|SECRET-123/);
+  assert.equal(out.getForm().getTextField('form1.email').getText(), 'an@example.com');
+});
+
+test('merged forms stay fillable, keep their own answers, and links reach the merged page', async () => {
+  const target = await PDFDocument.create();
+  for (const source of [await makeForm('one'), await makeForm('two')]) {
+    (await copyPagesInto(target, source)).forEach((page) => target.addPage(page));
+  }
+  const out = await reload(target);
+  const form = out.getForm();
+  assert.deepEqual(form.getFields().map((f) => f.getName()).sort(), [
+    'form1-2.email',
+    'form1-2.ssn',
+    'form1.email',
+    'form1.ssn',
+  ]);
+  assert.equal(form.getTextField('form1.ssn').getText(), 'one');
+  assert.equal(form.getTextField('form1-2.ssn').getText(), 'two');
+  form.getTextField('form1-2.ssn').setText('changed');
+  await out.save();
+  assert.equal(linkTarget(out, 0), out.getPage(1).ref);
+  assert.equal(linkTarget(out, 2), out.getPage(3).ref);
+});
+
+test('pictures the page does not draw are dropped, ones it draws stay', async () => {
+  const doc = await PDFDocument.create();
+  const picture = (text: string) =>
+    doc.context.register(
+      doc.context.stream(`% ${text}`, { Type: 'XObject', Subtype: 'Form', BBox: [0, 0, 1, 1], Resources: {} })
+    );
+  const shared = doc.context.register(
+    doc.context.obj({ XObject: { Im1: picture('PICTURE-ONE'), Im10: picture('PICTURE-TEN') } })
+  );
+  for (const content of ['q /Im1 Do Q', 'q /Im10 Do Q']) {
+    const page = doc.addPage();
+    page.node.set(name('Resources'), shared);
+    page.node.set(name('Contents'), doc.context.register(doc.context.stream(content)));
+  }
+  const source = await reload(doc);
+  for (const [index, kept, dropped] of [
+    [0, 'PICTURE-ONE', 'PICTURE-TEN'],
+    [1, 'PICTURE-TEN', 'PICTURE-ONE'],
+  ] as const) {
+    const target = await PDFDocument.create();
+    (await copyPagesInto(target, source, [index])).forEach((page) => target.addPage(page));
+    const all = everythingIn(await reload(target));
+    assert.ok(all.includes(kept) && !all.includes(dropped));
+  }
+});
+
+test('text typed into form fields is read, and found for redaction, on turned pages too', async () => {
+  for (const rotate of [0, 90, 180, 270]) {
+    const doc = await makeForm('x', rotate);
+    const pdf = await getDocument({ data: await doc.save() }).promise;
+    const page = await pdf.getPage(1);
+    const typed = (await getPageText(page)).filter((item) => item.box);
+    assert.deepEqual(typed.map((item) => item.str), ['an@example.com']);
+
+    const pages = await extractDocumentTextLines(pdf);
+    for (const boxes of [
+      findSearchMatchesInDocumentLines(pages, 'example.com'),
+      detectSmartPatternsInDocumentLines(pages, 'email'),
+    ]) {
+      assert.equal(boxes.length, 1);
+      // The box must cover the field where the turned page shows it.
+      const viewport = page.getViewport({ scale: 1 });
+      const [x1, y1] = viewport.convertToViewportPoint(20, 200);
+      const [x2, y2] = viewport.convertToViewportPoint(220, 220);
+      const { xPct, yPct, wPct, hPct } = boxes[0];
+      assert.ok(xPct * 400 <= Math.min(x1, x2) + 0.6 && (xPct + wPct) * 400 >= Math.max(x1, x2) - 0.6);
+      assert.ok(yPct * 400 <= Math.min(y1, y2) + 0.6 && (yPct + hPct) * 400 >= Math.max(y1, y2) - 0.6);
+      assert.ok(wPct * hPct < 0.05);
+    }
+    await pdf.loadingTask.destroy();
+  }
+});

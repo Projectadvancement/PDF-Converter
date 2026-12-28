@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { DOMParser as XmlDomParser } from '@xmldom/xmldom'; // installed with mammoth
 import JSZip from 'jszip';
 import { readFileSync } from 'node:fs';
-import { getDocument, OPS } from 'pdfjs-dist/legacy/build/pdf.mjs';
+import { getDocument, GlobalWorkerOptions, OPS } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { createServer } from 'vite';
 
 // Runs the real converter in Node: Vite resolves its `?url` import, xmldom stands in for the browser's DOMParser.
@@ -40,6 +40,8 @@ after(() => vite.close());
 const { convertFiles } = (await vite.ssrLoadModule(
   '/src/utils/pdfEngine.ts'
 )) as typeof import('./pdfEngine');
+// The app points pdf.js at a web address for its worker; Node needs the file itself.
+GlobalWorkerOptions.workerSrc = import.meta.resolve('pdfjs-dist/legacy/build/pdf.worker.mjs');
 
 const NS =
   'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';

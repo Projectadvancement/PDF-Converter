@@ -17,7 +17,9 @@ registerHooks({
 });
 (globalThis as { DOMMatrix?: unknown }).DOMMatrix ??= class {};
 const { convertFiles } = await import('./pdfEngine');
-const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs');
+const { getDocument, GlobalWorkerOptions } = await import('pdfjs-dist/legacy/build/pdf.mjs');
+// The app points pdf.js at a web address for its worker; Node needs the file itself.
+GlobalWorkerOptions.workerSrc = import.meta.resolve('pdfjs-dist/legacy/build/pdf.worker.mjs');
 
 const SERIAL = 46086; // 5 March 2026
 
@@ -95,6 +97,34 @@ test('default Excel dates follow the region, and error cells keep their text', (
   assert.deepEqual(show('en-US', true), ['3/6/2030', '3/6/2030 13:30', '#DIV/0!']);
   for (const locale of ['de-DE', 'ja-JP', 'ko-KR', 'ar-EG', 'bg-BG', 'th-TH']) {
     assert.match(getShortDateFormat(locale), /^[dmy./ -]+$/);
+  }
+});
+
+test('hidden sheets, rows and columns are left out of the PDF, and it says so', async () => {
+  for (const bookType of ['xlsx', 'xls'] as const) {
+    const open = XLSX.utils.aoa_to_sheet([
+      ['Name', 'Pay'],
+      ['An', 'secretColumn'],
+      // The library used here to make the test file cannot store hidden rows as .xls.
+      [bookType === 'xlsx' ? 'secretRow' : 'Chi', 'x'],
+      ['Binh', 'y'],
+    ]);
+    open['!rows'] = [{}, {}, { hidden: true }];
+    open['!cols'] = [{}, { hidden: true }];
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, open, 'Open');
+    XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([['secretSheet']]), 'Salaries');
+    workbook.Workbook = { Sheets: [{ Hidden: 0 }, { Hidden: 1 }] };
+    const data = XLSX.write(workbook, { type: 'array', bookType, cellStyles: true });
+    const { blob, note, pageCount } = await convertFiles([new File([data], `b.${bookType}`)], bookType, 'pdf');
+    const pdf = await getDocument({ data: new Uint8Array(await blob.arrayBuffer()), verbosity: 0 }).promise;
+    const { items } = await (await pdf.getPage(1)).getTextContent();
+    const text = items.map((item) => ('str' in item ? item.str : '')).join(' ');
+    await pdf.loadingTask.destroy();
+    assert.equal(pageCount, 1);
+    assert.match(text, /An[\s\S]*Binh/);
+    assert.doesNotMatch(text, /secret|Pay|Salaries/);
+    assert.match(note ?? '', /Hidden/);
   }
 });
 

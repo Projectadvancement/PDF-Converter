@@ -6,8 +6,11 @@ import { pathToFileURL } from 'node:url';
 import {
   Document,
   ExternalHyperlink,
+  Header,
   HeadingLevel,
   ImageRun,
+  Math as WordMath,
+  MathRun,
   Packer,
   Paragraph,
   Table,
@@ -34,7 +37,6 @@ registerHooks({
       const source = `export default ${JSON.stringify(url)}`;
       return { url: `data:text/javascript,${encodeURIComponent(source)}`, shortCircuit: true };
     }
-    if (specifier === 'pdfjs-dist') return nextResolve('pdfjs-dist/legacy/build/pdf.mjs', context);
     if (specifier === 'mammoth') return nextResolve('mammoth/mammoth.browser.js', context);
     return nextResolve(specifier, context);
   },
@@ -442,4 +444,55 @@ test('plain text keeps its line breaks in PDF and Word', async () => {
   assert.equal(new Set(heights).size, lines.length);
   const word = await docxHtml((await convert(text, 'txt', 'docx')).data);
   assert.equal(word, '<p>Shopping list<br />milk<br />eggs</p><p>Second paragraph</p>');
+});
+
+test('PDF to text and Word keeps form answers and says when a page had nothing to read', async () => {
+  const doc = await PDFDocument.create();
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+  const page = doc.addPage([400, 400]);
+  page.drawText('Full name:', { x: 20, y: 205, size: 12, font });
+  page.drawText('Signed below', { x: 20, y: 100, size: 12, font });
+  const field = doc.getForm().createTextField('name');
+  field.setText('Tran An');
+  field.addToPage(page, { x: 100, y: 200, width: 200, height: 20 });
+  doc.addPage([400, 400]);
+  const data = new Uint8Array(await doc.save());
+
+  const txt = await convert(data, 'pdf', 'txt');
+  assert.match(Buffer.from(txt.data).toString(), /Full name: +Tran An\n[\s\S]*Signed below/);
+  assert.match(txt.note ?? '', /1 of 2 pages has no selectable text/);
+  const word = await convert(data, 'pdf', 'docx');
+  assert.match((await mammoth.extractRawText({ arrayBuffer: word.data })).value, /Tran An/);
+  assert.match(word.note ?? '', /1 of 2 pages/);
+  assert.match((await convert(data, 'pdf', 'xlsx')).note ?? '', /1 of 2 pages/);
+});
+
+test('Word conversion says when equations, headers or footers were left out', async () => {
+  const make = async (withExtras: boolean) =>
+    new Uint8Array(
+      await Packer.toBuffer(
+        new Document({
+          sections: [
+            {
+              headers: withExtras ? { default: new Header({ children: [new Paragraph('Top line')] }) } : {},
+              children: [
+                new Paragraph({
+                  children: [
+                    new TextRun('Energy '),
+                    ...(withExtras ? [new WordMath({ children: [new MathRun('E=mc')] })] : []),
+                  ],
+                }),
+              ],
+            },
+          ],
+        })
+      )
+    );
+  for (const target of ['pdf', 'html', 'txt', 'md'] as const) {
+    assert.equal(
+      (await convert(await make(true), 'docx', target)).note,
+      'Left out: 1 equation and the text in page headers and footers.'
+    );
+    assert.equal((await convert(await make(false), 'docx', target)).note, undefined);
+  }
 });

@@ -6,7 +6,7 @@ import {
   degrees,
   rgb,
 } from 'pdf-lib';
-import * as pdfjsLib from 'pdfjs-dist';
+import * as pdfjsLib from 'pdfjs-dist/legacy/build/pdf.mjs';
 import JSZip from 'jszip';
 import {
   Document,
@@ -68,11 +68,13 @@ import {
   chooseBestCompressedCandidate,
   getCompressionPreset,
 } from './compressionPresets';
+import { copyPagesInto } from './copyPages';
 import { describePdfError, loadPdfForEditing } from './loadPdf';
 import { openPdf } from './openPdf';
+import { getPageText } from './pageText';
 import { readPageRules } from './pdfTables';
 import { addUnicodeFontToJsPdf, embedPdfFont } from './pdfFonts';
-import { readWorkbookForDisplay, sheetToDisplayedRows } from './spreadsheetCells';
+import { readWorkbookForDisplay, removeHiddenRowsAndColumns, sheetToDisplayedRows } from './spreadsheetCells';
 
 export class ScannedPdfError extends Error {
   constructor(
@@ -260,8 +262,7 @@ export async function mergePdfFiles(
     onProgress?.(Math.round((i / files.length) * 85), `Reading ${file.name}...`);
     const bytes = await file.arrayBuffer();
     const src = await loadPdfForEditing(bytes, file.name);
-    const indices = src.getPageIndices();
-    const copied = await merged.copyPages(src, indices);
+    const copied = await copyPagesInto(merged, src);
     for (const page of copied) {
       merged.addPage(page);
       totalPages++;
@@ -312,7 +313,7 @@ export async function splitOrModifyPdf(
         `Extracting page ${pageNum}...`
       );
       const singleDoc = await PDFDocument.create();
-      const [copied] = await singleDoc.copyPages(srcDoc, [pageNum - 1]);
+      const [copied] = await copyPagesInto(singleDoc, srcDoc, [pageNum - 1]);
       const extraRot = options.rotations[pageNum] ?? 0;
       if (extraRot !== 0) {
         const current = copied.getRotation().angle;
@@ -337,13 +338,18 @@ export async function splitOrModifyPdf(
   }
 
   const outDoc = await PDFDocument.create();
+  const copiedPages = await copyPagesInto(
+    outDoc,
+    srcDoc,
+    validPages.map((p) => p - 1)
+  );
   for (let i = 0; i < validPages.length; i++) {
     const pageNum = validPages[i];
     onProgress?.(
       Math.round(20 + (i / validPages.length) * 70),
       `Adding page ${pageNum}...`
     );
-    const [copied] = await outDoc.copyPages(srcDoc, [pageNum - 1]);
+    const copied = copiedPages[i];
     const extraRot = options.rotations[pageNum] ?? 0;
     if (extraRot !== 0) {
       const current = copied.getRotation().angle;
@@ -375,7 +381,7 @@ async function buildLosslessRepackedPdfBlob(buf: ArrayBuffer, fileName: string):
   src.setProducer('PDF Converter');
   src.setCreator('PDF Converter');
   const outDoc = await PDFDocument.create();
-  const copied = await outDoc.copyPages(src, src.getPageIndices());
+  const copied = await copyPagesInto(outDoc, src);
   for (const p of copied) outDoc.addPage(p);
   const outBytes = await outDoc.save({
     useObjectStreams: true,
@@ -510,18 +516,16 @@ async function extractPdfStructuredPages(
         `Extracting text from page ${i} of ${total}...`
       );
       const page = await pdfDoc.getPage(i);
-      const textContent = await page.getTextContent();
-      const coords = textContent.items
-        .filter((item): item is { str: string; transform: number[]; width: number; height: number; dir: string; fontName: string; hasEOL: boolean } => 'str' in item)
-        .map((item) => ({
-          str: item.str,
-          x: item.transform?.[4] ?? 0,
-          y: item.transform?.[5] ?? 0,
-          height: Math.abs(item.height || item.transform?.[0] || 11),
-          width: item.width ?? 0,
-        }));
+      const texts = await getPageText(page);
+      const coords = texts.map((item) => ({
+        str: item.str,
+        x: item.transform?.[4] ?? 0,
+        y: item.transform?.[5] ?? 0,
+        height: Math.abs(item.height || item.transform?.[0] || 11),
+        width: item.width ?? 0,
+      }));
 
-      const directions = textContent.items.flatMap((item) => ('str' in item ? [item.transform] : []));
+      const directions = texts.map((item) => item.transform);
       const upright = turnTextUpright(coords, directions, page.view);
       const rules = withTables
         ? readPageRules(
@@ -554,16 +558,23 @@ async function extractPdfStructuredPages(
   return pagesLines;
 }
 
+/** Says when part of a PDF had nothing to convert, so that a missing page is not a surprise. */
+function describeEmptyPages(empty: number, total: number): string | undefined {
+  if (empty === 0) return undefined;
+  return `${empty} of ${total} pages ${empty === 1 ? 'has' : 'have'} no selectable text (scanned or blank), so nothing from ${empty === 1 ? 'it' : 'them'} is in this file.`;
+}
+
 async function extractPdfTableRows(
   file: File,
   onProgress?: (pct: number, msg: string) => void,
   profile: DocumentTierProfile = getDocumentTierProfile('standard')
-): Promise<{ rows: (string | number)[][]; pageCount: number }> {
+): Promise<{ rows: (string | number)[][]; pageCount: number; note?: string }> {
   let buf: ArrayBuffer | null = await file.arrayBuffer();
   const pdfDoc = await loadPdfJsDocument(buf, file.name);
   buf = null;
   const total = pdfDoc.numPages;
   const allRows: (string | number)[][] = [];
+  let emptyPages = 0;
   let totalCharCount = 0;
 
   try {
@@ -573,33 +584,20 @@ async function extractPdfTableRows(
         `Extracting table data from page ${i} of ${total}...`
       );
       const page = await pdfDoc.getPage(i);
-      const textContent = await page.getTextContent();
-      const coords = textContent.items
-        .filter(
-          (
-            item
-          ): item is {
-            str: string;
-            transform: number[];
-            width: number;
-            height: number;
-            dir: string;
-            fontName: string;
-            hasEOL: boolean;
-          } => 'str' in item
-        )
-        .map((item) => ({
-          str: item.str,
-          x: item.transform?.[4] ?? 0,
-          y: item.transform?.[5] ?? 0,
-          height: Math.abs(item.height || item.transform?.[0] || 11),
-          width: item.width ?? 0,
-        }));
+      const texts = await getPageText(page);
+      const coords = texts.map((item) => ({
+        str: item.str,
+        x: item.transform?.[4] ?? 0,
+        y: item.transform?.[5] ?? 0,
+        height: Math.abs(item.height || item.transform?.[0] || 11),
+        width: item.width ?? 0,
+      }));
 
-      const directions = textContent.items.flatMap((item) => ('str' in item ? [item.transform] : []));
+      const directions = texts.map((item) => item.transform);
       const pageRows = groupPdfTextItemsToTableRows(
         turnTextUpright(coords, directions, page.view).items
       );
+      if (pageRows.length === 0) emptyPages++;
       for (const row of pageRows) {
         for (const cell of row) {
           totalCharCount += String(cell).replace(/\s+/g, '').length;
@@ -622,7 +620,7 @@ async function extractPdfTableRows(
     );
   }
 
-  return { rows: allRows, pageCount: total };
+  return { rows: allRows, pageCount: total, note: describeEmptyPages(emptyPages, total) };
 }
 
 async function renderBlocksToPdfBlob(
@@ -1119,6 +1117,20 @@ async function readDocxImageWidths(docx: ArrayBuffer): Promise<number[]> {
   return [...xml.matchAll(/<wp:(inline|anchor)\b[\s\S]*?<\/wp:\1>/g)]
     .filter(([drawing]) => drawing.includes('<a:blip'))
     .map(([drawing]) => emuToPdfPoints(Number(/<wp:extent[^>]*\bcx="(\d+)"/.exec(drawing)?.[1] ?? 0)));
+}
+
+/** Names the parts of a Word file that cannot be converted, so that they do not go missing unnoticed. */
+async function describeSkippedWordParts(zip: JSZip): Promise<string | undefined> {
+  const readXml = async (path: string) => (await zip.file(path)?.async('string')) ?? '';
+  const skipped: string[] = [];
+  const equations = (await readXml('word/document.xml')).match(/<m:oMath[ >]/g)?.length ?? 0;
+  if (equations > 0) skipped.push(`${equations} equation${equations === 1 ? '' : 's'}`);
+  const edges = Object.keys(zip.files).filter((path) => /^word\/(header|footer)\d*\.xml$/.test(path));
+  const edgeTexts = await Promise.all(edges.map(readXml));
+  if (edgeTexts.some((xml) => /<w:t[ >][^<]*[^<\s]/.test(xml.replace(/<w:t [^>]*>/g, '<w:t>')))) {
+    skipped.push('the text in page headers and footers');
+  }
+  return skipped.length > 0 ? `Left out: ${skipped.join(' and ')}.` : undefined;
 }
 
 function plainTextToBlocks(txt: string): DocBlock[] {
@@ -1749,7 +1761,7 @@ export async function convertFiles(
       targetFormat === 'xlsx')
   ) {
     if (targetFormat === 'xlsx') {
-      const { rows, pageCount } = await extractPdfTableRows(primary, onProgress, docProfile);
+      const { rows, pageCount, note } = await extractPdfTableRows(primary, onProgress, docProfile);
       if (rows.length === 0) {
         throw new Error('No tabular or text data could be extracted from this PDF.');
       }
@@ -1798,6 +1810,7 @@ export async function convertFiles(
         mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
         pageCount,
         previewText,
+        note,
       };
     }
 
@@ -1806,6 +1819,10 @@ export async function convertFiles(
       onProgress,
       docProfile,
       targetFormat === 'docx'
+    );
+    const note = describeEmptyPages(
+      pagesLines.filter((lines) => lines.length === 0).length,
+      pagesLines.length
     );
 
     if (targetFormat === 'txt') {
@@ -1816,6 +1833,7 @@ export async function convertFiles(
         fileName: `${baseName}.txt`,
         mimeType: 'text/plain',
         pageCount: pagesLines.length,
+        note,
         previewText: txt.slice(0, 600),
       };
     }
@@ -1830,6 +1848,7 @@ export async function convertFiles(
         fileName: `${baseName}.md`,
         mimeType: 'text/markdown',
         pageCount: pagesLines.length,
+        note,
         previewText: md.slice(0, 600),
       };
     }
@@ -1844,6 +1863,7 @@ export async function convertFiles(
       fileName: `${baseName}.docx`,
       mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
       pageCount: pagesLines.length,
+      note,
     };
   }
 
@@ -1851,7 +1871,9 @@ export async function convertFiles(
   if (sourceFormat === 'docx') {
     onProgress?.(25, 'Reading Word (.docx) document...');
     let arrayBuffer: ArrayBuffer | null = await primary.arrayBuffer();
-    await openOfficeFile(arrayBuffer, primary.name);
+    const skippedNote = await describeSkippedWordParts(
+      await openOfficeFile(arrayBuffer, primary.name)
+    );
 
     if (targetFormat === 'txt' || (docProfile.textFirst && targetFormat === 'html')) {
       const result = await mammoth.extractRawText({ arrayBuffer });
@@ -1868,6 +1890,7 @@ export async function convertFiles(
           fileName: `${baseName}.txt`,
           mimeType: 'text/plain',
           previewText: txt.slice(0, 600),
+          note: skippedNote,
         };
       }
 
@@ -1892,6 +1915,7 @@ ${bodyHtml}
         fileName: `${baseName}.html`,
         mimeType: 'text/html',
         previewText: txt.slice(0, 600),
+        note: skippedNote,
       };
     }
 
@@ -1932,6 +1956,7 @@ ${bodyHtml}
         fileName: `${baseName}.html`,
         mimeType: 'text/html',
         previewText: bodyHtml.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 600),
+        note: skippedNote,
       };
     }
 
@@ -1952,6 +1977,7 @@ ${bodyHtml}
         fileName: `${baseName}.md`,
         mimeType: 'text/markdown',
         previewText: md.slice(0, 600),
+        note: skippedNote,
       };
     }
 
@@ -1968,7 +1994,7 @@ ${bodyHtml}
         fileName: `${baseName}.pdf`,
         mimeType: 'application/pdf',
         pageCount,
-        note,
+        note: [note, skippedNote].filter(Boolean).join(' ') || undefined,
       };
     }
   }
@@ -2075,9 +2101,14 @@ ${rendered}
     }
 
     const parsedSheets: ParsedSheet[] = [];
-    for (const sheetName of workbook.SheetNames) {
+    let hiddenParts = removeHiddenRowsAndColumns(workbook);
+    for (const [index, sheetName] of workbook.SheetNames.entries()) {
       const sheet = workbook.Sheets[sheetName];
       if (!sheet) continue;
+      if (workbook.Workbook?.Sheets?.[index]?.Hidden) {
+        hiddenParts = true;
+        continue;
+      }
       const rawRows = sheetToDisplayedRows(sheet);
 
       const cleanedRows: string[][] = [];
@@ -2109,7 +2140,11 @@ ${rendered}
     }
 
     if (parsedSheets.length === 0) {
-      throw new Error('This spreadsheet contains no readable rows or cells.');
+      throw new Error(
+        hiddenParts
+          ? 'Everything in this spreadsheet is hidden. Unhide what you need in Excel, then try again.'
+          : 'This spreadsheet contains no readable rows or cells.'
+      );
     }
 
     onProgress?.(55, 'Rendering wrapped PDF tables...');
@@ -2240,6 +2275,9 @@ ${rendered}
       fileName: `${baseName}.pdf`,
       mimeType: 'application/pdf',
       pageCount,
+      note: hiddenParts
+        ? 'Hidden sheets, rows or columns were left out, as when printing from Excel. Unhide them first if you want them in the PDF.'
+        : undefined,
     };
   }
 

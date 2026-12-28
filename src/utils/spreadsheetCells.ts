@@ -24,7 +24,7 @@ export function getShortDateFormat(locale?: string): string {
 // Reads a workbook so that sheetToDisplayedRows returns the text Excel shows in each cell.
 export function readWorkbookForDisplay(data: ArrayBuffer, locale?: string): XLSX.WorkBook {
   const dateNF = getShortDateFormat(locale);
-  const workbook = XLSX.read(data, { type: 'array', cellNF: true, dateNF });
+  const workbook = XLSX.read(data, { type: 'array', cellNF: true, cellStyles: true, dateNF });
   // Workbooks that count days from 1904 are 1462 days behind the usual count.
   const dayOffset = workbook.Workbook?.WBProps?.date1904 ? 1462 : 0;
 
@@ -45,6 +45,23 @@ export function readWorkbookForDisplay(data: ArrayBuffer, locale?: string): XLSX
     }
   }
   return workbook;
+}
+
+/** Empties hidden rows and columns, which Excel does not print either. Returns whether any held text. */
+export function removeHiddenRowsAndColumns(workbook: XLSX.WorkBook): boolean {
+  let removed = false;
+  for (const sheet of Object.values(workbook.Sheets)) {
+    const rows = sheet['!rows'] ?? [];
+    const columns = sheet['!cols'] ?? [];
+    for (const [address, cell] of Object.entries(sheet)) {
+      if (address.startsWith('!')) continue;
+      const { r, c } = XLSX.utils.decode_cell(address);
+      if (!rows[r]?.hidden && !columns[c]?.hidden) continue;
+      removed ||= String(cell.w ?? cell.v ?? '').trim() !== '';
+      delete sheet[address];
+    }
+  }
+  return removed;
 }
 
 export function sheetToDisplayedRows(sheet: XLSX.WorkSheet): string[][] {

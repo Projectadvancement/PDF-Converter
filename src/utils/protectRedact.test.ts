@@ -215,3 +215,19 @@ test('describeTextlessPages warns when pages cannot be searched', () => {
   assert.match(describeTextlessPages([page(1, false), page(2, true)]), /1 of 2 pages/);
   assert.match(describeTextlessPages([page(1, true)]), /scanned/);
 });
+
+test('detects 12-digit Vietnamese citizen IDs in full', () => {
+  const detect = (text: string) =>
+    detectSmartPatternsInDocumentLines(
+      [
+        {
+          pageNumber: 1,
+          lines: buildTextLinesFromSpans(1, [{ str: text, xPct: 0.1, yPct: 0.1, wPct: 0.5, hPct: 0.02 }]),
+        },
+      ],
+      'id-card'
+    ).map((box) => box.label);
+  assert.deepEqual(detect('CCCD: 012345678901'), ['012345678901']);
+  assert.deepEqual(detect('So 012 345 678 901.'), ['012 345 678 901']);
+  assert.deepEqual(detect('Order 112345678901, 0123456789012, 0912345678'), ['0123456789012']);
+});

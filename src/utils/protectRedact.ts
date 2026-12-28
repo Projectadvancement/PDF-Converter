@@ -1,7 +1,9 @@
 import { PDFDocument, type PDFPage, PageSizes, StandardFonts, rgb } from 'pdf-lib';
 import type * as pdfjsTypes from 'pdfjs-dist';
 import { limitRenderScale } from './formatters';
+import { copyPagesInto } from './copyPages';
 import { loadPdfForEditing } from './loadPdf';
+import { getPageText } from './pageText';
 import type { ProtectOutputResult } from './protectExtras';
 
 export type RedactPatternKind = 'email' | 'phone' | 'id-card';
@@ -434,7 +436,8 @@ const EMAIL_REGEX = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g;
 const PHONE_REGEX =
   /(?<![\d-])(?:(?:\+?\d{1,3}[\s.-]?)?(?:\(\d{2,4}\)|\d{2,4})[\s.-]?\d{3,4}[\s.-]?\d{4}(?![\d-])|(?<!\d[\s.,])(?:\+\d{1,3}[\s.-]?|0)\d{2,3}[\s.-]\d{3}[\s.-](?:\d{3}|\d{2}[\s.-]\d{2})(?![\d-]))/g;
 const SSN_OR_ID_REGEX =
-  /(?:\b\d{3}[-\s]\d{2}[-\s]\d{4}\b|\b(?:\d{4}[-\s]?){3}\d{1,4}\b|\b(?:ID|PASSPORT|ACCT|TIN|EIN|DL)[-:\s#]*[A-Z0-9-]{5,14}\b)/gi;
+  // The second form is the 12-digit Vietnamese citizen ID, which starts with 0.
+  /(?:\b\d{3}[-\s]\d{2}[-\s]\d{4}\b|(?<![\d.,-])0\d{2}([-\s.]?)\d{3}\1\d{3}\1\d{3}(?![\d-])|\b(?:\d{4}[-\s]?){3}\d{1,4}\b|\b(?:ID|PASSPORT|ACCT|TIN|EIN|DL)[-:\s#]*[A-Z0-9-]{5,14}\b)/gi;
 
 export function detectSmartPatternsInDocumentLines(
   pages: PageExtractedLines[],
@@ -463,7 +466,8 @@ export function detectSmartPatternsInDocumentLines(
           const digits = raw.replace(/\D/g, '');
           const isExplicitPrefixedId = /^(?:ID|PASSPORT|ACCT|TIN|EIN|DL)/i.test(raw);
           const isSsn = /^\d{3}[-\s]\d{2}[-\s]\d{4}$/.test(raw);
-          if (!isExplicitPrefixedId && !isSsn && (digits.length < 13 || digits.length > 19)) {
+          const isCitizenId = /^0\d{11}$/.test(digits);
+          if (!isExplicitPrefixedId && !isSsn && !isCitizenId && (digits.length < 13 || digits.length > 19)) {
             continue;
           }
         }
@@ -492,6 +496,46 @@ export function detectSmartPatternsInDocumentLines(
   return matches;
 }
 
+/** Letter positions inside a form field are not known, so a match there covers the whole field. */
+function boxToLine(
+  pageNumber: number,
+  text: string,
+  box: number[],
+  { transform, width, height }: { transform: readonly number[]; width: number; height: number }
+): ExtractedTextLine {
+  const a = applyAffinePoint(transform, box[0], box[1]);
+  const b = applyAffinePoint(transform, box[2], box[3]);
+  const clamp = (value: number) => Math.min(1, Math.max(0, value));
+  const [left, right] = [clamp(Math.min(a.x, b.x) / width), clamp(Math.max(a.x, b.x) / width)];
+  const [top, bottom] = [clamp(Math.min(a.y, b.y) / height), clamp(Math.max(a.y, b.y) / height)];
+  return {
+    pageNumber,
+    text,
+    segments: [
+      {
+        text,
+        charStart: 0,
+        charEnd: text.length,
+        xPct: left,
+        yPct: top,
+        wPct: right - left,
+        hPct: bottom - top,
+        layout: {
+          corners: [
+            { x: left, y: bottom },
+            { x: right, y: bottom },
+            { x: left, y: top },
+            { x: right, y: top },
+          ],
+          fontName: '',
+          widthEm: 0,
+          splittable: false,
+        },
+      },
+    ],
+  };
+}
+
 export async function extractDocumentTextLines(
   pdfjsDoc: pdfjsTypes.PDFDocumentProxy
 ): Promise<PageExtractedLines[]> {
@@ -501,10 +545,14 @@ export async function extractDocumentTextLines(
     const page = await pdfjsDoc.getPage(p);
     try {
       const viewport = page.getViewport({ scale: 1 });
-      const textContent = await page.getTextContent();
       const spans: VisualTextSpan[] = [];
-      for (const item of textContent.items) {
-        if (!('str' in item) || !item.str) continue;
+      const fieldLines: ExtractedTextLine[] = [];
+      for (const item of await getPageText(page)) {
+        if (!item.str) continue;
+        if (item.box) {
+          fieldLines.push(boxToLine(p, item.str, item.box, viewport));
+          continue;
+        }
         const mapped = mapPdfTextItemToVisualSpan(
           item,
           viewport.transform,
@@ -515,7 +563,7 @@ export async function extractDocumentTextLines(
       }
       result.push({
         pageNumber: p,
-        lines: buildTextLinesFromSpans(p, spans),
+        lines: [...buildTextLinesFromSpans(p, spans), ...fieldLines],
       });
     } finally {
       page.cleanup();
@@ -611,7 +659,7 @@ export function replaceWithBlankPage(
  */
 export async function saveVisiblePagesOnly(pdfDoc: PDFDocument): Promise<Uint8Array> {
   const cleanDoc = await PDFDocument.create();
-  const keptPages = await cleanDoc.copyPages(pdfDoc, pdfDoc.getPageIndices());
+  const keptPages = await copyPagesInto(cleanDoc, pdfDoc);
   keptPages.forEach((page) => cleanDoc.addPage(page));
   return cleanDoc.save({ useObjectStreams: true });
 }

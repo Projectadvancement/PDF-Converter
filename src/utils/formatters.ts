@@ -1373,7 +1373,9 @@ export function formatConvertedImageFileName(
 export function parseSpreadsheetCellValue(raw: string): string | number {
   const trimmed = raw.trim();
   if (!trimmed) return '';
-  if (/^-?(0|[1-9]\d*)(\.\d+)?$/.test(trimmed)) {
+  // "150.000" is 150 thousand in Vietnam and much of Europe, so it stays as written.
+  const isUnclear = /^-?[1-9]\d{0,2}\.\d{3}$/.test(trimmed);
+  if (!isUnclear && /^-?(0|[1-9]\d*)(\.\d+)?$/.test(trimmed)) {
     const parsed = Number(trimmed);
     if (Number.isFinite(parsed) && Math.abs(parsed) <= Number.MAX_SAFE_INTEGER) {
       return parsed;
