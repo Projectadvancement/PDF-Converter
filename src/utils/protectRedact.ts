@@ -86,11 +86,34 @@ export function clampRedactBoxRect(rect: {
   wPct: number;
   hPct: number;
 }): { xPct: number; yPct: number; wPct: number; hPct: number } {
-  const wPct = Math.min(0.98, Math.max(0.01, rect.wPct));
-  const hPct = Math.min(0.98, Math.max(0.01, rect.hPct));
+  const wPct = Math.min(1, Math.max(0.002, rect.wPct));
+  const hPct = Math.min(1, Math.max(0.002, rect.hPct));
   const xPct = Math.min(1 - wPct, Math.max(0, rect.xPct));
   const yPct = Math.min(1 - hPct, Math.max(0, rect.yPct));
   return { xPct, yPct, wPct, hPct };
+}
+
+/**
+ * Leaves out boxes that would hide nothing new. A box is only dropped when another one covers it
+ * completely, or when the person switched that very box off: "Hoan" must not be skipped after "Hoa".
+ */
+export function onlyNewBoxes(existing: RedactBox[], incoming: RedactBox[]): RedactBox[] {
+  const near = 0.0005;
+  const added: RedactBox[] = [];
+  for (const box of incoming) {
+    const isHidden = [...existing, ...added].some((other) => {
+      if (other.pageNumber !== box.pageNumber || other.source !== box.source) return false;
+      const gaps = [
+        box.xPct - other.xPct,
+        box.yPct - other.yPct,
+        other.xPct + other.wPct - (box.xPct + box.wPct),
+        other.yPct + other.hPct - (box.yPct + box.hPct),
+      ];
+      return gaps.every((gap) => (other.enabled ? gap > -near : Math.abs(gap) < near));
+    });
+    if (!isHidden) added.push(box);
+  }
+  return added;
 }
 
 export function resizeRedactBoxRect(
@@ -98,7 +121,7 @@ export function resizeRedactBoxRect(
   deltaXPct: number,
   deltaYPct: number
 ): { xPct: number; yPct: number; wPct: number; hPct: number } {
-  const minSize = 0.015;
+  const minSize = 0.005;
   const maxW = Math.max(minSize, 1 - startRect.xPct);
   const maxH = Math.max(minSize, 1 - startRect.yPct);
   return {

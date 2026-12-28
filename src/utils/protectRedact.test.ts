@@ -4,6 +4,7 @@ import { PDFDocument, PDFName, PDFRawStream, StandardFonts, decodePDFRawStream }
 import {
   buildTextLinesFromSpans,
   clampRedactBoxRect,
+  onlyNewBoxes,
   describeTextlessPages,
   detectSmartPatternsInDocumentLines,
   findSearchMatchesInDocumentLines,
@@ -140,6 +141,36 @@ test('clampRedactBoxRect and resizeRedactBoxRect keep boxes inside 0..1 page bou
   assert.equal(resized.yPct, 0.5);
   assert.equal(resized.wPct, 0.5);
   assert.equal(resized.hPct, 0.5);
+});
+
+test('a box can cover a whole page or a single thin line', () => {
+  const page = { xPct: 0, yPct: 0, wPct: 1, hPct: 1 };
+  assert.deepEqual(clampRedactBoxRect(page), page);
+  const line = { xPct: 0.1, yPct: 0.3, wPct: 0.4, hPct: 0.006 };
+  assert.deepEqual(clampRedactBoxRect(line), line);
+});
+
+test('onlyNewBoxes keeps every box that hides something more', () => {
+  const box = (xPct: number, yPct: number, wPct: number, enabled = true) => ({
+    id: `${xPct}-${yPct}-${wPct}`,
+    pageNumber: 1,
+    xPct,
+    yPct,
+    wPct,
+    hPct: 0.004,
+    source: 'search' as const,
+    label: '',
+    enabled,
+  });
+  const hoa = box(0.1, 0.5, 0.03);
+  const hoan = box(0.1, 0.5, 0.04);
+  assert.deepEqual(onlyNewBoxes([hoa], [hoan]), [hoan]);
+  assert.deepEqual(onlyNewBoxes([hoan], [hoa, hoan]), []);
+  // Switched off boxes hide nothing, but the same box is not listed twice.
+  assert.deepEqual(onlyNewBoxes([{ ...hoan, enabled: false }], [hoa, hoan]), [hoa]);
+  // Small print: lines right under each other are different finds.
+  const lines = [0.5, 0.504, 0.508].map((y) => box(0.1, y, 0.04));
+  assert.deepEqual(onlyNewBoxes([], lines), lines);
 });
 
 test('search boxes follow the real letter widths, also on sideways text', () => {

@@ -1,6 +1,9 @@
 export const OFFLINE_UPDATE_MESSAGE =
   'You are offline — running on your saved local version.';
 
+export const UPDATE_FAILED_MESSAGE =
+  'The new version could not be downloaded completely, so you still have the version you had. Check your connection and press Update again.';
+
 export const UP_TO_DATE_MESSAGE = 'You are already on the latest version.';
 
 export const PINNED_CACHE_NAME = 'pinned-app-cache';
