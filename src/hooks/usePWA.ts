@@ -9,6 +9,7 @@ import {
   OFFLINE_UPDATE_MESSAGE,
   PINNED_CACHE_NAME,
   UPDATE_CHECK_HEADER,
+  UPDATE_FAILED_MESSAGE,
   UP_TO_DATE_MESSAGE,
   detectStandaloneMode,
   extractAppShellAssetsFromHtml,
@@ -37,11 +38,13 @@ export interface PWAInstallState {
 export type UpdateNotice =
   | { type: 'offline'; message: string }
   | { type: 'up-to-date'; message: string }
+  | { type: 'failed'; message: string }
   | null;
 
 export interface PWAUpdateState {
   updateAvailable: boolean;
   isChecking: boolean;
+  isUpdating: boolean;
   showConfirmModal: boolean;
   notice: UpdateNotice;
   checkForUpdate: () => Promise<void>;
@@ -50,11 +53,8 @@ export interface PWAUpdateState {
   dismissNotice: () => void;
 }
 
-interface PendingServerSnapshot {
-  indexUrl: string;
-  liveHtml: string;
-  liveAssetUrls: string[];
-}
+/** Long enough for the whole app on a slow connection. */
+const UPDATE_TIMEOUT_MS = 180_000;
 
 function waitForInstallingWorker(
   worker: ServiceWorker | null | undefined,
@@ -86,7 +86,7 @@ function waitForInstallingWorker(
 async function requestSwRefreshPinnedCache(
   worker: ServiceWorker | null | undefined,
   extraUrls: string[],
-  timeoutMs = 15000
+  timeoutMs = UPDATE_TIMEOUT_MS
 ): Promise<boolean> {
   if (!worker || typeof worker.postMessage !== 'function' || typeof MessageChannel === 'undefined') {
     return false;
@@ -115,33 +115,6 @@ async function requestSwRefreshPinnedCache(
       finish(false);
     }
   });
-}
-
-async function updatePinnedCacheDirectly(snapshot: PendingServerSnapshot): Promise<void> {
-  if (typeof caches === 'undefined') return;
-  const pinnedCache = await caches.open(PINNED_CACHE_NAME);
-
-  const indexResp = new Response(snapshot.liveHtml, {
-    status: 200,
-    headers: { 'Content-Type': 'text/html; charset=utf-8' },
-  });
-  await pinnedCache.put(snapshot.indexUrl, indexResp);
-
-  await Promise.all(
-    snapshot.liveAssetUrls.map(async (assetUrl) => {
-      try {
-        const resp = await fetch(assetUrl, {
-          cache: 'reload',
-          headers: { [UPDATE_CHECK_HEADER]: '1' },
-        });
-        if (resp.ok && resp.type === 'basic') {
-          await pinnedCache.put(assetUrl, resp);
-        }
-      } catch {
-        // Ignore individual non-critical asset failures
-      }
-    })
-  );
 }
 
 export function usePWAInstall(): PWAInstallState {
@@ -259,6 +232,7 @@ export function useOfflineStatus() {
   );
   const [updateAvailable, setUpdateAvailable] = useState(false);
   const [isChecking, setIsChecking] = useState(false);
+  const [isUpdating, setIsUpdating] = useState(false);
   const [showConfirmModal, setShowConfirmModal] = useState(false);
   const [notice, setNotice] = useState<UpdateNotice>(null);
 
@@ -269,7 +243,7 @@ export function useOfflineStatus() {
   const userAgreedRef = useRef(false);
   const reloadedRef = useRef(false);
   const noticeTimerRef = useRef<number | null>(null);
-  const pendingSnapshotRef = useRef<PendingServerSnapshot | null>(null);
+  const liveAssetUrlsRef = useRef<string[]>([]);
 
   const showTransientNotice = useCallback((nextNotice: UpdateNotice) => {
     if (noticeTimerRef.current !== null) {
@@ -459,7 +433,7 @@ export function useOfflineStatus() {
 
       // Fetch live index.html and asset list from 'self' (bypassing pinned cache)
       let serverUpdateDetected = false;
-      pendingSnapshotRef.current = null;
+      liveAssetUrlsRef.current = [];
       const scopeBase =
         reg?.scope ??
         new URL(import.meta.env.BASE_URL || '/', window.location.origin).href;
@@ -473,7 +447,7 @@ export function useOfflineStatus() {
         if (liveResp.ok) {
           const liveHtml = await liveResp.text();
           const liveAssetUrls = extractAppShellAssetsFromHtml(liveHtml, indexUrl);
-          pendingSnapshotRef.current = { indexUrl, liveHtml, liveAssetUrls };
+          liveAssetUrlsRef.current = liveAssetUrls;
 
           if (typeof caches !== 'undefined' && (await caches.has(PINNED_CACHE_NAME))) {
             const pinnedCache = await caches.open(PINNED_CACHE_NAME);
@@ -530,7 +504,7 @@ export function useOfflineStatus() {
 
   const agreeUpdate = useCallback(async () => {
     userAgreedRef.current = true;
-    setShowConfirmModal(false);
+    setIsUpdating(true);
 
     let reg = registrationRef.current;
     if (
@@ -541,16 +515,28 @@ export function useOfflineStatus() {
       reg = (await navigator.serviceWorker.getRegistration().catch(() => undefined)) ?? null;
     }
 
+    // The new version may still be downloading, or may have failed to: this starts it again.
+    let isReady = true;
+    try {
+      await reg?.update();
+      const installing = reg?.installing;
+      await waitForInstallingWorker(installing, UPDATE_TIMEOUT_MS);
+      isReady = installing?.state !== 'installing' && installing?.state !== 'redundant';
+    } catch {
+      isReady = false;
+    }
+
     // Download new app assets into pinned-app-cache ONLY after explicit Agree
     const targetWorker =
       reg?.waiting ??
       reg?.active ??
       ('serviceWorker' in navigator ? navigator.serviceWorker.controller : null);
-    const extraUrls = pendingSnapshotRef.current?.liveAssetUrls ?? [];
-
-    const swRefreshed = await requestSwRefreshPinnedCache(targetWorker, extraUrls);
-    if (!swRefreshed && pendingSnapshotRef.current) {
-      await updatePinnedCacheDirectly(pendingSnapshotRef.current);
+    if (!isReady || !(await requestSwRefreshPinnedCache(targetWorker, liveAssetUrlsRef.current))) {
+      userAgreedRef.current = false;
+      setIsUpdating(false);
+      setShowConfirmModal(false);
+      showTransientNotice({ type: 'failed', message: UPDATE_FAILED_MESSAGE });
+      return;
     }
 
     if (
@@ -580,7 +566,7 @@ export function useOfflineStatus() {
     }
 
     triggerReloadOnce();
-  }, [triggerReloadOnce]);
+  }, [showTransientNotice, triggerReloadOnce]);
 
   const ignoreUpdate = useCallback(() => {
     userAgreedRef.current = false;
@@ -591,6 +577,7 @@ export function useOfflineStatus() {
     () => ({
       updateAvailable,
       isChecking,
+      isUpdating,
       showConfirmModal,
       notice,
       checkForUpdate,
@@ -604,6 +591,7 @@ export function useOfflineStatus() {
       dismissNotice,
       ignoreUpdate,
       isChecking,
+      isUpdating,
       notice,
       showConfirmModal,
       updateAvailable,
