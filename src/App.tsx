@@ -56,6 +56,22 @@ export default function App() {
     }
   }, [darkMode]);
 
+  // Without this, a file dropped beside the drop box makes the browser open it in place of the app,
+  // and everything loaded so far is lost.
+  useEffect(() => {
+    const ignoreStrayFile = (event: DragEvent) => {
+      if (event.defaultPrevented || !event.dataTransfer?.types.includes('Files')) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = 'none';
+    };
+    window.addEventListener('dragover', ignoreStrayFile);
+    window.addEventListener('drop', ignoreStrayFile);
+    return () => {
+      window.removeEventListener('dragover', ignoreStrayFile);
+      window.removeEventListener('drop', ignoreStrayFile);
+    };
+  }, []);
+
   const handleSelectTool = (
     tool: ActiveTool,
     preset?: { from: SourceFormat; to: TargetFormat }
