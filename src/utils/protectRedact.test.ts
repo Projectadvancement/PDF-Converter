@@ -4,6 +4,7 @@ import { PDFDocument, PDFName, PDFRawStream, StandardFonts, decodePDFRawStream }
 import {
   buildTextLinesFromSpans,
   clampRedactBoxRect,
+  describeTextlessPages,
   detectSmartPatternsInDocumentLines,
   findSearchMatchesInDocumentLines,
   mapPdfTextItemToVisualSpan,
@@ -139,4 +140,78 @@ test('clampRedactBoxRect and resizeRedactBoxRect keep boxes inside 0..1 page bou
   assert.equal(resized.yPct, 0.5);
   assert.equal(resized.wPct, 0.5);
   assert.equal(resized.hPct, 0.5);
+});
+
+test('search boxes follow the real letter widths, also on sideways text', () => {
+  // "iiSS": narrow letters, then the part to hide. Text of 100 pt starting at 100, 100 on a 400 x 400 page.
+  const letterWidths = new Map([['f1', new Map([['i', 0.2], ['S', 0.8]])]]);
+  const boxFor = (transform: number[]) => {
+    const span = mapPdfTextItemToVisualSpan(
+      { str: 'iiSS', transform, width: 100, height: 50, fontName: 'f1' },
+      [1, 0, 0, -1, 0, 400],
+      400,
+      400
+    );
+    assert.ok(span);
+    const page = { pageNumber: 1, lines: buildTextLinesFromSpans(1, [span]), letterWidths };
+    const [box] = findSearchMatchesInDocumentLines([page], 'SS');
+    return {
+      left: box.xPct * 400,
+      right: (box.xPct + box.wPct) * 400,
+      top: box.yPct * 400,
+      bottom: (box.yPct + box.hPct) * 400,
+    };
+  };
+
+  // "ii" takes 20 of the 100 points, so the hidden part runs from 120 to 200.
+  const level = boxFor([50, 0, 0, 50, 100, 100]);
+  assert.ok(level.left <= 120 && level.left > 115, `left ${level.left}`);
+  assert.ok(level.right >= 200 && level.right < 205, `right ${level.right}`);
+
+  // Running up the page, it covers 120..200 from the bottom, which is 200..280 from the top.
+  const sideways = boxFor([0, 50, -50, 0, 100, 100]);
+  assert.ok(sideways.top <= 200 && sideways.top > 195, `top ${sideways.top}`);
+  assert.ok(sideways.bottom >= 280 && sideways.bottom < 285, `bottom ${sideways.bottom}`);
+});
+
+test('search finds phrases that wrap, are widely spaced, or store their accents separately', () => {
+  const at = (str: string, yPct: number) => ({ str, xPct: 0.1, yPct, wPct: 0.5, hPct: 0.02 });
+  const search = (query: string, ...texts: string[]) =>
+    findSearchMatchesInDocumentLines(
+      [{ pageNumber: 1, lines: buildTextLinesFromSpans(1, texts.map((t, i) => at(t, 0.1 + i * 0.1))) }],
+      query
+    ).map((box) => box.label);
+
+  assert.deepEqual(search('Nguyen Van Anh', 'signed by Nguyen Van', 'Anh on Monday'), ['Nguyen Van', 'Anh']);
+  assert.deepEqual(search('secret plan', 'T H E S E C R E T P L A N'), ['S E C R E T P L A N']);
+  assert.equal(search('Nguy\u1EC5n', 'Nguy\u00EA\u0303n').length, 1);
+  assert.deepEqual(search('cat', 'epic at noon'), []);
+});
+
+test('phone detection knows numbers that end in a short group, and leaves amounts alone', () => {
+  const detect = (text: string) =>
+    detectSmartPatternsInDocumentLines(
+      [
+        {
+          pageNumber: 1,
+          lines: buildTextLinesFromSpans(1, [{ str: text, xPct: 0.1, yPct: 0.1, wPct: 0.5, hPct: 0.02 }]),
+        },
+      ],
+      'phone'
+    ).map((box) => box.label);
+
+  for (const phone of ['0912 345 678', '+84 912 345 678', '0171 123 45 67', '(415) 555-0182']) {
+    assert.deepEqual(detect(`Call ${phone} today`), [phone]);
+  }
+  for (const text of ['Total 12.345.678 VND', 'Total 1.012.345.678 VND', 'Date 2026-12-07']) {
+    assert.deepEqual(detect(text), []);
+  }
+});
+
+test('describeTextlessPages warns when pages cannot be searched', () => {
+  const lines = buildTextLinesFromSpans(1, [{ str: 'Hi', xPct: 0.1, yPct: 0.1, wPct: 0.1, hPct: 0.02 }]);
+  const page = (pageNumber: number, isScan: boolean) => ({ pageNumber, lines: isScan ? [] : lines });
+  assert.equal(describeTextlessPages([page(1, false)]), '');
+  assert.match(describeTextlessPages([page(1, false), page(2, true)]), /1 of 2 pages/);
+  assert.match(describeTextlessPages([page(1, true)]), /scanned/);
 });

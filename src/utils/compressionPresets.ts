@@ -70,7 +70,8 @@ export function chooseBestCompressedCandidate(params: {
 }): CompressionCandidateDecision {
   const { originalSize, rasterSize, repackedSize } = params;
 
-  if (rasterSize < originalSize) {
+  // Turning pages into pictures loses selectable text, so it must beat the version that keeps it.
+  if (rasterSize < Math.min(originalSize, repackedSize)) {
     const savedBytes = originalSize - rasterSize;
     const savedPercent =
       originalSize > 0 ? Math.round((savedBytes / originalSize) * 100) : 0;

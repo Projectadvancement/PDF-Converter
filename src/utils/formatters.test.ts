@@ -16,13 +16,16 @@ import {
   groupPdfTextItemsToLines,
   groupPdfTextItemsToTableRows,
   htmlToBlocks,
+  limitRenderScale,
   linesToMarkdown,
   normalizePreviewText,
   parseHexRgbColor,
   parsePageRanges,
   parseSpreadsheetCellValue,
+  readTextFile,
   resolvePptxTargetPath,
   sanitizeWinAnsiText,
+  turnTextUpright,
 } from './formatters';
 
 test('formatFileSize formats bytes, KB, and MB cleanly', () => {
@@ -90,6 +93,9 @@ test('detectSourceFormat and getAvailableTargets map supported types including P
   assert.equal(detectSourceFormat('legacy.xls'), 'xls');
   assert.equal(detectSourceFormat('export.csv'), 'csv');
   assert.equal(detectSourceFormat('archive.zip'), null);
+  // Windows with Excel installed reports .csv files as old Excel files.
+  assert.equal(detectSourceFormat('export.csv', 'application/vnd.ms-excel'), 'csv');
+  assert.equal(detectSourceFormat('download', 'application/pdf'), 'pdf');
 
   assert.deepEqual(getAvailableTargets('pdf'), ['png', 'jpg', 'txt', 'md', 'docx', 'xlsx']);
   assert.deepEqual(getAvailableTargets('docx'), ['pdf', 'html', 'txt', 'md']);
@@ -293,4 +299,43 @@ test('normalizePreviewText trims and truncates cleanly', () => {
     text: 'abcde',
     truncated: true,
   });
+});
+
+test('readTextFile reads UTF-8, UTF-16 and older Western text', async () => {
+  const read = (bytes: number[] | Uint8Array) => readTextFile(new Blob([new Uint8Array(bytes)]));
+  assert.equal(await read(new TextEncoder().encode('Hà Nội')), 'Hà Nội');
+  assert.equal(await read([0xff, 0xfe, 0x48, 0x00, 0xe0, 0x00]), 'Hà');
+  assert.equal(await read([0xfe, 0xff, 0x00, 0x48, 0x00, 0xe0]), 'Hà');
+  assert.equal(await read([0x47, 0x72, 0xfc, 0xdf, 0x65]), 'Grüße');
+  // One damaged byte does not change how the rest of a UTF-8 file is read.
+  assert.equal(await read([...new TextEncoder().encode('Nội dung '), 0xff]), 'Nội dung \uFFFD');
+});
+
+test('turnTextUpright turns sideways pages so lines read left to right, top to bottom', () => {
+  const pageBox = [0, 0, 600, 800];
+  const item = (str: string, x: number, y: number) => ({ str, x, y, width: 50, height: 12 });
+  const cases: [number[], [number, number], [number, number]][] = [
+    [[0, 12], [100, 50], [120, 50]], // text runs up, the next line is to the right
+    [[-12, 0], [500, 100], [500, 120]], // upside down, the next line is above
+    [[0, -12], [500, 700], [480, 700]], // text runs down, the next line is to the left
+  ];
+  for (const [direction, first, second] of cases) {
+    const { items } = turnTextUpright(
+      [item('first', ...first), item('second', ...second)],
+      [direction, direction],
+      pageBox
+    );
+    assert.equal(items[0].x, items[1].x);
+    assert.equal(items[0].y - items[1].y, 20);
+    assert.ok(items.every(({ x, y }) => x >= 0 && y >= 0));
+  }
+  const upright = [item('as is', 100, 700)];
+  assert.equal(turnTextUpright(upright, [[12, 0]], pageBox).items, upright);
+});
+
+test('limitRenderScale keeps normal pages as they are and huge pages drawable', () => {
+  assert.equal(limitRenderScale(595, 842, 3), 3);
+  const scale = limitRenderScale(6000, 9000, 3);
+  assert.ok(6000 * scale * 9000 * scale <= 16384 ** 2 + 1);
+  assert.ok(limitRenderScale(200, 14400, 3) * 14400 <= 32767.001);
 });

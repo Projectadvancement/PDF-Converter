@@ -1,8 +1,25 @@
-import { PDFDocument, PageSizes, StandardFonts, degrees, rgb } from 'pdf-lib';
+import {
+  PDFDocument,
+  type PDFImage,
+  PDFString,
+  PageSizes,
+  degrees,
+  rgb,
+} from 'pdf-lib';
 import * as pdfjsLib from 'pdfjs-dist';
-import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import JSZip from 'jszip';
-import { Document, HeadingLevel, Packer, Paragraph, TextRun } from 'docx';
+import {
+  Document,
+  ExternalHyperlink,
+  HeadingLevel,
+  Packer,
+  Paragraph,
+  Table,
+  TableCell as DocxTableCell,
+  TableRow,
+  TextRun,
+  WidthType,
+} from 'docx';
 import mammoth from 'mammoth';
 import { marked } from 'marked';
 import { jsPDF } from 'jspdf';
@@ -21,25 +38,41 @@ import {
   getDocumentTierProfile,
   getImageToPdfPlan,
   getPdfImageRenderScale,
-  groupPdfTextItemsToLines,
+  extractPdfTextLines,
   groupPdfTextItemsToTableRows,
   htmlToBlocks,
+  imagePlaceholder,
+  isCellOrigin,
   type ImageOutputMode,
+  limitRenderScale,
   linesToMarkdown,
+  needsUnicodePdfFont,
   parseHexRgbColor,
+  pdfLinesToBlocks,
+  pdfLinesToStrings,
+  type PdfTextLine,
+  readTextFile,
   resolvePptxTargetPath,
+  sanitizeUnicodePdfText,
   sanitizeWinAnsiText,
   type SourceFormat,
   stripExtension,
+  type TableCell,
+  tableToGrid,
+  turnTextUpright,
   type TargetFormat,
+  type TextSpan,
 } from './formatters';
 import {
   type CompressionLevel,
   chooseBestCompressedCandidate,
   getCompressionPreset,
 } from './compressionPresets';
-
-pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
+import { describePdfError, loadPdfForEditing } from './loadPdf';
+import { openPdf } from './openPdf';
+import { readPageRules } from './pdfTables';
+import { addUnicodeFontToJsPdf, embedPdfFont } from './pdfFonts';
+import { readWorkbookForDisplay, sheetToDisplayedRows } from './spreadsheetCells';
 
 export class ScannedPdfError extends Error {
   constructor(
@@ -130,13 +163,17 @@ function canvasToBlob(canvas: HTMLCanvasElement, mime: string, quality?: number)
   });
 }
 
-async function loadPdfJsDocument(data: ArrayBuffer) {
-  const copy = new Uint8Array(data).slice();
-  const task = pdfjsLib.getDocument({
-    data: copy,
-    useSystemFonts: true,
-  });
-  return task.promise;
+async function loadPdfJsDocument(data: ArrayBuffer, fileName: string) {
+  try {
+    return await openPdf(new Uint8Array(data).slice()).promise;
+  } catch (err) {
+    throw new Error(describePdfError(err, fileName));
+  }
+}
+
+function fitRenderScale(page: pdfjsLib.PDFPageProxy, scale: number): number {
+  const { width, height } = page.getViewport({ scale: 1 });
+  return limitRenderScale(width, height, scale);
 }
 
 async function closePdfJsDocument(pdfDoc: pdfjsLib.PDFDocumentProxy) {
@@ -154,7 +191,7 @@ async function closePdfJsDocument(pdfDoc: pdfjsLib.PDFDocumentProxy) {
 
 export async function getPdfPageCount(file: File): Promise<number> {
   const buf = await file.arrayBuffer();
-  const doc = await loadPdfJsDocument(buf);
+  const doc = await loadPdfJsDocument(buf, file.name);
   const count = doc.numPages;
   await closePdfJsDocument(doc);
   return count;
@@ -165,7 +202,7 @@ export async function renderPdfThumbnails(
   onProgress?: (pct: number, thumb: PageThumbnail, total: number) => void
 ): Promise<PageThumbnail[]> {
   const buf = await file.arrayBuffer();
-  const pdfDoc = await loadPdfJsDocument(buf);
+  const pdfDoc = await loadPdfJsDocument(buf, file.name);
   const total = pdfDoc.numPages;
   const thumbs: PageThumbnail[] = [];
 
@@ -222,7 +259,7 @@ export async function mergePdfFiles(
     const file = files[i];
     onProgress?.(Math.round((i / files.length) * 85), `Reading ${file.name}...`);
     const bytes = await file.arrayBuffer();
-    const src = await PDFDocument.load(bytes, { ignoreEncryption: true });
+    const src = await loadPdfForEditing(bytes, file.name);
     const indices = src.getPageIndices();
     const copied = await merged.copyPages(src, indices);
     for (const page of copied) {
@@ -256,7 +293,7 @@ export async function splitOrModifyPdf(
 
   onProgress?.(15, 'Loading PDF pages...');
   const bytes = await file.arrayBuffer();
-  const srcDoc = await PDFDocument.load(bytes, { ignoreEncryption: true });
+  const srcDoc = await loadPdfForEditing(bytes, file.name);
   const totalPages = srcDoc.getPageCount();
   const validPages = options.selectedPages.filter((p) => p >= 1 && p <= totalPages);
 
@@ -329,10 +366,8 @@ export async function splitOrModifyPdf(
   };
 }
 
-async function buildLosslessRepackedPdfBlob(
-  buf: ArrayBuffer
-): Promise<{ blob: Blob; pageCount: number }> {
-  const src = await PDFDocument.load(buf, { ignoreEncryption: true });
+async function buildLosslessRepackedPdfBlob(buf: ArrayBuffer, fileName: string): Promise<Blob> {
+  const src = await loadPdfForEditing(buf, fileName);
   src.setTitle('');
   src.setAuthor('');
   src.setSubject('');
@@ -346,10 +381,7 @@ async function buildLosslessRepackedPdfBlob(
     useObjectStreams: true,
     addDefaultPage: false,
   });
-  return {
-    blob: new Blob([outBytes.buffer as ArrayBuffer], { type: 'application/pdf' }),
-    pageCount: outDoc.getPageCount(),
-  };
+  return new Blob([outBytes.buffer as ArrayBuffer], { type: 'application/pdf' });
 }
 
 export async function compressPdfFile(
@@ -362,9 +394,10 @@ export async function compressPdfFile(
   const baseName = stripExtension(file.name);
   const preset = getCompressionPreset(level);
 
-  const pdfJsDoc = await loadPdfJsDocument(buf);
+  const pdfJsDoc = await loadPdfJsDocument(buf, file.name);
   const total = pdfJsDoc.numPages;
   const outDoc = await PDFDocument.create();
+  let hasText = false;
 
   try {
     for (let i = 1; i <= total; i++) {
@@ -376,7 +409,7 @@ export async function compressPdfFile(
       const canvas = document.createElement('canvas');
       try {
         const origViewport = page.getViewport({ scale: 1 });
-        const renderViewport = page.getViewport({ scale: preset.scale });
+        const renderViewport = page.getViewport({ scale: fitRenderScale(page, preset.scale) });
 
         canvas.width = Math.max(1, Math.round(renderViewport.width));
         canvas.height = Math.max(1, Math.round(renderViewport.height));
@@ -389,6 +422,10 @@ export async function compressPdfFile(
         await page.render({ canvas, canvasContext: ctx, viewport: renderViewport }).promise;
         const jpgBlob = await canvasToBlob(canvas, 'image/jpeg', preset.jpegQuality);
         const jpgBytes = await jpgBlob.arrayBuffer();
+
+        hasText ||= (await page.getTextContent()).items.some(
+          (item) => 'str' in item && item.str.trim() !== ''
+        );
 
         const embedded = await outDoc.embedJpg(jpgBytes);
         const outPage = outDoc.addPage([origViewport.width, origViewport.height]);
@@ -414,39 +451,22 @@ export async function compressPdfFile(
     type: 'application/pdf',
   });
 
-  if (rasterBlob.size < originalSize) {
-    buf = null;
-    const savedBytes = originalSize - rasterBlob.size;
-    const savedPercent =
-      originalSize > 0 ? Math.round((savedBytes / originalSize) * 100) : 0;
-    onProgress?.(100, 'Done');
-    return {
-      blob: rasterBlob,
-      fileName: `${baseName}-compressed.pdf`,
-      mimeType: 'application/pdf',
-      pageCount: total,
-      originalSize,
-      compressedSize: rasterBlob.size,
-      savedBytes,
-      savedPercent,
-    };
-  }
-
-  // Compression safeguard: raster output was >= original size, so fall back to lossless re-pack
   onProgress?.(96, 'Applying lossless size safeguard...');
-  const repacked = await buildLosslessRepackedPdfBlob(buf);
+  // A locked file cannot be re-packed; the picture version or the original is used instead.
+  const repacked = await buildLosslessRepackedPdfBlob(buf, file.name).catch(() => null);
   buf = null;
 
   const decision = chooseBestCompressedCandidate({
     originalSize,
     rasterSize: rasterBlob.size,
-    repackedSize: repacked.blob.size,
+    repackedSize: repacked?.size ?? Infinity,
   });
-
   const finalBlob =
-    decision.kind === 'repacked'
-      ? repacked.blob
-      : file.slice(0, originalSize, 'application/pdf');
+    decision.kind === 'raster'
+      ? rasterBlob
+      : decision.kind === 'repacked' && repacked
+        ? repacked
+        : file.slice(0, originalSize, 'application/pdf');
 
   onProgress?.(100, 'Done');
 
@@ -454,28 +474,33 @@ export async function compressPdfFile(
     blob: finalBlob,
     fileName: `${baseName}-compressed.pdf`,
     mimeType: 'application/pdf',
-    pageCount: repacked.pageCount || total,
+    pageCount: total,
     originalSize,
     compressedSize: finalBlob.size,
     savedBytes: decision.savedBytes,
     savedPercent: decision.savedPercent,
     note:
-      decision.savedBytes > 0
-        ? 'Preserved original crisp text and vector graphics with lossless re-packing (rasterizing would have increased file size).'
-        : 'Preserved your original PDF size — this file is already tightly packed and cannot be made smaller without inflating size.',
+      decision.kind === 'raster'
+        ? hasText
+          ? 'Pages were saved as pictures to make the file smaller, so text can no longer be selected or searched. Keep your original if you need that.'
+          : undefined
+        : decision.savedBytes > 0
+          ? 'Preserved original crisp text and vector graphics with lossless re-packing (saving pages as pictures would have made a larger file).'
+          : 'Preserved your original PDF size — this file is already tightly packed and cannot be made smaller without inflating size.',
   };
 }
 
 async function extractPdfStructuredPages(
   file: File,
   onProgress?: (pct: number, msg: string) => void,
-  profile: DocumentTierProfile = getDocumentTierProfile('standard')
-): Promise<string[][]> {
+  profile: DocumentTierProfile = getDocumentTierProfile('standard'),
+  withTables = false
+): Promise<PdfTextLine[][]> {
   let buf: ArrayBuffer | null = await file.arrayBuffer();
-  const pdfDoc = await loadPdfJsDocument(buf);
+  const pdfDoc = await loadPdfJsDocument(buf, file.name);
   buf = null;
   const total = pdfDoc.numPages;
-  const pagesLines: string[][] = [];
+  const pagesLines: PdfTextLine[][] = [];
   let totalCharCount = 0;
 
   try {
@@ -496,9 +521,18 @@ async function extractPdfStructuredPages(
           width: item.width ?? 0,
         }));
 
-      const lines = groupPdfTextItemsToLines(coords);
+      const directions = textContent.items.flatMap((item) => ('str' in item ? [item.transform] : []));
+      const upright = turnTextUpright(coords, directions, page.view);
+      const rules = withTables
+        ? readPageRules(
+            await page.getOperatorList(),
+            pdfjsLib.OPS as Record<string, number>,
+            upright.matrix
+          )
+        : undefined;
+      const lines = extractPdfTextLines(upright.items, upright.pageBox, rules);
       for (const l of lines) {
-        totalCharCount += l.replace(/\s+/g, '').length;
+        totalCharCount += l.text.replace(/\s+/g, '').length;
       }
       pagesLines.push(lines);
       page.cleanup();
@@ -526,7 +560,7 @@ async function extractPdfTableRows(
   profile: DocumentTierProfile = getDocumentTierProfile('standard')
 ): Promise<{ rows: (string | number)[][]; pageCount: number }> {
   let buf: ArrayBuffer | null = await file.arrayBuffer();
-  const pdfDoc = await loadPdfJsDocument(buf);
+  const pdfDoc = await loadPdfJsDocument(buf, file.name);
   buf = null;
   const total = pdfDoc.numPages;
   const allRows: (string | number)[][] = [];
@@ -562,7 +596,10 @@ async function extractPdfTableRows(
           width: item.width ?? 0,
         }));
 
-      const pageRows = groupPdfTextItemsToTableRows(coords);
+      const directions = textContent.items.flatMap((item) => ('str' in item ? [item.transform] : []));
+      const pageRows = groupPdfTextItemsToTableRows(
+        turnTextUpright(coords, directions, page.view).items
+      );
       for (const row of pageRows) {
         for (const cell of row) {
           totalCharCount += String(cell).replace(/\s+/g, '').length;
@@ -593,12 +630,14 @@ async function renderBlocksToPdfBlob(
   title: string,
   onProgress?: (pct: number, msg: string) => void,
   profile: DocumentTierProfile = getDocumentTierProfile('standard')
-): Promise<{ blob: Blob; pageCount: number }> {
+): Promise<{ blob: Blob; pageCount: number; note?: string }> {
   const pdfDoc = await PDFDocument.create();
-  if (title) pdfDoc.setTitle(sanitizeWinAnsiText(title));
-  const regularFont = await pdfDoc.embedFont(StandardFonts.Helvetica);
-  const boldFont = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
-  const monoFont = await pdfDoc.embedFont(StandardFonts.Courier);
+  if (title) pdfDoc.setTitle(title);
+  const unicode = blocks.some((block) => needsUnicodePdfFont(block.text));
+  const cleanText = unicode ? sanitizeUnicodePdfText : sanitizeWinAnsiText;
+  const regularFont = await embedPdfFont(pdfDoc, 'regular', unicode);
+  const boldFont = await embedPdfFont(pdfDoc, 'bold', unicode);
+  const monoFont = await embedPdfFont(pdfDoc, 'mono', unicode);
 
   const [pageW, pageH] = PageSizes.A4;
   const marginX = profile.pdfMarginPt;
@@ -617,43 +656,395 @@ async function renderBlocksToPdfBlob(
     }
   };
 
-  const wrapText = (
-    text: string,
-    font: typeof regularFont,
-    size: number,
-    availWidth: number
-  ): string[] => {
-    const clean = sanitizeWinAnsiText(text);
-    const words = clean.split(/\s+/).filter(Boolean);
-    if (words.length === 0) return [];
-    const lines: string[] = [];
-    let current = '';
+  const inkColor = rgb(0.16, 0.2, 0.25);
+  const linkColor = rgb(0.11, 0.31, 0.72);
 
-    for (const word of words) {
-      const candidate = current ? `${current} ${word}` : word;
-      if (font.widthOfTextAtSize(candidate, size) <= availWidth) {
-        current = candidate;
+  interface TextRunLayout {
+    text: string;
+    width: number;
+    font: typeof regularFont;
+    italic: boolean;
+    link?: string;
+  }
+
+  /** Breaks styled text into lines that fit `availWidth`. */
+  const layoutText = (
+    spans: TextSpan[],
+    size: number,
+    availWidth: number,
+    allBold = false
+  ): TextRunLayout[][] => {
+    const lines: TextRunLayout[][] = [[]];
+    let lineWidth = 0;
+    let word: TextRunLayout[] = [];
+    let space: TextRunLayout | null = null;
+
+    const makeRun = (text: string, span: TextSpan): TextRunLayout => {
+      const font = span.code ? monoFont : allBold || span.bold ? boldFont : regularFont;
+      const clean = cleanText(text);
+      return {
+        text: clean,
+        width: font.widthOfTextAtSize(clean, size),
+        font,
+        italic: !!span.italic,
+        link: span.link,
+      };
+    };
+    const append = (run: TextRunLayout) => {
+      const line = lines[lines.length - 1];
+      const last = line[line.length - 1];
+      lineWidth += run.width;
+      if (last && last.font === run.font && last.italic === run.italic && last.link === run.link) {
+        last.text += run.text;
+        last.width += run.width;
       } else {
-        if (current) lines.push(current);
-        if (font.widthOfTextAtSize(word, size) <= availWidth) {
-          current = word;
-        } else {
-          // Break very long unspaced token
-          let slice = '';
-          for (const ch of word) {
-            if (font.widthOfTextAtSize(slice + ch, size) > availWidth) {
-              lines.push(slice);
-              slice = ch;
-            } else {
-              slice += ch;
-            }
-          }
-          current = slice;
+        line.push({ ...run });
+      }
+    };
+    const newLine = () => {
+      lines.push([]);
+      lineWidth = 0;
+      space = null;
+    };
+    const endWord = () => {
+      if (word.length === 0) return;
+      const wordWidth = word.reduce((sum, run) => sum + run.width, 0);
+      if (lineWidth > 0 && lineWidth + (space?.width ?? 0) + wordWidth > availWidth) newLine();
+      if (space && lineWidth > 0) append(space);
+      space = null;
+      for (const run of word) {
+        if (wordWidth <= availWidth) {
+          append(run);
+          continue;
+        }
+        // Break a very long unspaced token
+        for (const ch of run.text) {
+          const width = run.font.widthOfTextAtSize(ch, size);
+          if (lineWidth > 0 && lineWidth + width > availWidth) newLine();
+          append({ ...run, text: ch, width });
         }
       }
+      word = [];
+    };
+
+    for (const span of spans) {
+      for (const part of span.text.split(/(\s+)/)) {
+        if (!part) continue;
+        if (part.trim()) {
+          word.push(makeRun(part, span));
+          continue;
+        }
+        endWord();
+        const breaks = part.split('\n').length - 1;
+        if (breaks === 0) space = makeRun(' ', span);
+        for (let i = 0; i < breaks; i++) newLine();
+      }
     }
-    if (current) lines.push(current);
+    endWord();
     return lines;
+  };
+
+  const drawTextLine = (
+    line: TextRunLayout[],
+    x: number,
+    baseline: number,
+    size: number,
+    color: ReturnType<typeof rgb>
+  ) => {
+    for (const run of line) {
+      page.drawText(run.text, {
+        x,
+        y: baseline,
+        size,
+        font: run.font,
+        color: run.link ? linkColor : color,
+        // Slants the upright font, which avoids embedding separate italic fonts.
+        ...(run.italic ? { ySkew: degrees(12) } : {}),
+      });
+      if (run.link) {
+        const annotation = pdfDoc.context.register(
+          pdfDoc.context.obj({
+            Type: 'Annot',
+            Subtype: 'Link',
+            Rect: [x, baseline - size * 0.25, x + run.width, baseline + size * 0.85],
+            Border: [0, 0, 0],
+            A: { Type: 'Action', S: 'URI', URI: PDFString.of(new URL(run.link).href.replace(/[()\\]/g, '\\$&')) },
+          })
+        );
+        page.node.addAnnot(annotation);
+      }
+      x += run.width;
+    }
+  };
+
+  const drawTable = (rows: TableCell[][]) => {
+    const grid = tableToGrid(rows);
+    const columns = grid[0]?.length ?? 0;
+    if (columns === 0) return;
+    const pad = 5;
+    const borderColor = rgb(0.75, 0.79, 0.84);
+    let size = profile.tier === 'eco' ? 9.5 : 10;
+
+    // Column widths: natural width when it fits, otherwise shared out above each longest word.
+    const longestWord = new Array<number>(columns).fill(0);
+    const natural = new Array<number>(columns).fill(0);
+    const widest = (lines: TextRunLayout[][]) =>
+      Math.max(0, ...lines.map((line) => line.reduce((sum, run) => sum + run.width, 0)));
+    const measure = (cell: TableCell, width: number) =>
+      widest(layoutText(cell.spans, size, width, cell.header));
+    grid.forEach((row, r) =>
+      row.forEach((cell, c) => {
+        if (!cell || !isCellOrigin(grid, r, c)) return;
+        const wordWidth = Math.max(
+          0,
+          ...cell.spans.flatMap((span) =>
+            span.text.split(/\s+/).map((text) => measure({ ...cell, spans: [{ ...span, text }] }, Infinity))
+          )
+        );
+        const fullWidth = measure(cell, Infinity);
+        for (let i = c; i < c + cell.colSpan; i++) {
+          longestWord[i] = Math.max(longestWord[i], wordWidth / cell.colSpan);
+          natural[i] = Math.max(natural[i], fullWidth / cell.colSpan);
+        }
+      })
+    );
+    const sum = (values: number[]) => values.reduce((a, b) => a + b, 0);
+    const room = maxWidth - columns * pad * 2;
+    if (sum(longestWord) > room) {
+      const shrink = Math.max(0.6, room / sum(longestWord));
+      size *= shrink;
+      for (let c = 0; c < columns; c++) {
+        longestWord[c] *= shrink;
+        natural[c] *= shrink;
+      }
+    }
+    let widths = natural;
+    if (sum(natural) > room) {
+      const spare = room - sum(longestWord);
+      const wanted = sum(natural) - sum(longestWord);
+      widths =
+        spare >= 0
+          ? longestWord.map((w, c) => w + (wanted > 0 ? (spare * (natural[c] - w)) / wanted : 0))
+          : longestWord.map((w) => (w * room) / sum(longestWord));
+    }
+    const columnX = [marginX];
+    // The hair of slack stops rounding from wrapping text that fits exactly.
+    for (const width of widths) columnX.push(columnX[columnX.length - 1] + Math.max(4, width) + pad * 2 + 0.1);
+
+    const lineHeight = size * 1.35 * lhScale;
+    const pageTop = pageH - marginTop + 8;
+    let top = y + 8;
+    const nextPage = () => {
+      page = pdfDoc.addPage(PageSizes.A4);
+      top = pageTop;
+    };
+
+    grid.forEach((row, r) => {
+      const cells = row.flatMap((cell, c) => {
+        if (!cell || !isCellOrigin(grid, r, c)) return [];
+        const x = columnX[c];
+        const width = columnX[c + cell.colSpan] - x;
+        return [
+          { cell, x, width, lines: layoutText(cell.spans, size, width - pad * 2, cell.header) },
+        ];
+      });
+      const totalLines = Math.max(1, ...cells.map((cell) => cell.lines.length));
+      const fitsOnePage = totalLines * lineHeight + pad * 2 <= pageTop - marginBottom;
+
+      for (let done = 0; done < totalLines; ) {
+        const roomForLines = Math.floor((top - marginBottom - pad * 2) / lineHeight);
+        if (roomForLines < 1 || (fitsOnePage && roomForLines < totalLines)) {
+          nextPage();
+          continue;
+        }
+        const count = Math.min(roomForLines, totalLines - done);
+        const bottom = top - count * lineHeight - pad * 2;
+        const isPageTop = top === pageTop;
+
+        for (const { cell, x, width, lines } of cells) {
+          if (cell.header && !profile.skipGraphics) {
+            page.drawRectangle({
+              x,
+              y: bottom,
+              width,
+              height: top - bottom,
+              color: rgb(0.945, 0.961, 0.976),
+            });
+          }
+          lines.slice(done, done + count).forEach((line, i) => {
+            drawTextLine(line, x + pad, top - pad - size - i * lineHeight, size, inkColor);
+          });
+        }
+        const drawRule = (x1: number, y1: number, x2: number, y2: number) =>
+          page.drawLine({
+            start: { x: x1, y: y1 },
+            end: { x: x2, y: y2 },
+            thickness: 0.6,
+            color: borderColor,
+          });
+        row.forEach((cell, c) => {
+          const [x1, x2] = [columnX[c], columnX[c + 1]];
+          if (c === 0 || row[c - 1] !== cell) drawRule(x1, top, x1, bottom);
+          if (c === columns - 1) drawRule(x2, top, x2, bottom);
+          if (r === 0 || isPageTop) drawRule(x1, top, x2, top);
+          const continues = done + count < totalLines;
+          if (continues || !cell || grid[r + 1]?.[c] !== cell) drawRule(x1, bottom, x2, bottom);
+        });
+        top = bottom;
+        done += count;
+      }
+    });
+    y = top - 20;
+  };
+
+  const embeddedImages = new Map<string, PDFImage | null>();
+  let missingImages = 0;
+
+  const embedImage = async (src: string): Promise<PDFImage | null> => {
+    // Only pictures stored in the document itself: conversion never goes online.
+    if (!/^data:image\//i.test(src)) return null;
+    try {
+      const blob = await (await fetch(src)).blob();
+      try {
+        if (blob.type === 'image/png') return await pdfDoc.embedPng(await blob.arrayBuffer());
+        if (blob.type === 'image/jpeg') return await pdfDoc.embedJpg(await blob.arrayBuffer());
+      } catch {
+        // Fall through and let the browser decode it instead
+      }
+      const file = new File([blob], 'image', { type: blob.type });
+      const decoded = await imageFileToCompatibleBytes(file, profile);
+      return decoded.type === 'jpg'
+        ? await pdfDoc.embedJpg(decoded.bytes)
+        : await pdfDoc.embedPng(decoded.bytes);
+    } catch {
+      return null;
+    }
+  };
+
+  const drawImageBlock = async (block: DocBlock) => {
+    const src = block.src ?? '';
+    if (!embeddedImages.has(src)) {
+      embeddedImages.set(src, profile.skipGraphics ? null : await embedImage(src));
+    }
+    const image = embeddedImages.get(src);
+    if (!image) {
+      missingImages += 1;
+      drawParagraph([{ text: imagePlaceholder(block), italic: true }], bodyStyle);
+      return;
+    }
+    const pageTop = pageH - marginTop + 8;
+    // Pictures without a stated size are shown at 96 pixels per inch.
+    const wantedWidth = block.width || image.width * 0.75;
+    const width = Math.min(
+      wantedWidth,
+      maxWidth,
+      ((pageTop - marginBottom) * image.width) / image.height
+    );
+    const height = (width * image.height) / image.width;
+    if (y + 8 - height < marginBottom) {
+      page = pdfDoc.addPage(PageSizes.A4);
+      y = pageH - marginTop;
+    }
+    page.drawImage(image, { x: marginX, y: y + 8 - height, width, height });
+    y -= height + 12;
+  };
+
+  interface ParagraphStyle {
+    size: number;
+    lineHeight: number;
+    before: number;
+    after: number;
+    bold?: boolean;
+    color: ReturnType<typeof rgb>;
+  }
+
+  const isUltra = profile.tier === 'ultra';
+  const bodyStyle: ParagraphStyle = {
+    size: profile.tier === 'eco' ? 10.5 : 11,
+    lineHeight: 16.5 * lhScale,
+    before: 0,
+    after: 6,
+    color: inkColor,
+  };
+  const headingStyles: Partial<Record<DocBlock['type'], ParagraphStyle>> = {
+    h1: {
+      size: isUltra ? 21 : 20,
+      lineHeight: 27 * lhScale,
+      before: 6,
+      after: 6,
+      bold: true,
+      color: rgb(0.08, 0.1, 0.14),
+    },
+    h2: {
+      size: isUltra ? 15.5 : 15,
+      lineHeight: 21 * lhScale,
+      before: 5,
+      after: 4,
+      bold: true,
+      color: rgb(0.12, 0.15, 0.2),
+    },
+    h3: {
+      size: 12.5,
+      lineHeight: 18 * lhScale,
+      before: 3,
+      after: 3,
+      bold: true,
+      color: rgb(0.18, 0.22, 0.28),
+    },
+  };
+
+  const drawParagraph = (
+    spans: TextSpan[],
+    style: ParagraphStyle,
+    indent = 0,
+    drawMarker?: () => void
+  ) => {
+    y -= style.before;
+    layoutText(spans, style.size, maxWidth - indent, style.bold).forEach((line, i) => {
+      ensureSpace(style.lineHeight);
+      if (i === 0) drawMarker?.();
+      drawTextLine(line, marginX + indent, y, style.size, style.color);
+      y -= style.lineHeight;
+    });
+    y -= style.after;
+  };
+
+  const drawListItem = (block: DocBlock, spans: TextSpan[]) => {
+    const { size } = bodyStyle;
+    const marker = block.marker ?? '*';
+    const markerX = marginX + 2 + 16 * Math.min(block.level ?? 0, 8);
+    const markerWidth = boldFont.widthOfTextAtSize(cleanText(marker), size);
+    const indent = markerX - marginX + Math.max(12, markerWidth + 5);
+    drawParagraph(spans, { ...bodyStyle, after: 3 }, indent, () =>
+      page.drawText(cleanText(marker), {
+        x: markerX,
+        y,
+        size,
+        font: boldFont,
+        color: profile.skipGraphics ? inkColor : rgb(0.88, 0.11, 0.28),
+      })
+    );
+  };
+
+  const drawCode = (text: string) => {
+    const size = 9.5;
+    const lineHeight = 14 * lhScale;
+    const charsPerLine = Math.floor((maxWidth - 16) / monoFont.widthOfTextAtSize('M', size));
+    for (const rawLine of text.split('\n')) {
+      const chars = [...cleanText(rawLine.replace(/\t/g, '    '))];
+      for (let i = 0; i === 0 || i < chars.length; i += charsPerLine) {
+        ensureSpace(lineHeight);
+        page.drawText(chars.slice(i, i + charsPerLine).join(''), {
+          x: marginX + 8,
+          y,
+          size,
+          font: monoFont,
+          color: rgb(0.15, 0.18, 0.24),
+        });
+        y -= lineHeight;
+      }
+    }
+    y -= 6;
   };
 
   for (let i = 0; i < blocks.length; i++) {
@@ -661,121 +1052,13 @@ async function renderBlocksToPdfBlob(
     if (i % 10 === 0) {
       onProgress?.(Math.round(35 + (i / Math.max(1, blocks.length)) * 55), 'Paginating PDF...');
     }
+    const spans = block.spans ?? [{ text: block.text }];
 
-    if (block.type === 'h1') {
-      const size = profile.tier === 'ultra' ? 21 : 20;
-      const lineHeight = 27 * lhScale;
-      const lines = wrapText(block.text, boldFont, size, maxWidth);
-      y -= 6;
-      for (const line of lines) {
-        ensureSpace(lineHeight);
-        page.drawText(line, {
-          x: marginX,
-          y,
-          size,
-          font: boldFont,
-          color: rgb(0.08, 0.1, 0.14),
-        });
-        y -= lineHeight;
-      }
-      y -= 6;
-    } else if (block.type === 'h2') {
-      const size = profile.tier === 'ultra' ? 15.5 : 15;
-      const lineHeight = 21 * lhScale;
-      const lines = wrapText(block.text, boldFont, size, maxWidth);
-      y -= 5;
-      for (const line of lines) {
-        ensureSpace(lineHeight);
-        page.drawText(line, {
-          x: marginX,
-          y,
-          size,
-          font: boldFont,
-          color: rgb(0.12, 0.15, 0.2),
-        });
-        y -= lineHeight;
-      }
-      y -= 4;
-    } else if (block.type === 'h3') {
-      const size = 12.5;
-      const lineHeight = 18 * lhScale;
-      const lines = wrapText(block.text, boldFont, size, maxWidth);
-      y -= 3;
-      for (const line of lines) {
-        ensureSpace(lineHeight);
-        page.drawText(line, {
-          x: marginX,
-          y,
-          size,
-          font: boldFont,
-          color: rgb(0.18, 0.22, 0.28),
-        });
-        y -= lineHeight;
-      }
-      y -= 3;
-    } else if (block.type === 'li') {
-      const size = profile.tier === 'eco' ? 10.5 : 11;
-      const lineHeight = 16.5 * lhScale;
-      const indent = 14;
-      const lines = wrapText(block.text, regularFont, size, maxWidth - indent);
-      lines.forEach((line, idx) => {
-        ensureSpace(lineHeight);
-        if (idx === 0) {
-          page.drawText('*', {
-            x: marginX + 2,
-            y,
-            size,
-            font: boldFont,
-            color: profile.skipGraphics ? rgb(0.16, 0.2, 0.25) : rgb(0.88, 0.11, 0.28),
-          });
-        }
-        page.drawText(line, {
-          x: marginX + indent,
-          y,
-          size,
-          font: regularFont,
-          color: rgb(0.16, 0.2, 0.25),
-        });
-        y -= lineHeight;
-      });
-      y -= 3;
-    } else if (block.type === 'code') {
-      const size = 9.5;
-      const lineHeight = 14 * lhScale;
-      const codeLines = block.text.split('\n');
-      for (const rawLine of codeLines) {
-        const wrapped = wrapText(rawLine || ' ', monoFont, size, maxWidth - 16);
-        const toDraw = wrapped.length > 0 ? wrapped : [' '];
-        for (const line of toDraw) {
-          ensureSpace(lineHeight);
-          page.drawText(line, {
-            x: marginX + 8,
-            y,
-            size,
-            font: monoFont,
-            color: rgb(0.15, 0.18, 0.24),
-          });
-          y -= lineHeight;
-        }
-      }
-      y -= 6;
-    } else {
-      const size = profile.tier === 'eco' ? 10.5 : 11;
-      const lineHeight = 16.5 * lhScale;
-      const lines = wrapText(block.text, regularFont, size, maxWidth);
-      for (const line of lines) {
-        ensureSpace(lineHeight);
-        page.drawText(line, {
-          x: marginX,
-          y,
-          size,
-          font: regularFont,
-          color: rgb(0.16, 0.2, 0.25),
-        });
-        y -= lineHeight;
-      }
-      y -= 6;
-    }
+    if (block.type === 'table') drawTable(block.rows ?? []);
+    else if (block.type === 'image') await drawImageBlock(block);
+    else if (block.type === 'li') drawListItem(block, spans);
+    else if (block.type === 'code') drawCode(block.text);
+    else drawParagraph(spans, headingStyles[block.type] ?? bodyStyle);
   }
 
   if (profile.tier === 'pro' || profile.tier === 'ultra') {
@@ -799,45 +1082,49 @@ async function renderBlocksToPdfBlob(
   return {
     blob: new Blob([bytes.buffer as ArrayBuffer], { type: 'application/pdf' }),
     pageCount: pdfDoc.getPageCount(),
+    note:
+      missingImages > 0
+        ? `${missingImages} image${missingImages === 1 ? '' : 's'} left out${
+            profile.skipGraphics
+              ? ' (Eco quality skips images).'
+              : ': linked from elsewhere or in a format the browser cannot read.'
+          }`
+        : undefined,
   };
 }
 
 function markdownToBlocks(mdText: string): DocBlock[] {
-  const tokens = marked.lexer(mdText);
-  const blocks: DocBlock[] = [];
+  return htmlToBlocks(marked.parse(mdText, { async: false }));
+}
 
-  for (const token of tokens) {
-    if (token.type === 'heading') {
-      const t = token.depth === 1 ? 'h1' : token.depth === 2 ? 'h2' : 'h3';
-      blocks.push({ type: t, text: token.text });
-    } else if (token.type === 'list') {
-      for (const item of token.items) {
-        blocks.push({ type: 'li', text: item.text.replace(/\n+/g, ' ').trim() });
-      }
-    } else if (token.type === 'code') {
-      blocks.push({ type: 'code', text: token.text });
-    } else if (token.type === 'blockquote') {
-      blocks.push({ type: 'p', text: token.text.trim() });
-    } else if (token.type === 'paragraph') {
-      blocks.push({ type: 'p', text: token.text.replace(/\n+/g, ' ').trim() });
-    } else if (token.type === 'text' && 'text' in token && token.text.trim()) {
-      blocks.push({ type: 'p', text: token.text.trim() });
-    }
-  }
+function unreadableOfficeFile(fileName: string): Error {
+  return new Error(
+    `"${fileName}" could not be opened. It may be password-protected, damaged, or a different file type that was renamed.`
+  );
+}
 
-  if (blocks.length === 0 && mdText.trim()) {
-    for (const para of mdText.split(/\n{2,}/)) {
-      const trimmed = para.trim();
-      if (trimmed) blocks.push({ type: 'p', text: trimmed });
-    }
+/** Word and PowerPoint files are ZIP archives inside; locked, damaged and older files are not. */
+async function openOfficeFile(data: ArrayBuffer, fileName: string): Promise<JSZip> {
+  try {
+    return await JSZip.loadAsync(data);
+  } catch {
+    throw unreadableOfficeFile(fileName);
   }
-  return blocks;
+}
+
+/** Display widths (in points) of a Word document's pictures, in document order. */
+async function readDocxImageWidths(docx: ArrayBuffer): Promise<number[]> {
+  const zip = await JSZip.loadAsync(docx);
+  const xml = (await zip.file('word/document.xml')?.async('string')) ?? '';
+  return [...xml.matchAll(/<wp:(inline|anchor)\b[\s\S]*?<\/wp:\1>/g)]
+    .filter(([drawing]) => drawing.includes('<a:blip'))
+    .map(([drawing]) => emuToPdfPoints(Number(/<wp:extent[^>]*\bcx="(\d+)"/.exec(drawing)?.[1] ?? 0)));
 }
 
 function plainTextToBlocks(txt: string): DocBlock[] {
   const blocks: DocBlock[] = [];
   for (const para of txt.split(/\r?\n\r?\n/)) {
-    const cleaned = para.replace(/\r?\n/g, ' ').trim();
+    const cleaned = para.replace(/\r\n/g, '\n').trim();
     if (cleaned) blocks.push({ type: 'p', text: cleaned });
   }
   return blocks;
@@ -853,45 +1140,119 @@ async function blocksToDocxBlob(
   const lineSpacing = isEco ? 240 : isUltra ? 300 : isProOrUltra ? 276 : undefined;
   const pageMargin = isEco ? 1080 : isUltra ? 1620 : 1440;
 
-  const children = blocks.map((block) => {
+  const toRuns = (spans: TextSpan[], base: { size: number; bold?: boolean; font?: string }) =>
+    spans.flatMap((span) =>
+      span.text.split('\n').map((text, i) => {
+        const run = new TextRun({
+          text,
+          size: base.size,
+          bold: base.bold || span.bold,
+          italics: span.italic,
+          font: span.code ? 'Courier New' : base.font,
+          break: i > 0 ? 1 : undefined,
+          style: span.link ? 'Hyperlink' : undefined,
+        });
+        return span.link ? new ExternalHyperlink({ link: span.link, children: [run] }) : run;
+      })
+    );
+
+  const children = blocks.flatMap((block): (Paragraph | Table)[] => {
+    const spans = block.spans ?? [{ text: block.text }];
     if (block.type === 'h1') {
-      return new Paragraph({
-        heading: isEco ? undefined : HeadingLevel.HEADING_1,
-        spacing: { before: isEco ? 120 : 240, after: isEco ? 60 : 120 },
-        children: [new TextRun({ text: block.text, bold: true, size: isUltra ? 34 : 32 })],
-      });
+      return [
+        new Paragraph({
+          heading: isEco ? undefined : HeadingLevel.HEADING_1,
+          spacing: { before: isEco ? 120 : 240, after: isEco ? 60 : 120 },
+          children: toRuns(spans, { bold: true, size: isUltra ? 34 : 32 }),
+        }),
+      ];
     }
     if (block.type === 'h2') {
-      return new Paragraph({
-        heading: isEco ? undefined : HeadingLevel.HEADING_2,
-        spacing: { before: isEco ? 100 : 200, after: isEco ? 50 : 100 },
-        children: [new TextRun({ text: block.text, bold: true, size: isUltra ? 28 : 26 })],
-      });
+      return [
+        new Paragraph({
+          heading: isEco ? undefined : HeadingLevel.HEADING_2,
+          spacing: { before: isEco ? 100 : 200, after: isEco ? 50 : 100 },
+          children: toRuns(spans, { bold: true, size: isUltra ? 28 : 26 }),
+        }),
+      ];
     }
     if (block.type === 'h3') {
-      return new Paragraph({
-        heading: isEco ? undefined : HeadingLevel.HEADING_3,
-        spacing: { before: isEco ? 80 : 160, after: isEco ? 40 : 80 },
-        children: [new TextRun({ text: block.text, bold: true, size: 22 })],
-      });
+      return [
+        new Paragraph({
+          heading: isEco ? undefined : HeadingLevel.HEADING_3,
+          spacing: { before: isEco ? 80 : 160, after: isEco ? 40 : 80 },
+          children: toRuns(spans, { bold: true, size: 22 }),
+        }),
+      ];
     }
     if (block.type === 'li') {
-      return new Paragraph({
-        bullet: isEco ? undefined : { level: 0 },
-        spacing: { after: isEco ? 40 : 80, ...(lineSpacing ? { line: lineSpacing } : {}) },
-        children: [new TextRun({ text: isEco ? `- ${block.text}` : block.text, size: 22 })],
-      });
+      const level = Math.min(block.level ?? 0, 8);
+      // Numbers are written as text so that they always match the source.
+      const label = block.marker ? `${block.marker}\t` : isEco ? '-\t' : '';
+      return [
+        new Paragraph({
+          bullet: label ? undefined : { level },
+          indent: label ? { left: 720 * (level + 1), hanging: 360 } : undefined,
+          spacing: { after: isEco ? 40 : 80, ...(lineSpacing ? { line: lineSpacing } : {}) },
+          children: toRuns(label ? [{ text: label }, ...spans] : spans, { size: 22 }),
+        }),
+      ];
     }
     if (block.type === 'code') {
-      return new Paragraph({
-        spacing: { before: isEco ? 60 : 100, after: isEco ? 60 : 120 },
-        children: [new TextRun({ text: block.text, font: 'Courier New', size: 20 })],
-      });
+      return [
+        new Paragraph({
+          spacing: { before: isEco ? 60 : 100, after: isEco ? 60 : 120 },
+          children: toRuns(spans, { font: 'Courier New', size: 20 }),
+        }),
+      ];
     }
-    return new Paragraph({
-      spacing: { after: isEco ? 80 : 140, ...(lineSpacing ? { line: lineSpacing } : {}) },
-      children: [new TextRun({ text: block.text, size: 22 })],
-    });
+    if (block.type === 'table') {
+      const rows = block.rows ?? [];
+      const columns = tableToGrid(rows)[0]?.length ?? 1;
+      // A4 width less the margins, in twentieths of a point.
+      const tableWidth = 11906 - pageMargin * 2;
+      const shares = block.columnWidths ?? new Array<number>(columns).fill(1);
+      const totalShare = shares.reduce((sum, share) => sum + share, 0);
+      const widths = shares.map((share) => Math.floor((share / totalShare) * tableWidth));
+      return [
+        new Table({
+          width: { size: 100, type: WidthType.PERCENTAGE },
+          columnWidths: widths,
+          rows: rows.map(
+            (row) =>
+              new TableRow({
+                tableHeader: row.every((cell) => cell.header),
+                children: row.map(
+                  (cell) =>
+                    new DocxTableCell({
+                      columnSpan: cell.colSpan,
+                      rowSpan: cell.rowSpan,
+                      margins: { top: 60, bottom: 60, left: 100, right: 100 },
+                      shading: cell.header && !isEco ? { fill: 'F1F5F9' } : undefined,
+                      children: [
+                        new Paragraph({
+                          // Smaller text in wide tables, so that narrow columns do not split words.
+                          children: toRuns(cell.spans, { size: columns > 6 ? 16 : 22, bold: cell.header }),
+                        }),
+                      ],
+                    })
+                ),
+              })
+          ),
+        }),
+        // Word joins two tables that have no paragraph between them.
+        new Paragraph({}),
+      ];
+    }
+    return [
+      new Paragraph({
+        spacing: { after: isEco ? 80 : 140, ...(lineSpacing ? { line: lineSpacing } : {}) },
+        children: toRuns(
+          block.type === 'image' ? [{ text: imagePlaceholder(block), italic: true }] : spans,
+          { size: 22 }
+        ),
+      }),
+    ];
   });
 
   const doc = new Document({
@@ -1256,7 +1617,7 @@ export async function convertFiles(
   // 2. PDF -> PNG / JPG
   if (sourceFormat === 'pdf' && (targetFormat === 'png' || targetFormat === 'jpg')) {
     let buf: ArrayBuffer | null = await primary.arrayBuffer();
-    const pdfDoc = await loadPdfJsDocument(buf);
+    const pdfDoc = await loadPdfJsDocument(buf, primary.name);
     buf = null;
     const total = pdfDoc.numPages;
     const mime = targetFormat === 'png' ? 'image/png' : 'image/jpeg';
@@ -1269,7 +1630,7 @@ export async function convertFiles(
       if (total === 1) {
         onProgress?.(40, 'Rendering page 1...');
         const page = await pdfDoc.getPage(1);
-        const viewport = page.getViewport({ scale: renderScale });
+        const viewport = page.getViewport({ scale: fitRenderScale(page, renderScale) });
         const canvas = document.createElement('canvas');
         canvas.width = Math.max(1, Math.round(viewport.width));
         canvas.height = Math.max(1, Math.round(viewport.height));
@@ -1302,7 +1663,7 @@ export async function convertFiles(
             `Rendering page ${i} of ${total}...`
           );
           const page = await pdfDoc.getPage(i);
-          const viewport = page.getViewport({ scale: renderScale });
+          const viewport = page.getViewport({ scale: fitRenderScale(page, renderScale) });
           const canvas = document.createElement('canvas');
           canvas.width = Math.max(1, Math.round(viewport.width));
           canvas.height = Math.max(1, Math.round(viewport.height));
@@ -1345,7 +1706,7 @@ export async function convertFiles(
           `Rendering page ${i} of ${total}...`
         );
         const page = await pdfDoc.getPage(i);
-        const viewport = page.getViewport({ scale: renderScale });
+        const viewport = page.getViewport({ scale: fitRenderScale(page, renderScale) });
         const canvas = document.createElement('canvas');
         canvas.width = Math.max(1, Math.round(viewport.width));
         canvas.height = Math.max(1, Math.round(viewport.height));
@@ -1440,10 +1801,15 @@ export async function convertFiles(
       };
     }
 
-    const pagesLines = await extractPdfStructuredPages(primary, onProgress, docProfile);
+    const pagesLines = await extractPdfStructuredPages(
+      primary,
+      onProgress,
+      docProfile,
+      targetFormat === 'docx'
+    );
 
     if (targetFormat === 'txt') {
-      const txt = pagesLines.map((lines) => lines.join('\n')).join('\n\n---\n\n').trim();
+      const txt = pagesLines.map((lines) => pdfLinesToStrings(lines).join('\n')).join('\n\n---\n\n').trim();
       onProgress?.(100, 'Done');
       return {
         blob: new Blob([txt], { type: 'text/plain;charset=utf-8' }),
@@ -1456,8 +1822,8 @@ export async function convertFiles(
 
     if (targetFormat === 'md') {
       const md = docProfile.textFirst
-        ? pagesLines.map((lines) => lines.join('\n')).join('\n\n---\n\n').trim()
-        : pagesLines.map((lines) => linesToMarkdown(lines)).join('\n\n---\n\n').trim();
+        ? pagesLines.map((lines) => pdfLinesToStrings(lines).join('\n')).join('\n\n---\n\n').trim()
+        : pagesLines.map((lines) => linesToMarkdown(pdfLinesToStrings(lines))).join('\n\n---\n\n').trim();
       onProgress?.(100, 'Done');
       return {
         blob: new Blob([md], { type: 'text/markdown;charset=utf-8' }),
@@ -1470,18 +1836,7 @@ export async function convertFiles(
 
     // PDF -> DOCX
     onProgress?.(90, 'Building Word (.docx) document...');
-    const blocks: DocBlock[] = [];
-    if (docProfile.textFirst) {
-      for (const lines of pagesLines) {
-        const pageText = lines.join('\n').trim();
-        if (pageText) blocks.push(...plainTextToBlocks(pageText));
-      }
-    } else {
-      for (const lines of pagesLines) {
-        const md = linesToMarkdown(lines);
-        blocks.push(...markdownToBlocks(md));
-      }
-    }
+    const blocks = pdfLinesToBlocks(pagesLines);
     const docxBlob = await blocksToDocxBlob(blocks, docProfile);
     onProgress?.(100, 'Done');
     return {
@@ -1496,8 +1851,9 @@ export async function convertFiles(
   if (sourceFormat === 'docx') {
     onProgress?.(25, 'Reading Word (.docx) document...');
     let arrayBuffer: ArrayBuffer | null = await primary.arrayBuffer();
+    await openOfficeFile(arrayBuffer, primary.name);
 
-    if (targetFormat === 'txt' || docProfile.textFirst) {
+    if (targetFormat === 'txt' || (docProfile.textFirst && targetFormat === 'html')) {
       const result = await mammoth.extractRawText({ arrayBuffer });
       arrayBuffer = null;
       const txt = result.value.trim();
@@ -1515,11 +1871,10 @@ export async function convertFiles(
         };
       }
 
-      if (targetFormat === 'html') {
-        const bodyHtml = plainTextToBlocks(txt)
-          .map((b) => `<p>${escapeHtmlText(b.text)}</p>`)
-          .join('\n');
-        const ecoHtml = `<!doctype html>
+      const bodyHtml = plainTextToBlocks(txt)
+        .map((b) => `<p>${escapeHtmlText(b.text).replace(/\n/g, '<br />')}</p>`)
+        .join('\n');
+      const ecoHtml = `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8" />
@@ -1531,45 +1886,17 @@ export async function convertFiles(
 ${bodyHtml}
 </body>
 </html>`;
-        onProgress?.(100, 'Done');
-        return {
-          blob: new Blob([ecoHtml], { type: 'text/html;charset=utf-8' }),
-          fileName: `${baseName}.html`,
-          mimeType: 'text/html',
-          previewText: txt.slice(0, 600),
-        };
-      }
-
-      if (targetFormat === 'md') {
-        const md = linesToMarkdown(txt.split(/\r?\n/));
-        onProgress?.(100, 'Done');
-        return {
-          blob: new Blob([md], { type: 'text/markdown;charset=utf-8' }),
-          fileName: `${baseName}.md`,
-          mimeType: 'text/markdown',
-          previewText: md.slice(0, 600),
-        };
-      }
-
-      if (targetFormat === 'pdf') {
-        const ecoBlocks = plainTextToBlocks(txt);
-        const { blob, pageCount } = await renderBlocksToPdfBlob(
-          ecoBlocks,
-          baseName,
-          onProgress,
-          docProfile
-        );
-        onProgress?.(100, 'Done');
-        return {
-          blob,
-          fileName: `${baseName}.pdf`,
-          mimeType: 'application/pdf',
-          pageCount,
-        };
-      }
+      onProgress?.(100, 'Done');
+      return {
+        blob: new Blob([ecoHtml], { type: 'text/html;charset=utf-8' }),
+        fileName: `${baseName}.html`,
+        mimeType: 'text/html',
+        previewText: txt.slice(0, 600),
+      };
     }
 
-    const htmlResult = await mammoth.convertToHtml({ arrayBuffer: arrayBuffer! });
+    const imageWidths = targetFormat === 'pdf' ? await readDocxImageWidths(arrayBuffer) : [];
+    const htmlResult = await mammoth.convertToHtml({ arrayBuffer });
     arrayBuffer = null;
     const bodyHtml = htmlResult.value;
 
@@ -1612,6 +1939,10 @@ ${bodyHtml}
     if (blocks.length === 0) {
       throw new Error('This Word document contains no extractable text.');
     }
+    const images = blocks.filter((block) => block.type === 'image');
+    if (images.length === imageWidths.length) {
+      images.forEach((image, i) => (image.width = imageWidths[i]));
+    }
 
     if (targetFormat === 'md') {
       const md = blocksToMarkdown(blocks);
@@ -1625,7 +1956,7 @@ ${bodyHtml}
     }
 
     if (targetFormat === 'pdf') {
-      const { blob, pageCount } = await renderBlocksToPdfBlob(
+      const { blob, pageCount, note } = await renderBlocksToPdfBlob(
         blocks,
         baseName,
         onProgress,
@@ -1637,6 +1968,7 @@ ${bodyHtml}
         fileName: `${baseName}.pdf`,
         mimeType: 'application/pdf',
         pageCount,
+        note,
       };
     }
   }
@@ -1644,7 +1976,7 @@ ${bodyHtml}
   // 5. TXT / Markdown -> PDF / DOCX / HTML
   if (sourceFormat === 'txt' || sourceFormat === 'md') {
     onProgress?.(20, 'Reading text content...');
-    const rawText = await primary.text();
+    const rawText = await readTextFile(primary);
     if (!rawText.trim()) {
       throw new Error('The uploaded text file is empty.');
     }
@@ -1684,14 +2016,10 @@ ${rendered}
     }
 
     const blocks =
-      sourceFormat === 'md' && !docProfile.textFirst
-        ? markdownToBlocks(rawText)
-        : sourceFormat === 'md'
-          ? markdownToBlocks(rawText)
-          : plainTextToBlocks(rawText);
+      sourceFormat === 'md' ? markdownToBlocks(rawText) : plainTextToBlocks(rawText);
 
     if (targetFormat === 'pdf') {
-      const { blob, pageCount } = await renderBlocksToPdfBlob(
+      const { blob, pageCount, note } = await renderBlocksToPdfBlob(
         blocks,
         baseName,
         onProgress,
@@ -1703,6 +2031,7 @@ ${rendered}
         fileName: `${baseName}.pdf`,
         mimeType: 'application/pdf',
         pageCount,
+        note,
       };
     }
 
@@ -1726,11 +2055,16 @@ ${rendered}
     onProgress?.(20, 'Reading spreadsheet locally...');
     let workbook: XLSX.WorkBook;
     if (sourceFormat === 'csv') {
-      const text = await primary.text();
-      workbook = XLSX.read(text, { type: 'string' });
+      const text = await readTextFile(primary);
+      // raw keeps CSV text as written instead of guessing dates and numbers.
+      workbook = XLSX.read(text, { type: 'string', raw: true });
     } else {
       let rawBuf: ArrayBuffer | null = await primary.arrayBuffer();
-      workbook = XLSX.read(rawBuf, { type: 'array' });
+      try {
+        workbook = readWorkbookForDisplay(rawBuf);
+      } catch {
+        throw unreadableOfficeFile(primary.name);
+      }
       rawBuf = null;
     }
 
@@ -1744,11 +2078,7 @@ ${rendered}
     for (const sheetName of workbook.SheetNames) {
       const sheet = workbook.Sheets[sheetName];
       if (!sheet) continue;
-      const rawRows = XLSX.utils.sheet_to_json<unknown[]>(sheet, {
-        header: 1,
-        defval: '',
-        blankrows: false,
-      });
+      const rawRows = sheetToDisplayedRows(sheet);
 
       const cleanedRows: string[][] = [];
       let maxCols = 0;
@@ -1757,7 +2087,7 @@ ${rendered}
         if (!Array.isArray(rawRow)) continue;
         let lastNonEmpty = -1;
         const strRow = rawRow.map((cell, idx) => {
-          const val = sanitizeWinAnsiText(String(cell ?? '').trim());
+          const val = String(cell ?? '').trim();
           if (val.length > 0) lastNonEmpty = idx;
           return val;
         });
@@ -1793,6 +2123,12 @@ ${rendered}
       compress: docProfile.tier !== 'ultra',
     });
 
+    const unicode = [baseName, ...parsedSheets.flatMap((sheet) => [sheet.name, ...sheet.rows.flat()])].some(
+      needsUnicodePdfFont
+    );
+    const cleanText = unicode ? sanitizeUnicodePdfText : sanitizeWinAnsiText;
+    const fontFamily = unicode ? await addUnicodeFontToJsPdf(doc) : 'helvetica';
+
     const isEco = docProfile.tier === 'eco';
     const isPro = docProfile.tier === 'pro';
     const isUltra = docProfile.tier === 'ultra';
@@ -1810,16 +2146,17 @@ ${rendered}
         `Formatting sheet "${sheet.name}"...`
       );
 
-      doc.setFont('helvetica', 'bold');
+      doc.setFont(fontFamily, 'bold');
       doc.setFontSize(isEco ? 10.5 : isUltra ? 13 : 12);
       doc.setTextColor(15, 23, 42);
       const sheetLabel =
         parsedSheets.length > 1
-          ? `${sanitizeWinAnsiText(baseName)} -- ${sanitizeWinAnsiText(sheet.name)}`
-          : sanitizeWinAnsiText(baseName);
+          ? `${cleanText(baseName)} -- ${cleanText(sheet.name)}`
+          : cleanText(baseName);
       doc.text(sheetLabel, marginH, isEco ? 28 : 34);
 
-      const hasHeader = sheet.rows.length > 1;
+      const rows = sheet.rows.map((row) => row.map(cleanText));
+      const hasHeader = rows.length > 1;
       const baseFontSize = isEco
         ? sheet.maxCols > 8
           ? 6.5
@@ -1838,11 +2175,11 @@ ${rendered}
 
       autoTable(doc, {
         startY: isEco ? 38 : 46,
-        head: hasHeader ? [sheet.rows[0]] : undefined,
-        body: hasHeader ? sheet.rows.slice(1) : sheet.rows,
+        head: hasHeader ? [rows[0]] : undefined,
+        body: hasHeader ? rows.slice(1) : rows,
         theme: isEco ? 'plain' : 'grid',
         styles: {
-          font: 'helvetica',
+          font: fontFamily,
           fontSize: baseFontSize,
           cellPadding: isEco ? 3 : isUltra ? 6 : isPro ? 5.5 : 4.5,
           overflow: 'linebreak',
@@ -1884,7 +2221,7 @@ ${rendered}
         doc.setPage(p);
         const pageWidth = doc.internal.pageSize.getWidth();
         const pageHeight = doc.internal.pageSize.getHeight();
-        doc.setFont('helvetica', 'normal');
+        doc.setFont(fontFamily, 'normal');
         doc.setFontSize(8);
         doc.setTextColor(100, 116, 139);
         doc.text(`Page ${p} of ${totalPages}`, pageWidth / 2, pageHeight - 16, {
@@ -1910,7 +2247,7 @@ ${rendered}
   if (sourceFormat === 'pptx' && targetFormat === 'pdf') {
     onProgress?.(12, 'Unzipping PowerPoint (.pptx)...');
     let rawBuf: ArrayBuffer | null = await primary.arrayBuffer();
-    const zip = await JSZip.loadAsync(rawBuf);
+    const zip = await openOfficeFile(rawBuf, primary.name);
     rawBuf = null;
 
     const parser = new DOMParser();
@@ -1967,6 +2304,38 @@ ${rendered}
       return map;
     };
 
+    interface PptxPart {
+      root: Element | null;
+      rels: Map<string, string>;
+    }
+    const readPart = async (path: string | undefined): Promise<PptxPart> => {
+      if (!path) return { root: null, rels: new Map() };
+      const dir = path.slice(0, path.lastIndexOf('/'));
+      const doc = await readZipXml(path);
+      return {
+        root: doc?.documentElement ?? null,
+        rels: await readRelsMap(`${dir}/_rels/${path.slice(dir.length + 1)}.rels`, dir),
+      };
+    };
+
+    const getRelTarget = (
+      el: Element | null,
+      attr: string,
+      rels: Map<string, string>
+    ): string | undefined => {
+      const id =
+        el?.getAttributeNS(
+          'http://schemas.openxmlformats.org/officeDocument/2006/relationships',
+          attr
+        ) ||
+        el?.getAttribute(`r:${attr}`) ||
+        el?.getAttribute(attr);
+      return id ? rels.get(id) : undefined;
+    };
+
+    const luminanceOf = (c: { r: number; g: number; b: number }) =>
+      0.299 * c.r + 0.587 * c.g + 0.114 * c.b;
+
     // 1. Read slide dimensions and ordered slide paths from ppt/presentation.xml
     const presDoc = await readZipXml('ppt/presentation.xml');
     if (!presDoc) {
@@ -2020,9 +2389,16 @@ ${rendered}
     }
 
     const pdfDoc = await PDFDocument.create();
-    pdfDoc.setTitle(sanitizeWinAnsiText(baseName));
-    const regularFont = await pdfDoc.embedFont(StandardFonts.Helvetica);
-    const boldFont = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
+    pdfDoc.setTitle(baseName);
+    const slideXml = await Promise.all(
+      zip
+        .file(/^ppt\/(slides|slideLayouts|slideMasters|charts|diagrams)\/[^/]+\.xml$/)
+        .map((entry) => entry.async('string'))
+    );
+    const unicode = slideXml.some(needsUnicodePdfFont);
+    const cleanText = unicode ? sanitizeUnicodePdfText : sanitizeWinAnsiText;
+    const regularFont = await embedPdfFont(pdfDoc, 'regular', unicode);
+    const boldFont = await embedPdfFont(pdfDoc, 'bold', unicode);
 
     const wrapBoxText = (
       text: string,
@@ -2030,7 +2406,7 @@ ${rendered}
       size: number,
       availWidth: number
     ): string[] => {
-      const clean = sanitizeWinAnsiText(text);
+      const clean = cleanText(text);
       const words = clean.split(/\s+/).filter(Boolean);
       if (words.length === 0) return [];
       const lines: string[] = [];
@@ -2120,6 +2496,18 @@ ${rendered}
       }
     };
 
+    type SlideMedia = Awaited<ReturnType<typeof embedSlideMedia>>;
+    // A logo on the slide master is embedded once, not once per slide.
+    const mediaCache = new Map<string, Promise<SlideMedia>>();
+    const getSlideMedia = (mediaPath: string): Promise<SlideMedia> => {
+      let media = mediaCache.get(mediaPath);
+      if (!media) {
+        media = embedSlideMedia(mediaPath);
+        mediaCache.set(mediaPath, media);
+      }
+      return media;
+    };
+
     interface SlideBox {
       x: number;
       y: number;
@@ -2127,15 +2515,13 @@ ${rendered}
       h: number;
     }
 
-    const parseXfrm = (
-      spPr: Element | null,
+    const readBox = (
+      xfrm: Element | null,
       offsetX = 0,
       offsetY = 0,
       scaleX = 1,
       scaleY = 1
     ): SlideBox | null => {
-      if (!spPr) return null;
-      const xfrm = getDirectChildByLocal(spPr, 'xfrm') ?? getFirstDescendantByLocal(spPr, 'xfrm');
       if (!xfrm) return null;
       const off = getDirectChildByLocal(xfrm, 'off');
       const ext = getDirectChildByLocal(xfrm, 'ext');
@@ -2147,6 +2533,17 @@ ${rendered}
       if (!Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) return null;
       return { x, y, w, h };
     };
+
+    const parseXfrm = (
+      spPr: Element | null,
+      offsetX = 0,
+      offsetY = 0,
+      scaleX = 1,
+      scaleY = 1
+    ): SlideBox | null =>
+      spPr
+        ? readBox(getFirstDescendantByLocal(spPr, 'xfrm'), offsetX, offsetY, scaleX, scaleY)
+        : null;
 
     const getPlaceholderFallbackBox = (phType: string | null): SlideBox => {
       if (phType === 'ctrTitle') {
@@ -2189,6 +2586,61 @@ ${rendered}
       };
     };
 
+    const getPlaceholder = (node: Element): Element | null => {
+      const nv = getDirectChildByLocal(node, 'nvSpPr') ?? getDirectChildByLocal(node, 'nvPicPr');
+      const nvPr = nv ? getDirectChildByLocal(nv, 'nvPr') : null;
+      return nvPr ? getDirectChildByLocal(nvPr, 'ph') : null;
+    };
+
+    const partCache = new Map<string, Promise<PptxPart>>();
+    const readSharedPart = (path: string | undefined): Promise<PptxPart> => {
+      const key = path ?? '';
+      let part = partCache.get(key);
+      if (!part) {
+        part = readPart(path);
+        partCache.set(key, part);
+      }
+      return part;
+    };
+
+    const getPlaceholderShapes = (part: PptxPart): Element[] =>
+      part.root ? getDescendantsByLocal(part.root, 'sp').filter(getPlaceholder) : [];
+
+    const isTitleType = (type: string | null) => type === 'title' || type === 'ctrTitle';
+
+    // Placeholders usually carry no position of their own: it comes from the layout, then the master.
+    const getInheritedBox = (
+      ph: Element,
+      layoutShapes: Element[],
+      masterShapes: Element[]
+    ): SlideBox => {
+      const type = ph.getAttribute('type');
+      const idx = ph.getAttribute('idx') ?? '0';
+      const typeOf = (sp: Element) => getPlaceholder(sp)!.getAttribute('type');
+      const layoutShape =
+        layoutShapes.find(
+          (sp) =>
+            (getPlaceholder(sp)!.getAttribute('idx') ?? '0') === idx &&
+            isTitleType(typeOf(sp)) === isTitleType(type)
+        ) ??
+        layoutShapes.find(
+          (sp) => typeOf(sp) === type || (isTitleType(type) && isTitleType(typeOf(sp)))
+        );
+
+      const masterType = isTitleType(type)
+        ? 'title'
+        : type === 'ftr' || type === 'sldNum' || type === 'dt'
+          ? type
+          : 'body';
+      const masterShape = masterShapes.find((sp) => typeOf(sp) === masterType);
+
+      return (
+        parseXfrm(layoutShape ? getDirectChildByLocal(layoutShape, 'spPr') : null) ??
+        parseXfrm(masterShape ? getDirectChildByLocal(masterShape, 'spPr') : null) ??
+        getPlaceholderFallbackBox(type)
+      );
+    };
+
     interface ExtractedPara {
       text: string;
       fontSize: number;
@@ -2202,7 +2654,7 @@ ${rendered}
     const extractParagraphs = (
       txBody: Element,
       phType: string | null,
-      defaultDarkBg: boolean
+      slideNumber: number
     ): ExtractedPara[] => {
       const defaultSize =
         phType === 'ctrTitle'
@@ -2263,7 +2715,9 @@ ${rendered}
               hasRunProps = true;
             }
             const tEl = getDirectChildByLocal(child, 't');
-            if (tEl?.textContent) {
+            if (child.getAttribute('type') === 'slidenum') {
+              textBuffer += slideNumber;
+            } else if (tEl?.textContent) {
               textBuffer += tEl.textContent;
             }
           } else if (child.localName === 'br') {
@@ -2273,10 +2727,6 @@ ${rendered}
 
         const cleaned = textBuffer.replace(/\r/g, '').trim();
         if (!cleaned) continue;
-
-        if (!textColor && defaultDarkBg) {
-          textColor = { r: 0.96, g: 0.97, b: 0.99 };
-        }
 
         paras.push({
           text: cleaned,
@@ -2292,6 +2742,94 @@ ${rendered}
       return paras;
     };
 
+    const joinTexts = (el: Element | null, localName: string) =>
+      el
+        ? getDescendantsByLocal(el, localName)
+            .map((t) => t.textContent ?? '')
+            .join('')
+            .trim()
+        : '';
+
+    /** Reads the values a chart stores for one series or its categories, as the chart displays them. */
+    const readChartPoints = (el: Element | null): Map<number, string> => {
+      const points = new Map<number, string>();
+      if (!el) return points;
+      const format = getFirstDescendantByLocal(el, 'formatCode')?.textContent;
+      const levels = getDescendantsByLocal(el, 'lvl').reverse(); // outermost category first
+      for (const level of levels.length > 0 ? levels : [el]) {
+        for (const pt of getDescendantsByLocal(level, 'pt')) {
+          const idx = Number(pt.getAttribute('idx'));
+          let text = getFirstDescendantByLocal(pt, 'v')?.textContent ?? '';
+          if (format && text.trim() && Number.isFinite(Number(text))) {
+            text = XLSX.utils.format_cell({ t: 'n', v: Number(text), z: format });
+          }
+          const outer = points.get(idx);
+          points.set(idx, outer ? `${outer} / ${text}` : text);
+        }
+      }
+      return points;
+    };
+
+    /** Turns a chart into table rows: an optional title row, a header row, then one row per point. */
+    const chartToRows = (root: Element): { rows: string[][]; headerRows: number } => {
+      const chart = getDirectChildByLocal(root, 'chart');
+      const titleOf = (el: Element | null) => {
+        const title = el ? getDirectChildByLocal(el, 'title') : null;
+        return joinTexts(title, 't') || joinTexts(title, 'v');
+      };
+      const plotArea = chart ? getDirectChildByLocal(chart, 'plotArea') : null;
+      const axisTitles = Array.from(plotArea?.children ?? [])
+        .filter((el) => el.localName.endsWith('Ax'))
+        .map(titleOf)
+        .filter(Boolean)
+        .join(' / ');
+
+      // Only series on the chart itself: the file also lists ones the author filtered out.
+      const serEls = Array.from(plotArea?.children ?? []).flatMap((el) =>
+        getDirectChildrenByLocal(el, 'ser')
+      );
+      const series = serEls.map((ser) => {
+        const tx = getDirectChildByLocal(ser, 'tx');
+        return {
+          name: (tx && getFirstDescendantByLocal(tx, 'v')?.textContent) || '',
+          labels: readChartPoints(
+            getDirectChildByLocal(ser, 'cat') ?? getDirectChildByLocal(ser, 'xVal')
+          ),
+          values: readChartPoints(
+            getDirectChildByLocal(ser, 'val') ?? getDirectChildByLocal(ser, 'yVal')
+          ),
+        };
+      });
+
+      const isScatter = serEls.some((ser) => getDirectChildByLocal(ser, 'xVal'));
+      let points: string[][];
+      if (isScatter) {
+        points = series.flatMap(({ name, labels, values }) =>
+          [...values].map(([idx, y]) => [name, labels.get(idx) ?? '', y])
+        );
+      } else {
+        const labels = series.find((ser) => ser.labels.size > 0)?.labels;
+        const indexes = new Set(series.flatMap((ser) => [...(labels ?? []), ...ser.values].map(([i]) => i)));
+        points = [...indexes]
+          .sort((a, b) => a - b)
+          .map((idx) => [labels?.get(idx) ?? '', ...series.map((ser) => ser.values.get(idx) ?? '')]);
+      }
+
+      const rows: string[][] = [];
+      const title = titleOf(chart);
+      if (title) rows.push([title]);
+      if (points.length > 0) {
+        rows.push([axisTitles, ...(isScatter ? ['X', 'Y'] : series.map((ser) => ser.name))]);
+      }
+      const headerRows = rows.length;
+      // shortcut: at most 40 points stay legible on one slide, draw a real chart if people need them all
+      const step = Math.ceil(points.length / 40);
+      rows.push(...points.filter((_, i) => i % step === 0));
+      if (step > 1) rows.push([`Showing 1 in every ${step} of ${points.length} points`]);
+      return { rows, headerRows };
+    };
+
+    const firstSlideNumber = Number(presDoc.documentElement.getAttribute('firstSlideNum') || 1);
     const previewSnippets: string[] = [];
 
     for (let sIdx = 0; sIdx < orderedSlidePaths.length; sIdx++) {
@@ -2301,19 +2839,24 @@ ${rendered}
         `Rendering slide ${sIdx + 1} of ${orderedSlidePaths.length}...`
       );
 
-      const slideDoc = await readZipXml(slidePath);
+      const { root: slideRoot, rels: slideRels } = await readPart(slidePath);
       const page = pdfDoc.addPage([slideWidthPt, slideHeightPt]);
 
-      if (!slideDoc) continue;
+      if (!slideRoot) continue;
 
-      const slideFileName = slidePath.split('/').pop() ?? '';
-      const slideRelsPath = `ppt/slides/_rels/${slideFileName}.rels`;
-      const slideRels = await readRelsMap(slideRelsPath, 'ppt/slides');
+      const layout = await readSharedPart(
+        [...slideRels.values()].find((p) => p.includes('/slideLayouts/'))
+      );
+      const master = await readSharedPart(
+        [...layout.rels.values()].find((p) => p.includes('/slideMasters/'))
+      );
+      const layoutShapes = getPlaceholderShapes(layout);
+      const masterShapes = getPlaceholderShapes(master);
 
       // Slide background fill (if solid hex color present, skipped in Eco tier)
-      let darkBg = false;
+      let bgLuminance = 1;
       if (!docProfile.skipGraphics) {
-        const cSld = getFirstDescendantByLocal(slideDoc.documentElement, 'cSld');
+        const cSld = getFirstDescendantByLocal(slideRoot, 'cSld');
         const bgEl = cSld ? getDirectChildByLocal(cSld, 'bg') : null;
         const bgPr = bgEl ? getDirectChildByLocal(bgEl, 'bgPr') : null;
         const bgFill = bgPr ? getDirectChildByLocal(bgPr, 'solidFill') : null;
@@ -2328,8 +2871,7 @@ ${rendered}
             height: slideHeightPt,
             color: rgb(bgRgb.r, bgRgb.g, bgRgb.b),
           });
-          const luminance = 0.299 * bgRgb.r + 0.587 * bgRgb.g + 0.114 * bgRgb.b;
-          darkBg = luminance < 0.45;
+          bgLuminance = luminanceOf(bgRgb);
         } else {
           page.drawRectangle({
             x: 0,
@@ -2349,16 +2891,240 @@ ${rendered}
         });
       }
 
-      const spTree = getFirstDescendantByLocal(slideDoc.documentElement, 'spTree');
+      const spTree = getFirstDescendantByLocal(slideRoot, 'spTree');
       if (!spTree) continue;
+
+      let onTemplate = true;
+      // What lies under the text: fills with their brightness, pictures with null.
+      const painted: { box: SlideBox; luminance: number | null }[] = [];
+
+      const pickTextColor = (color: ExtractedPara['color'], box: SlideBox) => {
+        const x = box.x + box.w / 2;
+        const y = box.y + Math.min(box.h / 2, 14);
+        const under = painted.findLast(
+          ({ box: b }) => x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h
+        );
+        const luminance = under ? under.luminance : bgLuminance;
+        const dark = rgb(0.08, 0.1, 0.14);
+        // Theme fills are not drawn, so text made for them could be invisible on what is there instead.
+        const minContrast = docProfile.skipGraphics ? 0.28 : 0.15;
+        if (color && (luminance === null || Math.abs(luminanceOf(color) - luminance) >= minContrast)) {
+          return rgb(color.r, color.g, color.b);
+        }
+        return luminance !== null && luminance < 0.45 ? rgb(0.96, 0.97, 0.99) : dark;
+      };
+
+      const drawPicture = async (
+        blipFill: Element | null,
+        box: SlideBox | null,
+        rels: Map<string, string>
+      ): Promise<void> => {
+        if (docProfile.skipGraphics || !blipFill || !box) return;
+        // shortcut: full-slide theme artwork is skipped, draw it once theme text colours are supported
+        if (onTemplate && box.w * box.h > (slideWidthPt * slideHeightPt) / 2) return;
+        const mediaPath = getRelTarget(getDirectChildByLocal(blipFill, 'blip'), 'embed', rels);
+        const embedded = mediaPath ? await getSlideMedia(mediaPath) : null;
+        if (!embedded) return;
+        page.drawImage(embedded, {
+          x: box.x,
+          y: slideHeightPt - (box.y + box.h),
+          width: box.w,
+          height: box.h,
+        });
+        painted.push({ box, luminance: null });
+      };
+
+      const drawParagraphs = (paras: ExtractedPara[], box: SlideBox) => {
+        if (paras.length === 0) return;
+
+        if (!onTemplate && previewSnippets.length < 8) {
+          previewSnippets.push(
+            `[Slide ${sIdx + 1}] ${paras.map((p) => p.text).join(' / ').slice(0, 120)}`
+          );
+        }
+
+        // Compute layout scale factor if text overflows box height
+        const padX = 6;
+        const padY = 6;
+        let minFontSize = 7;
+        const measureTotalHeight = (fontScale: number) => {
+          let totalH = 0;
+          for (const para of paras) {
+            const size = Math.max(minFontSize, para.fontSize * fontScale);
+            const lineH = size * 1.32;
+            const indent = para.level * 14 + (para.bullet ? 12 : 0);
+            const font = para.bold ? boldFont : regularFont;
+            const availW = Math.max(24, box.w - padX * 2 - indent);
+            const subLines = para.text.split('\n');
+            for (const sub of subLines) {
+              const wrapped = wrapBoxText(sub, font, size, availW);
+              totalH += Math.max(1, wrapped.length) * lineH;
+            }
+            totalH += size * 0.25;
+          }
+          return totalH;
+        };
+
+        const availBoxH = Math.max(20, box.h - padY * 2);
+        let fontScale = 1;
+        const neededH = measureTotalHeight(1);
+        if (neededH > availBoxH) {
+          fontScale = Math.max(0.55, availBoxH / neededH);
+        }
+        // Text may spill out of its box, as in PowerPoint, but must never run off the slide.
+        const roomToSlideEdge = Math.max(availBoxH, slideHeightPt - box.y - padY * 2);
+        while (minFontSize > 1 && measureTotalHeight(fontScale) > roomToSlideEdge) {
+          fontScale *= 0.9;
+          minFontSize *= 0.9;
+        }
+
+        let cursorY = slideHeightPt - box.y - padY;
+
+        for (const para of paras) {
+          const size = Math.max(minFontSize, para.fontSize * fontScale);
+          const lineH = size * 1.32;
+          const indent = para.level * 14 + (para.bullet ? 12 : 0);
+          const font = para.bold ? boldFont : regularFont;
+          const availW = Math.max(24, box.w - padX * 2 - indent);
+          const drawColor = pickTextColor(para.color, box);
+
+          const subLines = para.text.split('\n');
+          let drawnBullet = false;
+
+          for (const sub of subLines) {
+            const wrapped = wrapBoxText(sub, font, size, availW);
+            for (const line of wrapped) {
+              const drawY = cursorY - size;
+              let drawX = box.x + padX + indent;
+
+              if (para.align === 'ctr') {
+                const textW = font.widthOfTextAtSize(line, size);
+                drawX = box.x + Math.max(padX, (box.w - textW) / 2);
+              } else if (para.align === 'r') {
+                const textW = font.widthOfTextAtSize(line, size);
+                drawX = box.x + Math.max(padX, box.w - padX - textW);
+              }
+
+              if (para.bullet && !drawnBullet && para.align === 'l') {
+                page.drawCircle({
+                  x: box.x + padX + para.level * 14 + 4,
+                  y: drawY + size * 0.34,
+                  size: Math.max(1.5, size * 0.14),
+                  color: drawColor,
+                });
+                drawnBullet = true;
+              }
+
+              page.drawText(line, {
+                x: drawX,
+                y: drawY,
+                size,
+                font,
+                color: drawColor,
+              });
+              cursorY -= lineH;
+            }
+          }
+          cursorY -= size * 0.25;
+        }
+      };
+
+      const drawTable = (rows: string[][], box: SlideBox, headerRows = 1) => {
+        if (rows.length === 0) return;
+        const cellTexts = rows.map((row) => row.map(cleanText));
+        const colW = box.w / Math.max(1, ...rows.map((row) => row.length));
+        // A row with a single cell, such as a chart title, spans the table.
+        const cellW = (row: string[]) => (row.length === 1 ? box.w : colW);
+        const minRowH = box.h / rows.length;
+
+        // Rows grow to hold their text; the font shrinks only if the table would leave the slide.
+        let cellFontSize = 9.5;
+        const measureRowHeights = () =>
+          cellTexts.map((row, r) =>
+            row.reduce((height, text) => {
+              const font = r < headerRows ? boldFont : regularFont;
+              const lineCount = wrapBoxText(text, font, cellFontSize, cellW(row) - 8).length;
+              return Math.max(height, (lineCount * 1.26 + 0.63) * cellFontSize);
+            }, minRowH)
+          );
+        const roomForTable = Math.max(box.h, slideHeightPt - box.y);
+        let rowHeights = measureRowHeights();
+        while (cellFontSize > 1 && rowHeights.reduce((a, b) => a + b, 0) > roomForTable) {
+          cellFontSize *= 0.9;
+          rowHeights = measureRowHeights();
+        }
+
+        let cellTopY = box.y;
+        for (let rIdx = 0; rIdx < rows.length; rIdx++) {
+          const cellBottomPdfY = slideHeightPt - (cellTopY + rowHeights[rIdx]);
+          const width = cellW(cellTexts[rIdx]);
+          for (let cIdx = 0; cIdx < cellTexts[rIdx].length; cIdx++) {
+            const cellX = box.x + cIdx * width;
+            page.drawRectangle({
+              x: cellX,
+              y: cellBottomPdfY,
+              width,
+              height: rowHeights[rIdx],
+              borderColor: docProfile.skipGraphics
+                ? rgb(0.84, 0.87, 0.91)
+                : rgb(0.75, 0.8, 0.86),
+              borderWidth:
+                docProfile.tier === 'ultra'
+                  ? 0.9
+                  : docProfile.tier === 'pro'
+                    ? 0.75
+                    : docProfile.tier === 'eco'
+                      ? 0.35
+                      : 0.6,
+              color: docProfile.skipGraphics
+                ? rgb(1, 1, 1)
+                : rIdx < headerRows
+                  ? rgb(0.93, 0.95, 0.98)
+                  : rgb(1, 1, 1),
+            });
+            const cellText = cellTexts[rIdx][cIdx];
+            if (cellText) {
+              const font = rIdx < headerRows ? boldFont : regularFont;
+              const lines = wrapBoxText(cellText, font, cellFontSize, width - 8);
+              let ty = slideHeightPt - cellTopY - cellFontSize * 1.26;
+              for (const l of lines) {
+                page.drawText(l, {
+                  x: cellX + 4,
+                  y: ty,
+                  size: cellFontSize,
+                  font,
+                  color: rgb(0.08, 0.1, 0.14),
+                });
+                ty -= cellFontSize * 1.26;
+              }
+            }
+          }
+          cellTopY += rowHeights[rIdx];
+        }
+      };
 
       const renderNode = async (
         node: Element,
         offsetX: number,
         offsetY: number,
         scaleX: number,
-        scaleY: number
+        scaleY: number,
+        rels: Map<string, string>
       ): Promise<void> => {
+        const nvProps = node.children[0] ? getDirectChildByLocal(node.children[0], 'cNvPr') : null;
+        if (nvProps?.getAttribute('hidden') === '1') return;
+
+        if (node.localName === 'AlternateContent') {
+          // The fallback of newer objects is a picture of them, which the text-only tier leaves out.
+          const branches = ['Fallback', 'Choice'].map((name) => getDirectChildByLocal(node, name));
+          if (docProfile.skipGraphics) branches.reverse();
+          const branch = branches.find((el) => el && el.children.length > 0);
+          for (const child of Array.from(branch?.children ?? [])) {
+            await renderNode(child, offsetX, offsetY, scaleX, scaleY, rels);
+          }
+          return;
+        }
+
         if (node.localName === 'grpSp') {
           const grpPr = getDirectChildByLocal(node, 'grpSpPr');
           const grpXfrm = grpPr ? getDirectChildByLocal(grpPr, 'xfrm') : null;
@@ -2391,49 +3157,29 @@ ${rendered}
           }
 
           for (let i = 0; i < node.children.length; i++) {
-            await renderNode(node.children[i], nextOffX, nextOffY, nextScaleX, nextScaleY);
+            await renderNode(node.children[i], nextOffX, nextOffY, nextScaleX, nextScaleY, rels);
           }
           return;
         }
 
         if (node.localName === 'pic') {
-          if (docProfile.skipGraphics) return;
           const spPr = getDirectChildByLocal(node, 'spPr');
-          const box = parseXfrm(spPr, offsetX, offsetY, scaleX, scaleY);
-          const blipFill = getDirectChildByLocal(node, 'blipFill');
-          const blip = blipFill ? getDirectChildByLocal(blipFill, 'blip') : null;
-          const rId =
-            blip?.getAttributeNS(
-              'http://schemas.openxmlformats.org/officeDocument/2006/relationships',
-              'embed'
-            ) ||
-            blip?.getAttribute('r:embed') ||
-            blip?.getAttribute('embed');
-          if (box && rId && slideRels.has(rId)) {
-            const mediaPath = slideRels.get(rId)!;
-            const embedded = await embedSlideMedia(mediaPath);
-            if (embedded) {
-              page.drawImage(embedded, {
-                x: box.x,
-                y: slideHeightPt - (box.y + box.h),
-                width: box.w,
-                height: box.h,
-              });
-            }
-          }
+          const phEl = getPlaceholder(node);
+          const box =
+            parseXfrm(spPr, offsetX, offsetY, scaleX, scaleY) ??
+            (phEl ? getInheritedBox(phEl, layoutShapes, masterShapes) : null);
+          await drawPicture(getDirectChildByLocal(node, 'blipFill'), box, rels);
           return;
         }
 
         if (node.localName === 'sp') {
           const spPr = getDirectChildByLocal(node, 'spPr');
-          const nvSpPr = getDirectChildByLocal(node, 'nvSpPr');
-          const nvPr = nvSpPr ? getDirectChildByLocal(nvSpPr, 'nvPr') : null;
-          const phEl = nvPr ? getDirectChildByLocal(nvPr, 'ph') : null;
+          const phEl = getPlaceholder(node);
           const phType = phEl?.getAttribute('type') ?? null;
 
           const box =
             parseXfrm(spPr, offsetX, offsetY, scaleX, scaleY) ??
-            (phType ? getPlaceholderFallbackBox(phType) : null);
+            (phEl ? getInheritedBox(phEl, layoutShapes, masterShapes) : null);
           if (!box) return;
 
           // Optional shape background fill (skipped in Eco tier)
@@ -2449,190 +3195,105 @@ ${rendered}
                 height: box.h,
                 color: rgb(shapeRgb.r, shapeRgb.g, shapeRgb.b),
               });
+              painted.push({ box, luminance: luminanceOf(shapeRgb) });
             }
+            // shortcut: the picture fills the shape's frame, clip it if cropped shapes look wrong
+            await drawPicture(getDirectChildByLocal(spPr, 'blipFill'), box, rels);
           }
 
           const txBody = getDirectChildByLocal(node, 'txBody');
           if (!txBody) return;
 
-          const paras = extractParagraphs(txBody, phType, darkBg);
-          if (paras.length === 0) return;
-
-          if (previewSnippets.length < 8) {
-            previewSnippets.push(
-              `[Slide ${sIdx + 1}] ${paras.map((p) => p.text).join(' / ').slice(0, 120)}`
-            );
-          }
-
-          // Compute layout scale factor if text overflows box height
-          const padX = 6;
-          const padY = 6;
-          const measureTotalHeight = (fontScale: number) => {
-            let totalH = 0;
-            for (const para of paras) {
-              const size = Math.max(7, para.fontSize * fontScale);
-              const lineH = size * 1.32;
-              const indent = para.level * 14 + (para.bullet ? 12 : 0);
-              const font = para.bold ? boldFont : regularFont;
-              const availW = Math.max(24, box.w - padX * 2 - indent);
-              const subLines = para.text.split('\n');
-              for (const sub of subLines) {
-                const wrapped = wrapBoxText(sub, font, size, availW);
-                totalH += Math.max(1, wrapped.length) * lineH;
-              }
-              totalH += size * 0.25;
-            }
-            return totalH;
-          };
-
-          const availBoxH = Math.max(20, box.h - padY * 2);
-          let fontScale = 1;
-          const neededH = measureTotalHeight(1);
-          if (neededH > availBoxH) {
-            fontScale = Math.max(0.55, availBoxH / neededH);
-          }
-
-          let cursorY = slideHeightPt - box.y - padY;
-          const minY = slideHeightPt - (box.y + box.h) + 2;
-
-          for (const para of paras) {
-            const size = Math.max(7, para.fontSize * fontScale);
-            const lineH = size * 1.32;
-            const indent = para.level * 14 + (para.bullet ? 12 : 0);
-            const font = para.bold ? boldFont : regularFont;
-            const availW = Math.max(24, box.w - padX * 2 - indent);
-            const isLightParaColor =
-              para.color !== null &&
-              0.299 * para.color.r + 0.587 * para.color.g + 0.114 * para.color.b > 0.72;
-            const drawColor =
-              para.color && !(docProfile.skipGraphics && isLightParaColor)
-                ? rgb(para.color.r, para.color.g, para.color.b)
-                : rgb(0.08, 0.1, 0.14);
-
-            const subLines = para.text.split('\n');
-            let drawnBullet = false;
-
-            for (const sub of subLines) {
-              const wrapped = wrapBoxText(sub, font, size, availW);
-              for (const line of wrapped) {
-                if (cursorY - size < minY) break;
-                const drawY = cursorY - size;
-                let drawX = box.x + padX + indent;
-
-                if (para.align === 'ctr') {
-                  const textW = font.widthOfTextAtSize(line, size);
-                  drawX = box.x + Math.max(padX, (box.w - textW) / 2);
-                } else if (para.align === 'r') {
-                  const textW = font.widthOfTextAtSize(line, size);
-                  drawX = box.x + Math.max(padX, box.w - padX - textW);
-                }
-
-                if (para.bullet && !drawnBullet && para.align === 'l') {
-                  page.drawCircle({
-                    x: box.x + padX + para.level * 14 + 4,
-                    y: drawY + size * 0.34,
-                    size: Math.max(1.5, size * 0.14),
-                    color: drawColor,
-                  });
-                  drawnBullet = true;
-                }
-
-                page.drawText(line, {
-                  x: drawX,
-                  y: drawY,
-                  size,
-                  font,
-                  color: drawColor,
-                });
-                cursorY -= lineH;
-              }
-            }
-            cursorY -= size * 0.25;
-          }
+          drawParagraphs(
+            extractParagraphs(txBody, phType, firstSlideNumber + sIdx),
+            // SmartArt shapes keep a separate frame for their text
+            readBox(getDirectChildByLocal(node, 'txXfrm'), offsetX, offsetY, scaleX, scaleY) ?? box
+          );
           return;
         }
 
         if (node.localName === 'graphicFrame') {
-          const xfrm = getFirstDescendantByLocal(node, 'xfrm');
-          const off = xfrm ? getDirectChildByLocal(xfrm, 'off') : null;
-          const ext = xfrm ? getDirectChildByLocal(xfrm, 'ext') : null;
-          const tbl = getFirstDescendantByLocal(node, 'tbl');
-          if (!tbl || !off || !ext) return;
-
-          const box: SlideBox = {
-            x: emuToPdfPoints(Number(off.getAttribute('x') ?? 0)) * scaleX + offsetX,
-            y: emuToPdfPoints(Number(off.getAttribute('y') ?? 0)) * scaleY + offsetY,
-            w: emuToPdfPoints(Number(ext.getAttribute('cx') ?? 0)) * scaleX,
-            h: emuToPdfPoints(Number(ext.getAttribute('cy') ?? 0)) * scaleY,
-          };
-          if (box.w <= 0 || box.h <= 0) return;
-
-          const trEls = getDirectChildrenByLocal(tbl, 'tr');
-          if (trEls.length === 0) return;
-          const numCols = Math.max(
-            1,
-            ...trEls.map((tr) => getDirectChildrenByLocal(tr, 'tc').length)
+          const box = readBox(
+            getFirstDescendantByLocal(node, 'xfrm'),
+            offsetX,
+            offsetY,
+            scaleX,
+            scaleY
           );
-          const colW = box.w / numCols;
-          const rowH = Math.max(16, box.h / trEls.length);
+          if (!box) return;
 
-          for (let rIdx = 0; rIdx < trEls.length; rIdx++) {
-            const tcEls = getDirectChildrenByLocal(trEls[rIdx], 'tc');
-            const cellTopY = box.y + rIdx * rowH;
-            const cellBottomPdfY = slideHeightPt - (cellTopY + rowH);
-            for (let cIdx = 0; cIdx < tcEls.length; cIdx++) {
-              const cellX = box.x + cIdx * colW;
-              page.drawRectangle({
-                x: cellX,
-                y: cellBottomPdfY,
-                width: colW,
-                height: rowH,
-                borderColor: docProfile.skipGraphics
-                  ? rgb(0.84, 0.87, 0.91)
-                  : rgb(0.75, 0.8, 0.86),
-                borderWidth:
-                  docProfile.tier === 'ultra'
-                    ? 0.9
-                    : docProfile.tier === 'pro'
-                      ? 0.75
-                      : docProfile.tier === 'eco'
-                        ? 0.35
-                        : 0.6,
-                color: docProfile.skipGraphics
-                  ? rgb(1, 1, 1)
-                  : rIdx === 0
-                    ? rgb(0.93, 0.95, 0.98)
-                    : rgb(1, 1, 1),
-              });
-              const cellText = sanitizeWinAnsiText(
-                getDescendantsByLocal(tcEls[cIdx], 't')
-                  .map((t) => t.textContent ?? '')
-                  .join(' ')
-                  .replace(/\s+/g, ' ')
-                  .trim()
-              );
-              if (cellText) {
-                const font = rIdx === 0 ? boldFont : regularFont;
-                const lines = wrapBoxText(cellText, font, 9.5, colW - 8);
-                let ty = slideHeightPt - cellTopY - 12;
-                for (const l of lines.slice(0, Math.max(1, Math.floor((rowH - 4) / 12)))) {
-                  page.drawText(l, {
-                    x: cellX + 4,
-                    y: ty,
-                    size: 9.5,
-                    font,
-                    color: rgb(0.08, 0.1, 0.14),
-                  });
-                  ty -= 12;
-                }
-              }
-            }
+          const tbl = getFirstDescendantByLocal(node, 'tbl');
+          if (tbl) {
+            drawTable(
+              getDirectChildrenByLocal(tbl, 'tr').map((tr) =>
+                getDirectChildrenByLocal(tr, 'tc').map((tc) =>
+                  getDescendantsByLocal(tc, 't')
+                    .map((t) => t.textContent ?? '')
+                    .join(' ')
+                    .replace(/\s+/g, ' ')
+                    .trim()
+                )
+              ),
+              box
+            );
+            return;
           }
+
+          const chartEl = getFirstDescendantByLocal(node, 'chart');
+          if (chartEl) {
+            const { root } = await readPart(getRelTarget(chartEl, 'id', rels));
+            if (!root) return;
+            const { rows, headerRows } = chartToRows(root);
+            drawTable(rows, box, headerRows);
+            return;
+          }
+
+          const smartArt = getFirstDescendantByLocal(node, 'relIds');
+          if (smartArt) {
+            const { root: data } = await readPart(getRelTarget(smartArt, 'dm', rels));
+            if (!data) return;
+            const drawingId = getFirstDescendantByLocal(data, 'dataModelExt')?.getAttribute('relId');
+            const drawing = await readPart(drawingId ? rels.get(drawingId) : undefined);
+            const shapes = drawing.root ? getFirstDescendantByLocal(drawing.root, 'spTree') : null;
+            if (shapes && getFirstDescendantByLocal(shapes, 'sp')) {
+              for (const shape of Array.from(shapes.children)) {
+                await renderNode(shape, box.x, box.y, scaleX, scaleY, drawing.rels);
+              }
+              return;
+            }
+            // Files not saved by PowerPoint can lack the drawing: list the text instead.
+            drawParagraphs(
+              getDescendantsByLocal(data, 'pt').flatMap((pt) => {
+                const t = getDirectChildByLocal(pt, 't');
+                return t && ['node', 'asst'].includes(pt.getAttribute('type') || 'node')
+                  ? extractParagraphs(t, null, firstSlideNumber + sIdx)
+                  : [];
+              }),
+              box
+            );
+            return;
+          }
+
+          // Embedded objects, such as an Excel sheet, carry a preview picture.
+          const preview = getFirstDescendantByLocal(node, 'pic');
+          if (preview) await renderNode(preview, offsetX, offsetY, scaleX, scaleY, rels);
         }
       };
 
+      // Shapes that belong to the slide master and layout sit behind the slide's own.
+      const showsMaster = (root: Element | null) => root?.getAttribute('showMasterSp') !== '0';
+      const templates = [showsMaster(layout.root) ? master : null, layout];
+      for (const part of showsMaster(slideRoot) ? templates : []) {
+        const tree = part?.root ? getFirstDescendantByLocal(part.root, 'spTree') : null;
+        for (const shape of Array.from(tree?.children ?? [])) {
+          // Their placeholders only hold prompts such as "Click to add title".
+          if (!getPlaceholder(shape)) await renderNode(shape, 0, 0, 1, 1, part!.rels);
+        }
+      }
+      onTemplate = false;
+
       for (let c = 0; c < spTree.children.length; c++) {
-        await renderNode(spTree.children[c], 0, 0, 1, 1);
+        await renderNode(spTree.children[c], 0, 0, 1, 1, slideRels);
       }
       await yieldToMain();
     }

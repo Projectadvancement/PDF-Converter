@@ -1,0 +1,108 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
+import * as XLSX from 'xlsx';
+import {
+  getShortDateFormat,
+  readWorkbookForDisplay,
+  sheetToDisplayedRows,
+} from './spreadsheetCells';
+
+// pdfEngine needs two things only Vite and the browser provide: "?url" imports and DOMMatrix.
+registerHooks({
+  resolve: (specifier, context, nextResolve) =>
+    specifier.endsWith('?url')
+      ? { url: 'data:text/javascript,export default ""', shortCircuit: true }
+      : nextResolve(specifier, context),
+});
+(globalThis as { DOMMatrix?: unknown }).DOMMatrix ??= class {};
+const { convertFiles } = await import('./pdfEngine');
+const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs');
+
+const SERIAL = 46086; // 5 March 2026
+
+const CELLS: [value: number, format: string, shown: string][] = [
+  [SERIAL, 'yyyy-mm-dd', '2026-03-05'],
+  [SERIAL, 'dd/mm/yyyy', '05/03/2026'],
+  [SERIAL, 'd-mmm-yy', '5-Mar-26'],
+  [0.25, '0%', '25%'],
+  [0.2567, '0.00%', '25.67%'],
+  [1234.5, '"$"#,##0.00', '$1,234.50'],
+  [-1234.5, '"$"#,##0.00_);("$"#,##0.00)', '($1,234.50)'],
+  [987.6, '_("$"* #,##0.00_);_("$"* (#,##0.00);_("$"* "-"??_);_(@_)', '$987.60'],
+  [1234.5, '[$£-809]#,##0.00', '£1,234.50'],
+  [0.1 + 0.2, 'General', '0.3'],
+  [412, '00000', '00412'],
+];
+
+function makeWorkbook(cells: XLSX.CellObject[], bookType: 'xlsx' | 'xls', date1904 = false) {
+  const sheet: XLSX.WorkSheet = { '!ref': `A1:A${cells.length}` };
+  cells.forEach((cell, i) => (sheet[`A${i + 1}`] = cell));
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, sheet, 'Data');
+  workbook.Workbook = { WBProps: { date1904 } };
+  return XLSX.write(workbook, { type: 'array', bookType }) as ArrayBuffer;
+}
+
+async function convertToPdfCells(
+  data: BlobPart,
+  name: string,
+  format: 'xlsx' | 'xls' | 'csv'
+): Promise<string[]> {
+  const { blob } = await convertFiles([new File([data], name)], format, 'pdf');
+  const task = getDocument({ data: new Uint8Array(await blob.arrayBuffer()), verbosity: 0 });
+  const page = await (await task.promise).getPage(1);
+  const { items } = await page.getTextContent();
+  await task.destroy();
+  return items.map((item) => ('str' in item ? item.str.trim() : ''));
+}
+
+for (const format of ['xlsx', 'xls'] as const) {
+  test(`${format} to PDF prints dates, percentages and currency as Excel shows them`, async () => {
+    const cells = CELLS.map(([v, z]): XLSX.CellObject => ({ t: 'n', v, z }));
+    const printed = await convertToPdfCells(makeWorkbook(cells, format), `book.${format}`, format);
+    for (const [, numberFormat, shown] of CELLS) {
+      assert.ok(printed.includes(shown), `${numberFormat} should print ${shown}`);
+    }
+    assert.ok(!printed.includes(String(SERIAL)));
+  });
+}
+
+test('csv to PDF prints values exactly as written', async () => {
+  const printed = await convertToPdfCells(
+    'Date,Share,Price,Code\n2026-03-05,25%,"$1,234.50",00412\n',
+    'book.csv',
+    'csv'
+  );
+  for (const shown of ['2026-03-05', '25%', '$1,234.50', '00412']) {
+    assert.ok(printed.includes(shown), `should print ${shown}`);
+  }
+});
+
+test('default Excel dates follow the region, and error cells keep their text', () => {
+  const show = (locale: string, date1904 = false) => {
+    const cells: XLSX.CellObject[] = [
+      { t: 'n', v: SERIAL, z: 'm/d/yy' },
+      { t: 'n', v: SERIAL + 0.5625, z: 'm/d/yy h:mm' },
+      { t: 'e', v: 7 },
+    ];
+    const workbook = readWorkbookForDisplay(makeWorkbook(cells, 'xlsx', date1904), locale);
+    return sheetToDisplayedRows(workbook.Sheets.Data).flat();
+  };
+  assert.deepEqual(show('en-US'), ['3/5/2026', '3/5/2026 13:30', '#DIV/0!']);
+  assert.deepEqual(show('en-GB'), ['05/03/2026', '05/03/2026 13:30', '#DIV/0!']);
+  assert.deepEqual(show('vi-VN'), ['5/3/2026', '5/3/2026 13:30', '#DIV/0!']);
+  assert.deepEqual(show('en-US', true), ['3/6/2030', '3/6/2030 13:30', '#DIV/0!']);
+  for (const locale of ['de-DE', 'ja-JP', 'ko-KR', 'ar-EG', 'bg-BG', 'th-TH']) {
+    assert.match(getShortDateFormat(locale), /^[dmy./ -]+$/);
+  }
+});
+
+test('a stray cell far from the data does not make the sheet endless', () => {
+  const sheet = XLSX.utils.aoa_to_sheet([['Name'], ['Ann']]);
+  sheet.XFD1048576 = { t: 's', v: ' ' };
+  sheet['!ref'] = 'A1:XFD1048576';
+  assert.deepEqual(sheetToDisplayedRows(sheet), [['Name'], ['Ann']]);
+  sheet.XFD1048576 = { t: 's', v: 'typed by accident' };
+  assert.throws(() => sheetToDisplayedRows(sheet), /XFD1048576/);
+});

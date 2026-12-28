@@ -1,13 +1,13 @@
 import {
-  EncryptedPDFError,
   PDFArray,
   PDFDict,
-  PDFDocument,
+  type PDFDocument,
   PDFName,
   type PDFObject,
   PDFRef,
   PDFStream,
 } from 'pdf-lib';
+import { loadPdfForEditing } from './loadPdf';
 import type { ProtectOutputResult } from './protectExtras';
 
 export interface CleanOptions {
@@ -154,16 +154,8 @@ export async function cleanPdf(
 
   onProgress?.(10, 'Loading PDF in memory...');
   const srcBytes = await sourceFile.arrayBuffer();
-  let pdfDoc: PDFDocument;
-  try {
-    // updateMetadata: false stops pdf-lib from stamping its own producer and date on the file.
-    pdfDoc = await PDFDocument.load(srcBytes, { updateMetadata: false });
-  } catch (err) {
-    if (err instanceof EncryptedPDFError) {
-      throw new Error('This PDF is password-protected, so it cannot be cleaned. Remove its password first.');
-    }
-    throw err;
-  }
+  // updateMetadata: false stops pdf-lib from stamping its own producer and date on the file.
+  const pdfDoc = await loadPdfForEditing(srcBytes, sourceFile.name, { updateMetadata: false });
 
   onProgress?.(45, 'Removing hidden data...');
   const report = cleanPdfDocument(pdfDoc, options);

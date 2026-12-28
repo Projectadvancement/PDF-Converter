@@ -1,5 +1,11 @@
-import { PDFDocument, StandardFonts, degrees, rgb } from 'pdf-lib';
-import { parseHexRgbColor, sanitizeWinAnsiText } from './formatters';
+import { StandardFonts, degrees, rgb } from 'pdf-lib';
+import {
+  needsUnicodePdfFont,
+  parseHexRgbColor,
+  sanitizeUnicodePdfText,
+  sanitizeWinAnsiText,
+} from './formatters';
+import { loadPdfForEditing } from './loadPdf';
 
 export const PROTECT_PREVIEW_MAX_BYTES = 25 * 1024 * 1024;
 export const PROTECT_PREVIEW_MAX_PAGES = 50;
@@ -409,11 +415,16 @@ export async function applyProtectStampsToPdf(
 
   onProgress?.(12, 'Loading PDF document in memory...');
   const srcBytes = await sourceFile.arrayBuffer();
-  const pdfDoc = await PDFDocument.load(srcBytes, { ignoreEncryption: true });
+  const pdfDoc = await loadPdfForEditing(srcBytes, sourceFile.name);
   const pages = pdfDoc.getPages();
   const totalPages = pages.length;
 
-  const textFont = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
+  const unicode = stamps.some((stamp) => stamp.text && needsUnicodePdfFont(stamp.text));
+  const cleanText = unicode ? sanitizeUnicodePdfText : sanitizeWinAnsiText;
+  // Imported here because the font files need Vite, and most tests load this module without it.
+  const textFont = unicode
+    ? await (await import('./pdfFonts')).embedPdfFont(pdfDoc, 'bold', true)
+    : await pdfDoc.embedFont(StandardFonts.HelveticaBold);
   const embeddedPngCache = new Map<Uint8Array, Awaited<ReturnType<typeof pdfDoc.embedPng>>>();
 
   for (let i = 0; i < stamps.length; i++) {
@@ -454,7 +465,7 @@ export async function applyProtectStampsToPdf(
         rotate: degrees(mapped.rotateDegrees),
       });
     } else if ((stamp.kind === 'date' || stamp.kind === 'text') && stamp.text) {
-      const safeText = sanitizeWinAnsiText(stamp.text);
+      const safeText = cleanText(stamp.text);
       if (!safeText.trim()) continue;
       const mappedText = mapVisualRectToPdfText(
         {

@@ -1,3 +1,5 @@
+import { type PageRules, type PdfTable, findColumns, findRuledTables } from './pdfTables';
+
 export type SourceFormat =
   | 'pdf'
   | 'docx'
@@ -77,41 +79,51 @@ export function getAvailableTargets(source: SourceFormat): TargetFormat[] {
   return CONVERSION_MATRIX[source] ?? [];
 }
 
+const FORMAT_BY_EXTENSION = new Map<string, SourceFormat>([
+  ['pdf', 'pdf'],
+  ['docx', 'docx'],
+  ['pptx', 'pptx'],
+  ['xlsx', 'xlsx'],
+  ['xls', 'xls'],
+  ['csv', 'csv'],
+  ['md', 'md'],
+  ['markdown', 'md'],
+  ['txt', 'txt'],
+  ['png', 'png'],
+  ['jpg', 'jpg'],
+  ['jpeg', 'jpg'],
+  ['webp', 'webp'],
+]);
+
+const FORMAT_BY_MIME_TYPE = new Map<string, SourceFormat>([
+  ['application/pdf', 'pdf'],
+  ['application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'docx'],
+  ['application/vnd.openxmlformats-officedocument.presentationml.presentation', 'pptx'],
+  ['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'xlsx'],
+  ['application/vnd.ms-excel', 'xls'],
+  ['text/csv', 'csv'],
+  ['text/markdown', 'md'],
+  ['text/plain', 'txt'],
+  ['image/png', 'png'],
+  ['image/jpeg', 'jpg'],
+  ['image/webp', 'webp'],
+]);
+
 export function detectSourceFormat(fileName: string, mimeType = ''): SourceFormat | null {
-  const lower = fileName.toLowerCase().trim();
-  if (lower.endsWith('.pdf') || mimeType === 'application/pdf') return 'pdf';
-  if (
-    lower.endsWith('.docx') ||
-    mimeType === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
-  ) {
-    return 'docx';
-  }
-  if (
-    lower.endsWith('.pptx') ||
-    mimeType === 'application/vnd.openxmlformats-officedocument.presentationml.presentation'
-  ) {
-    return 'pptx';
-  }
-  if (
-    lower.endsWith('.xlsx') ||
-    mimeType === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-  ) {
-    return 'xlsx';
-  }
-  if (lower.endsWith('.xls') || mimeType === 'application/vnd.ms-excel') {
-    return 'xls';
-  }
-  if (lower.endsWith('.csv') || mimeType === 'text/csv') {
-    return 'csv';
-  }
-  if (lower.endsWith('.md') || lower.endsWith('.markdown') || mimeType === 'text/markdown') {
-    return 'md';
-  }
-  if (lower.endsWith('.txt') || mimeType === 'text/plain') return 'txt';
-  if (lower.endsWith('.png') || mimeType === 'image/png') return 'png';
-  if (lower.endsWith('.jpg') || lower.endsWith('.jpeg') || mimeType === 'image/jpeg') return 'jpg';
-  if (lower.endsWith('.webp') || mimeType === 'image/webp') return 'webp';
-  return null;
+  // The name goes first: Windows with Excel installed reports .csv files as old Excel files.
+  const extension = fileName.toLowerCase().trim().split('.').pop() ?? '';
+  return FORMAT_BY_EXTENSION.get(extension) ?? FORMAT_BY_MIME_TYPE.get(mimeType) ?? null;
+}
+
+/** Reads text saved as UTF-8 or UTF-16, or in the older Western encoding Notepad and Excel can use. */
+export async function readTextFile(file: Blob): Promise<string> {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder('utf-16le').decode(bytes);
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder('utf-16be').decode(bytes);
+  const text = new TextDecoder().decode(bytes);
+  const unreadable = text.match(/\uFFFD/g)?.length ?? 0;
+  const readable = text.match(/[^\x00-\x7F\uFFFD]/g)?.length ?? 0;
+  return unreadable > readable ? new TextDecoder('windows-1252').decode(bytes) : text;
 }
 
 export function formatFileSize(bytes: number): string {
@@ -196,20 +208,276 @@ export interface TextItemCoord {
   y: number;
   height: number;
   width: number;
+  /** Stands in for a whole table, so that it is placed in reading order like a line of text. */
+  table?: PdfTable;
 }
 
-export function groupPdfTextItemsToLines(items: TextItemCoord[]): string[] {
-  const nonEmpty = items.filter((item) => item.str && item.str.trim().length > 0);
-  if (nonEmpty.length === 0) return [];
+export interface PdfTextLine {
+  text: string;
+  x: number;
+  endX: number;
+  height: number;
+  /** Width of the line's first word, used to tell a wrapped line from a deliberate break. */
+  firstWordWidth: number;
+  /** Distance down from the previous line; null at the top of a page or column. */
+  gap: number | null;
+  /** Whether the space above is larger than normal line spacing. */
+  startsParagraph: boolean;
+  /** Whether a wide gap splits the line, as between the cells of a table row. */
+  isTableRow: boolean;
+  /** Right edge that text in this line's column can reach. */
+  columnRight: number;
+  /** The line's text in pieces, split at gaps wide enough to separate two table cells. */
+  pieces: { x: number; endX: number; text: string }[];
+  /** Set when the line is a table drawn with borders or shading; `text` then holds all its cells. */
+  table?: DocBlock;
+}
 
-  // Sort top-to-bottom (higher Y first in PDF coordinates), then left-to-right
-  const sorted = [...nonEmpty].sort((a, b) => {
-    const yTol = Math.max(3, Math.min(a.height || 10, b.height || 10) * 0.45);
-    if (Math.abs(b.y - a.y) > yTol) {
-      return b.y - a.y;
+const byReadingPosition = (a: TextItemCoord, b: TextItemCoord) => {
+  const yTol = Math.max(3, Math.min(a.height || 10, b.height || 10) * 0.45);
+  return Math.abs(b.y - a.y) > yTol ? b.y - a.y : a.x - b.x;
+};
+
+const itemEndX = (item: TextItemCoord) => item.x + Math.max(0, item.width || item.str.length * 4);
+
+function median(values: number[]): number {
+  const sorted = [...values].sort((a, b) => a - b);
+  return sorted[Math.floor(sorted.length / 2)] ?? 0;
+}
+
+interface TextSegment {
+  x: number;
+  endX: number;
+  y: number;
+  chars: number;
+  items: TextItemCoord[];
+}
+
+/** Joins items that touch on the same baseline, so a column gap separates two segments. */
+function itemsToSegments(items: TextItemCoord[]): TextSegment[] {
+  const segments: TextSegment[] = [];
+  for (const item of [...items].sort(byReadingPosition)) {
+    const last = segments[segments.length - 1];
+    const height = item.height || 10;
+    const gap = last ? item.x - last.endX : 0;
+    if (last && Math.abs(last.y - item.y) <= height * 0.45 && gap > -height && gap < height * 0.95) {
+      last.endX = Math.max(last.endX, itemEndX(item));
+      last.chars += item.str.length;
+      last.items.push(item);
+    } else {
+      segments.push({
+        x: item.x,
+        endX: itemEndX(item),
+        y: item.y,
+        chars: item.str.length,
+        items: [item],
+      });
     }
-    return a.x - b.x;
+  }
+  return segments;
+}
+
+const onSameLine = (a: { y: number }, b: { y: number }) => Math.abs(a.y - b.y) <= 0.8;
+
+/** Whether `text` carries on a sentence that `before` left unfinished. */
+const runsOnFrom = (before: string, text: string) =>
+  before.split(' ').length >= 4 &&
+  text.split(' ').length >= 4 &&
+  !/[.!?:]$/.test(before) &&
+  /^\p{Ll}/u.test(text);
+
+/** True for side-by-side columns of running text, false for a table (which reads row by row). */
+function isColumnPair(left: TextSegment[], right: TextSegment[], columnX: number): boolean {
+  if (left.length < 3 || right.length < 3) return false;
+  const leftX = Math.min(...left.map((s) => s.x));
+  const rightEnd = Math.max(...right.map((s) => s.endX));
+  const isProse = (side: TextSegment[], from: number, to: number) =>
+    median(side.map((s) => s.chars)) >= 18 && median(side.map((s) => s.endX - from)) >= (to - from) * 0.6;
+  if (isProse(left, leftX, columnX) && isProse(right, columnX, rightEnd)) return true;
+  // Beside a table row's label a new cell starts; beside a column of text the sentence runs on.
+  const textOf = (s: TextSegment) => s.items.map((item) => item.str).join('').trim();
+  const runsPast = (side: TextSegment[], other: TextSegment[]) => {
+    const beside = side.flatMap((s, i) => (i > 0 && other.some((o) => onSameLine(o, s)) ? [i] : []));
+    const runningOn = beside.filter((i) => runsOnFrom(textOf(side[i - 1]), textOf(side[i])));
+    return beside.length >= 3 && runningOn.length >= beside.length * 0.4;
+  };
+  if (runsPast(left, right) || runsPast(right, left)) return true;
+  // Table cells share baselines across a row; independent columns mostly do not.
+  const shared = left.filter((l) => right.some((r) => onSameLine(l, r))).length;
+  return shared < Math.min(left.length, right.length) * 0.5;
+}
+
+/** Splits a page into regions in reading order: full-width text, then each column in turn. */
+function splitIntoColumns(items: TextItemCoord[], right: number): { items: TextItemCoord[]; right: number }[] {
+  const whole = [{ items, right }];
+  const segments = itemsToSegments(items);
+  if (segments.length < 6) return whole;
+  const pageLeft = Math.min(...segments.map((s) => s.x));
+  const pageRight = Math.max(...segments.map((s) => s.endX));
+
+  const rows: TextSegment[][] = [];
+  for (const segment of [...segments].sort((a, b) => b.y - a.y)) {
+    const row = rows[rows.length - 1];
+    if (row && onSameLine(row[0], segment)) row.push(segment);
+    else rows.push([segment]);
+  }
+
+  interface Band {
+    left: TextSegment[];
+    right: TextSegment[];
+    full: TextSegment[];
+  }
+  let best: { score: number; x: number; bands: Band[] } | null = null;
+
+  const starts = [...new Set(segments.map((s) => Math.round(s.x)))].sort((a, b) => a - b);
+  for (const start of starts) {
+    if (start < pageLeft + (pageRight - pageLeft) * 0.2) continue;
+    if (segments.filter((s) => Math.abs(s.x - start) <= 3).length < 3) continue;
+    const columnX = start - 3;
+    const bands: Band[] = [];
+    let band: Band = { left: [], right: [], full: [] };
+    // Text that crosses the gutter, such as a title, ends one band and starts the next.
+    for (const row of rows) {
+      if (row.every((s) => s.x >= columnX || s.endX <= columnX - 3)) {
+        for (const s of row) (s.x >= columnX ? band.right : band.left).push(s);
+      } else {
+        if (band.left.length + band.right.length > 0) {
+          bands.push(band);
+          band = { left: [], right: [], full: [] };
+        }
+        band.full.push(...row);
+      }
+    }
+    bands.push(band);
+    const score = bands
+      .filter((b) => isColumnPair(b.left, b.right, columnX))
+      .reduce((sum, b) => sum + b.left.length + b.right.length, 0);
+    if (score > (best?.score ?? 0)) best = { score, x: columnX, bands };
+  }
+  if (!best) return whole;
+
+  const { x, bands } = best;
+  const regions: { items: TextItemCoord[]; right: number }[] = [];
+  let pending: TextItemCoord[] = [];
+  const flushPending = () => {
+    // What is left may hold columns of its own, split at another place.
+    if (pending.length > 0) {
+      regions.push(...(pending.length < items.length ? splitIntoColumns(pending, right) : [{ items: pending, right }]));
+    }
+    pending = [];
+  };
+  for (const { left, right: rightSide, full } of bands) {
+    pending.push(...full.flatMap((s) => s.items));
+    if (isColumnPair(left, rightSide, x)) {
+      flushPending();
+      regions.push(...splitIntoColumns(left.flatMap((s) => s.items), x));
+      regions.push(...splitIntoColumns(rightSide.flatMap((s) => s.items), right));
+    } else {
+      pending.push(...[...left, ...rightSide].flatMap((s) => s.items));
+    }
+  }
+  flushPending();
+  return regions;
+}
+
+/**
+ * On a sideways page the text runs up, down or backwards along the stored coordinates. This turns
+ * them so that it runs left to right, which finding lines, columns and tables relies on. `matrix`
+ * makes the same turn for anything else on the page.
+ */
+export function turnTextUpright<T extends TextItemCoord>(
+  items: T[],
+  directions: number[][],
+  pageBox: number[]
+): { items: T[]; pageBox: number[]; matrix: number[] } {
+  const votes = [0, 0, 0, 0];
+  items.forEach((item, i) => {
+    const [a = 1, b = 0] = directions[i] ?? [];
+    votes[(Math.round(Math.atan2(b, a) / (Math.PI / 2)) + 4) % 4] += item.str.trim().length;
   });
+  const quarterTurns = votes.indexOf(Math.max(...votes));
+  const [left, bottom, right, top] = pageBox;
+  const matrix = [
+    [1, 0, 0, 1, 0, 0],
+    [0, -1, 1, 0, -bottom, right],
+    [-1, 0, 0, -1, right, top],
+    [0, 1, -1, 0, top, -left],
+  ][quarterTurns];
+  if (quarterTurns === 0) return { items, pageBox, matrix };
+  const [a, b, c, d, e, f] = matrix;
+  const [width, height] = [right - left, top - bottom];
+  return {
+    items: items.map((item) => ({
+      ...item,
+      x: a * item.x + c * item.y + e,
+      y: b * item.x + d * item.y + f,
+    })),
+    pageBox: quarterTurns === 2 ? [0, 0, width, height] : [0, 0, height, width],
+    matrix,
+  };
+}
+
+/** `pageBox` is the page's [left, bottom, right, top]. */
+export function extractPdfTextLines(
+  items: TextItemCoord[],
+  pageBox: number[] = [0, 0, 0, 0],
+  rules?: PageRules
+): PdfTextLine[] {
+  let nonEmpty = items.filter((item) => item.str && item.str.trim().length > 0);
+  if (nonEmpty.length === 0) return [];
+  const pageLeft = nonEmpty.reduce((min, item) => Math.min(min, item.x), Infinity);
+  const pageRight = nonEmpty.reduce((max, item) => Math.max(max, itemEndX(item)), 0);
+  // Assume the right margin mirrors the left one unless text already runs past it.
+  const right = Math.max(pageRight, pageBox[0] + pageBox[2] - pageLeft);
+  for (const table of rules ? findRuledTables(rules, nonEmpty) : []) {
+    const cellItems = new Set(table.rows.flatMap((row) => row.flatMap((cell) => cell.items)));
+    // Text that runs across a border was cut in two, so also drop items by position.
+    nonEmpty = nonEmpty.filter((item) => !cellItems.has(item) && !isInTable(item, table));
+    nonEmpty.push({
+      str: '\uFFFC',
+      x: table.left,
+      y: table.top - 10,
+      width: table.right - table.left,
+      height: 10,
+      table,
+    });
+  }
+  return splitIntoColumns(nonEmpty, right).flatMap((region) =>
+    itemsToLines(region.items, region.right)
+  );
+}
+
+// U+F0B7 and U+F0A7 are the Symbol and Wingdings bullets that Word writes.
+const BULLET = /^[•●○▪‣◦·*–\uF0B7\uF0A7-]\s+/;
+const NUMBERED = /^(\(?(?:\d{1,3}[.)]|[a-z]\)))\s+/i;
+const LIST_LABEL = /^([•●○▪‣◦·*–\uF0B7\uF0A7-]|\(?(\d{1,3}[.)]|[a-z]\)))$/i;
+
+function isInTable(item: TextItemCoord, table: PdfTable): boolean {
+  const x = item.x + (itemEndX(item) - item.x) / 2;
+  const y = item.y + (item.height || 10) * 0.3;
+  return !item.table && x > table.left && x < table.right && y < table.top && y > table.bottom;
+}
+
+function textToCell(text: string, colSpan = 1, rowSpan = 1): TableCell {
+  return { spans: text ? [{ text }] : [], colSpan, rowSpan };
+}
+
+function toTableBlock(rows: TableCell[][], columnWidths: number[]): DocBlock {
+  const text = rows.map((row) => row.map((cell) => spansToText(cell.spans)).join('\t')).join('\n');
+  return { type: 'table', text, rows, columnWidths };
+}
+
+/** Text of a bordered cell: wrapped lines are joined and separate lines stay separate. */
+function cellItemsToText(items: TextItemCoord[], left: number, right: number): string {
+  if (items.length === 0) return '';
+  const padding = Math.max(0, items.reduce((min, item) => Math.min(min, item.x), Infinity) - left);
+  return pdfLinesToBlocks([itemsToLines(items, right - Math.min(padding, 8))], true)
+    .map((block) => (block.type === 'li' ? `${block.marker ?? '-'} ${block.text}` : block.text))
+    .join('\n');
+}
+
+function itemsToLines(items: TextItemCoord[], regionRight: number): PdfTextLine[] {
+  const sorted = [...items].sort(byReadingPosition);
 
   interface LineBucket {
     y: number;
@@ -234,44 +502,322 @@ export function groupPdfTextItemsToLines(items: TextItemCoord[]): string[] {
     }
   }
 
-  const lines: string[] = [];
+  const lines: PdfTextLine[] = [];
   let prevY: number | null = null;
   let prevHeight = 12;
+
+  const addTables = (parts: TextItemCoord[]) => {
+    for (const { table, x, width } of parts) {
+      if (!table) continue;
+      const block = toTableBlock(
+        table.rows.map((row) =>
+          row.map((cell) =>
+            textToCell(cellItemsToText(cell.items, cell.left, cell.right), cell.colSpan, cell.rowSpan)
+          )
+        ),
+        table.columnWidths
+      );
+      lines.push({
+        text: block.text,
+        x,
+        endX: x + width,
+        height: 0,
+        firstWordWidth: 0,
+        gap: null,
+        startsParagraph: true,
+        isTableRow: false,
+        columnRight: regionRight,
+        pieces: [],
+        table: block,
+      });
+      prevY = null;
+    }
+  };
 
   for (const bucket of buckets) {
     bucket.items.sort((a, b) => a.x - b.x);
     let lineText = '';
     let lastEndX: number | null = null;
+    let isTableRow = false;
+    const pieces: PdfTextLine['pieces'] = [];
 
     for (const part of bucket.items) {
+      if (part.table) continue;
       const text = part.str;
+      const piece = pieces[pieces.length - 1];
+      const startsPiece = !piece || part.x - piece.endX >= (part.height || 10) * 0.95;
+      const pieceStart = lineText.length;
       if (lastEndX !== null) {
         const gap = part.x - lastEndX;
+        if (gap > (part.height || 10) * 1.5 && !LIST_LABEL.test(lineText.trim())) isTableRow = true;
         const spaceThreshold = Math.max(1.5, (part.height || 10) * 0.18);
         if (gap > spaceThreshold && !lineText.endsWith(' ') && !text.startsWith(' ')) {
           lineText += ' ';
         }
       }
       lineText += text;
-      lastEndX = part.x + Math.max(0, part.width || text.length * 4);
-    }
-
-    const cleaned = lineText.replace(/\s+/g, ' ').trim();
-    if (!cleaned) continue;
-
-    if (prevY !== null) {
-      const verticalGap = prevY - bucket.y;
-      if (verticalGap > Math.max(prevHeight, bucket.height) * 1.75) {
-        lines.push('');
+      lastEndX = itemEndX(part);
+      if (startsPiece) {
+        pieces.push({ x: part.x, endX: lastEndX, text });
+      } else {
+        piece.text += lineText.slice(pieceStart);
+        piece.endX = Math.max(piece.endX, lastEndX);
       }
     }
 
-    lines.push(cleaned);
+    const tableParts = bucket.items.filter((part) => part.table);
+    bucket.items = bucket.items.filter((part) => !part.table);
+
+    const cleaned = lineText.replace(/\s+/g, ' ').trim();
+    if (!cleaned) {
+      addTables(tableParts);
+      continue;
+    }
+
+    const x = bucket.items[0].x;
+    const endX = lastEndX ?? x;
+    const gap = prevY === null ? null : prevY - bucket.y;
+    lines.push({
+      text: cleaned,
+      x,
+      endX,
+      height: bucket.height,
+      firstWordWidth: ((endX - x) * cleaned.split(' ')[0].length) / cleaned.length,
+      gap,
+      startsParagraph: gap !== null && gap > Math.max(prevHeight, bucket.height) * 1.75,
+      isTableRow,
+      columnRight: regionRight,
+      pieces: pieces.map((piece) => ({ ...piece, text: piece.text.replace(/\s+/g, ' ').trim() })),
+    });
     prevY = bucket.y;
     prevHeight = bucket.height;
+    addTables(tableParts);
   }
 
+  // Trust the text's own right edge when it is close to the assumed one or many lines reach it.
+  const textRight = lines.reduce((max, line) => Math.max(max, line.endX), 0);
+  const textLeft = lines.reduce((min, line) => Math.min(min, line.x), Infinity);
+  const nearRight = lines.filter((line) => line.endX >= textRight - (textRight - textLeft) * 0.1);
+  if (
+    textRight - textLeft >= (regionRight - textLeft) * 0.88 ||
+    (nearRight.length >= 3 && nearRight.length >= lines.length * 0.3)
+  ) {
+    for (const line of lines) line.columnRight = textRight;
+  }
   return lines;
+}
+
+/** Line texts, with an empty string wherever a paragraph gap or a new column starts. */
+export function pdfLinesToStrings(lines: PdfTextLine[]): string[] {
+  return lines.flatMap((line, i) =>
+    line.startsParagraph || (line.gap === null && i > 0) ? ['', line.text] : [line.text]
+  );
+}
+
+export function groupPdfTextItemsToLines(items: TextItemCoord[]): string[] {
+  return pdfLinesToStrings(extractPdfTextLines(items));
+}
+
+/** Reads a borderless table starting at `start` from how its text lines up; null when there is none. */
+function readAlignedTable(lines: PdfTextLine[], start: number): { block: DocBlock; end: number } | null {
+  // A heading row can sit closer together than the rows below it.
+  const isTightHeading = lines[start].pieces.length >= 3 && lines[start + 1]?.isTableRow;
+  if (!lines[start].isTableRow && !isTightHeading) return null;
+
+  // Take in the following rows, and the wrapped cell text between them.
+  let end = start + 1;
+  const gaps: number[] = [];
+  for (let i = start + 1; i < lines.length; i++) {
+    const line = lines[i];
+    // Rows are evenly spaced, so a much larger gap ends the table.
+    const limit = gaps.length === 0 ? line.height * 4 : Math.max(line.height * 2.2, median(gaps) * 1.8);
+    if (line.gap === null || line.gap > limit) break;
+    gaps.push(line.gap);
+    if (line.isTableRow) end = i + 1;
+    // Wrapped text may be long, but several lines back at the left edge are ordinary text again.
+    else if (i - end >= 3 && lines.slice(end, i + 1).some((l) => l.x < lines[start].x + l.height)) break;
+  }
+  // Wrapped text of the last row sits to the right of the first column.
+  const columnsOf = (rows: PdfTextLine[]) =>
+    findColumns(rows.flatMap((line, row) => line.pieces.map((piece) => ({ ...piece, row }))));
+  const firstColumn = columnsOf(lines.slice(start, end))[0];
+  while (
+    end < lines.length &&
+    lines[end].gap !== null &&
+    lines[end].gap! < lines[end].height * 1.5 &&
+    lines[end].x > firstColumn.endX
+  ) {
+    end++;
+  }
+
+  const run = lines.slice(start, end);
+  const columns = columnsOf(run);
+  if (columns.length < 2) return null;
+
+  const columnOf = (piece: { x: number; endX: number }) => {
+    const first = columns.findIndex((c) => piece.x < c.endX + 2 && piece.endX > c.x - 2);
+    const span = columns.filter((c) => piece.x < c.endX + 2 && piece.endX > c.x - 2).length;
+    return { first, span };
+  };
+  const startsRow = (line: PdfTextLine) => columnOf(line.pieces[0]).first === 0;
+  const gapOf = (i: number) => run[i]?.gap ?? Infinity;
+  // Lines closer than their own height belong to one row whose cells are centred vertically.
+  const overlaps = (i: number) => gapOf(i) < run[i].height * 0.85;
+  const rowGap = median(
+    run.flatMap((l, i) => (i > 0 && l.isTableRow && startsRow(l) && !overlaps(i) ? [gapOf(i)] : []))
+  );
+  const tightGap = run.reduce((min, _, i) => (i > 0 && !overlaps(i) ? Math.min(min, gapOf(i)) : min), Infinity);
+  const isTight = (i: number) => gapOf(i) <= tightGap * 1.15;
+  /** Whether a line adds wrapped text to the row above it, rather than starting a new row. */
+  const wrapsFrom = (i: number): boolean => {
+    if (i === 0) return false;
+    if (overlaps(i)) return true;
+    const line = run[i];
+    if (!startsRow(line)) {
+      if (isTight(i) && !startsRow(run[i - 1]) && line.pieces.length <= columns.length / 2) return true;
+      // Text of a centred cell can start above its row's label, so go with the nearer neighbour.
+      if (gapOf(i + 1) < gapOf(i) * 0.85) return false;
+      return gapOf(i) < rowGap * 0.8 || (line.pieces.length === 1 && gapOf(i) < line.height * 1.5);
+    }
+    if (!startsRow(run[i - 1]) && !wrapsFrom(i - 1)) {
+      return isTight(i) && i > 1 && run[i - 1].pieces.length <= columns.length / 2;
+    }
+    // Two numbers under each other are two rows, however close they are.
+    const stacksNumbers = line.pieces.some(
+      (piece) =>
+        /\d/.test(piece.text) &&
+        run[i - 1].pieces.some((p) => /\d/.test(p.text) && columnOf(p).first === columnOf(piece).first)
+    );
+    return gapOf(i) < rowGap * 0.8 && !stacksNumbers;
+  };
+
+  const rows: { text: string; first: number; span: number }[][] = [];
+  run.forEach((line, i) => {
+    const wraps = wrapsFrom(i);
+    if (!wraps) rows.push([]);
+    const row = rows[rows.length - 1];
+    for (const piece of line.pieces) {
+      const { first, span } = columnOf(piece);
+      const cell = row.find((c) => c.first < first + span && first < c.first + c.span);
+      if (cell) cell.text += ` ${piece.text}`;
+      else row.push({ text: piece.text, first, span });
+    }
+  });
+
+  // Two lines with a gap, or a page number after a title, are not enough to call it a table.
+  const fullRows = rows.filter((row) => row.length >= 2).length;
+  if (rows.length < 3 || fullRows < (columns.length > 2 ? 2 : 3) || fullRows < rows.length * 0.6) return null;
+  // Text that runs on from row to row is a page of columns, not a table.
+  const runningOn = run.filter((line, i) =>
+    line.pieces.some(
+      (piece) =>
+        i > 0 &&
+        line.isTableRow &&
+        run[i - 1].pieces.some(
+          (above) => columnOf(above).first === columnOf(piece).first && runsOnFrom(above.text, piece.text)
+        )
+    )
+  ).length;
+  if (runningOn > 2 && runningOn > rows.length * 0.3) return null;
+
+  const cells = rows.map((row) => {
+    const out: TableCell[] = [];
+    let next = 0;
+    for (const { text, first, span } of row.sort((a, b) => a.first - b.first)) {
+      while (next < first) {
+        out.push(textToCell(''));
+        next++;
+      }
+      out.push(textToCell(text, span));
+      next += span;
+    }
+    for (; next < columns.length; next++) out.push(textToCell(''));
+    return out;
+  });
+  const edges = [
+    columns[0].x,
+    ...columns.slice(1).map((c, i) => (columns[i].endX + c.x) / 2),
+    columns[columns.length - 1].endX,
+  ];
+  return { block: toTableBlock(cells, edges.slice(1).map((x, i) => x - edges[i])), end };
+}
+
+/** Joins a table that carries on at the top of the next page, without its repeated header row. */
+function continueTable(last: DocBlock | undefined, next: DocBlock): boolean {
+  const [a, b] = [last?.columnWidths, next.columnWidths];
+  if (!last?.rows || !next.rows || !a || !b || a.length !== b.length) return false;
+  if (a.some((width, i) => Math.abs(width - b[i]) > 3)) return false;
+  const textOf = (row: TableCell[]) => row.map((cell) => spansToText(cell.spans)).join('\t');
+  const repeatsHeader = textOf(last.rows[0]) === textOf(next.rows[0]);
+  Object.assign(last, toTableBlock([...last.rows, ...next.rows.slice(repeatsHeader ? 1 : 0)], a));
+  return true;
+}
+
+/** Rebuilds paragraphs, headings, lists and tables from the lines of each PDF page. */
+export function pdfLinesToBlocks(pages: PdfTextLine[][], isCell = false): DocBlock[] {
+  const blocks: DocBlock[] = [];
+  const bodyHeight = median(pages.flat().flatMap((line) => (line.table ? [] : [line.height])));
+
+  for (const lines of pages) {
+    // Widely spaced text has a big gap on every line, so compare with the usual gap as well.
+    const usualGap = median(lines.flatMap((line) => (line.gap === null ? [] : [line.gap])));
+    const breaksAbove = (line: PdfTextLine | undefined) =>
+      !line || line.gap === null || (line.startsParagraph && line.gap > usualGap * 1.3);
+    let prev: PdfTextLine | null = null;
+    let tableEnd = 0;
+
+    lines.forEach((line, i) => {
+      if (i < tableEnd) return;
+      const aligned = !line.table && !isCell ? readAlignedTable(lines, i) : null;
+      const table = line.table ?? aligned?.block;
+      if (table) {
+        tableEnd = aligned?.end ?? i + 1;
+        prev = null;
+        if (i > 0 || !continueTable(blocks[blocks.length - 1], table)) blocks.push(table);
+        return;
+      }
+      const last = blocks[blocks.length - 1];
+      const bullet = BULLET.exec(line.text);
+      const numbered = NUMBERED.exec(line.text);
+      const short = line.text.length <= 68 && !/[.!?:,;]$/.test(line.text);
+      const large = line.height > bodyHeight * 1.2;
+      const sameSize = !!prev && Math.abs(prev.height - line.height) <= prev.height * 0.12;
+      const space = line.height * 0.25;
+      const wrapped =
+        !!prev &&
+        !breaksAbove(line) &&
+        sameSize &&
+        // Cells often fit their text exactly, so a short line there may well be complete.
+        !(isCell && prev.text.length < 25 && !/^\p{Ll}/u.test(line.text)) &&
+        !prev.isTableRow &&
+        !line.isTableRow &&
+        (prev.endX + space + line.firstWordWidth > prev.columnRight ||
+          // A long line that stops mid-sentence, in a page with an unusually wide right margin.
+          (prev.endX - prev.x > (prev.columnRight - prev.x) * 0.6 &&
+            /[\p{Ll},;-]$/u.test(prev.text) &&
+            /^\p{Ll}/u.test(line.text)));
+      // A sentence that runs on from the foot of one column to the top of the next.
+      const runsOn =
+        i > 0 && line.gap === null && last?.type === 'p' && /[\p{Ll},;-]$/u.test(last.text) && /^\p{Ll}/u.test(line.text);
+
+      if (last && !bullet && !(numbered && /^\(?\d/.test(line.text)) && (wrapped || runsOn)) {
+        last.text += last.text.endsWith('-') ? line.text : ` ${line.text}`;
+      } else if (bullet) {
+        blocks.push({ type: 'li', text: line.text.slice(bullet[0].length) });
+      } else if (numbered && !(short && large)) {
+        blocks.push({ type: 'li', marker: numbered[1], text: line.text.slice(numbered[0].length) });
+      } else {
+        const isolated = breaksAbove(line) && breaksAbove(lines[i + 1]);
+        if (short && (large || isolated)) {
+          blocks.push({ type: blocks.length === 0 ? 'h1' : 'h2', text: line.text });
+        } else {
+          blocks.push({ type: 'p', text: line.text });
+        }
+      }
+      prev = line;
+    });
+  }
+  return blocks;
 }
 
 export function linesToMarkdown(lines: string[]): string {
@@ -299,87 +845,398 @@ export function linesToMarkdown(lines: string[]): string {
   return out.join('\n').trim();
 }
 
-export function sanitizeWinAnsiText(text: string): string {
+/** Joins split accents into single letters and drops whitespace and hyphens the PDF fonts lack. */
+function normalizePdfText(text: string): string {
   return text
+    .normalize('NFC')
+    .replace(/[\t\r\n\u00A0]+/g, ' ')
+    .replace(/[\u200B-\u200D\uFEFF]/g, '')
+    .replace(/[\u2010\u2011]/g, '-');
+}
+
+export function sanitizeWinAnsiText(text: string): string {
+  return normalizePdfText(text)
     .replace(/[\u2018\u2019]/g, "'")
     .replace(/[\u201C\u201D]/g, '"')
     .replace(/\u2014/g, '--')
     .replace(/\u2013/g, '-')
     .replace(/\u2026/g, '...')
     .replace(/[\u2022\u25CF\u25AA]/g, '*')
-    .replace(/\u00A0/g, ' ')
     .replace(/[^\x20-\x7E\xA0-\xFF]/g, '?');
 }
 
-export interface DocBlock {
-  type: 'h1' | 'h2' | 'h3' | 'p' | 'li' | 'code';
-  text: string;
+// Characters the bundled Arimo and Cousine fonts add over the built-in PDF fonts: Latin with
+// Vietnamese, accents, modern Greek, Cyrillic, currency, arrows and math. pdfFonts.test.ts checks
+// them against the font files. Hebrew is left out because nothing here lays out right-to-left text.
+const UNICODE_FONT_EXTRAS =
+  '\\u0100-\\u0236\\u0238-\\u036F\\u0384-\\u038A\\u038C\\u038E-\\u03A1\\u03A3-\\u03CE\\u03D0-\\u0513' +
+  '\\u1E00-\\u1E9B\\u1EA0-\\u1EF9\\u2030\\u2032\\u2033\\u20A0-\\u20B5\\u2116\\u2122\\u2190-\\u2195' +
+  '\\u2212\\u221A\\u221E\\u2248\\u2260\\u2264\\u2265';
+const UNICODE_FONT_ONLY = new RegExp(`[${UNICODE_FONT_EXTRAS}]`);
+const NOT_IN_UNICODE_FONT = new RegExp(
+  `[^\\x20-\\x7E\\xA0-\\xFF\\u2012-\\u2022\\u2026\\u25AA\\u25CF${UNICODE_FONT_EXTRAS}]`,
+  'gu'
+);
+
+/** True when the text has letters the built-in PDF fonts cannot draw but the bundled fonts can. */
+export function needsUnicodePdfFont(text: string): boolean {
+  return UNICODE_FONT_ONLY.test(normalizePdfText(text));
 }
+
+export function sanitizeUnicodePdfText(text: string): string {
+  return normalizePdfText(text).replace(NOT_IN_UNICODE_FONT, '?');
+}
+
+export interface TextSpan {
+  text: string;
+  bold?: boolean;
+  italic?: boolean;
+  code?: boolean;
+  link?: string;
+}
+
+export interface TableCell {
+  spans: TextSpan[];
+  header?: boolean;
+  colSpan: number;
+  rowSpan: number;
+}
+
+export interface DocBlock {
+  type: 'h1' | 'h2' | 'h3' | 'p' | 'li' | 'code' | 'table' | 'image';
+  /** Plain text of the block. For a table, the text of all its cells; for an image, its alt text. */
+  text: string;
+  /** Styled runs of `text`; absent when the block is plain. */
+  spans?: TextSpan[];
+  /** List item: number label such as "3." (absent for bullets) and nesting depth. */
+  marker?: string;
+  level?: number;
+  rows?: TableCell[][];
+  /** Relative column widths, when the source states them. */
+  columnWidths?: number[];
+  /** Image source; only data: URLs can be embedded. */
+  src?: string;
+  /** Width in points at which the source document shows the image. */
+  width?: number;
+}
+
+const NAMED_ENTITIES: Record<string, string> = {
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+  nbsp: ' ',
+};
 
 function decodeHtmlEntities(input: string): string {
-  return input
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&nbsp;/g, ' ');
+  return input.replace(/&(?:#x([0-9a-f]{1,6})|#(\d{1,7})|([a-z]+));/gi, (whole, hex, dec, name) => {
+    if (name) return NAMED_ENTITIES[name.toLowerCase()] ?? whole;
+    const code = hex ? parseInt(hex, 16) : Number(dec);
+    return code <= 0x10ffff ? String.fromCodePoint(code) : whole;
+  });
 }
 
-function stripTags(html: string): string {
-  return decodeHtmlEntities(html.replace(/<br\s*\/?>/gi, '\n').replace(/<[^>]+>/g, ''))
-    .replace(/[ \t]+/g, ' ')
-    .trim();
+function getHtmlAttribute(tag: string, name: string): string | undefined {
+  const match = new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, 'i').exec(tag);
+  return match ? decodeHtmlEntities(match[1] ?? match[2]) : undefined;
 }
 
-export function htmlToBlocks(html: string): DocBlock[] {
-  const blocks: DocBlock[] = [];
-  const blockRegex = /<(h1|h2|h3|h4|p|li|blockquote|pre)[^>]*>([\s\S]*?)<\/\1>/gi;
-  let match: RegExpExecArray | null;
+export function spansToText(spans: TextSpan[]): string {
+  return spans.map((span) => span.text).join('');
+}
 
-  while ((match = blockRegex.exec(html)) !== null) {
-    const tag = match[1].toLowerCase();
-    const rawInner = match[2];
-    const text = stripTags(rawInner);
+/** Collapses whitespace across runs, merges runs of equal style, and trims the ends. */
+function normalizeSpans(spans: TextSpan[]): TextSpan[] {
+  const out: TextSpan[] = [];
+  for (const span of spans) {
+    let text = span.text.replace(/[ \t]+/g, ' ').replace(/ ?\n ?/g, '\n');
+    const last = out[out.length - 1];
+    if (!last || /\s$/.test(last.text)) text = text.replace(/^ /, '');
+    if (!last) text = text.trimStart();
     if (!text) continue;
-
-    if (tag === 'h1') blocks.push({ type: 'h1', text });
-    else if (tag === 'h2') blocks.push({ type: 'h2', text });
-    else if (tag === 'h3' || tag === 'h4') blocks.push({ type: 'h3', text });
-    else if (tag === 'li') blocks.push({ type: 'li', text });
-    else if (tag === 'pre') blocks.push({ type: 'code', text });
-    else blocks.push({ type: 'p', text });
-  }
-
-  if (blocks.length === 0) {
-    const plain = stripTags(html);
-    if (plain) {
-      for (const para of plain.split(/\n{2,}/)) {
-        const cleaned = para.trim();
-        if (cleaned) blocks.push({ type: 'p', text: cleaned });
-      }
+    if (
+      last &&
+      last.bold === span.bold &&
+      last.italic === span.italic &&
+      last.code === span.code &&
+      last.link === span.link
+    ) {
+      last.text += text;
+    } else {
+      out.push({ ...span, text });
     }
   }
+  while (out.length > 0) {
+    const last = out[out.length - 1];
+    last.text = last.text.trimEnd();
+    if (last.text) break;
+    out.pop();
+  }
+  return out;
+}
+
+/** Reads the HTML that mammoth (Word) and marked (Markdown) produce. */
+export function htmlToBlocks(html: string): DocBlock[] {
+  const blocks: DocBlock[] = [];
+  const lists: { ordered: boolean; next: number }[] = [];
+  const links: (string | undefined)[] = [];
+  let spans: TextSpan[] = [];
+  let bold = 0;
+  let italic = 0;
+  let code = 0;
+  let pre = false;
+  let preText = '';
+  let type: DocBlock['type'] = 'p';
+  let item: { marker?: string; level: number } | null = null;
+
+  let tableDepth = 0;
+  let rows: TableCell[][] = [];
+  let cell: TableCell | null = null;
+  let imagesInTable: DocBlock[] = [];
+
+  const flush = () => {
+    if (cell) {
+      // Inside a table, block boundaries become line breaks within the cell.
+      if (spans.length > 0 && !/\n$/.test(spans[spans.length - 1].text)) spans.push({ text: '\n' });
+      return;
+    }
+    const clean = normalizeSpans(spans);
+    spans = [];
+    if (clean.length === 0) return;
+    const block: DocBlock = { type, text: spansToText(clean) };
+    if (clean.some((span) => span.bold || span.italic || span.code || span.link)) block.spans = clean;
+    if (type === 'p' && item) {
+      block.type = 'li';
+      block.level = item.level;
+      if (item.marker) block.marker = item.marker;
+      item = null;
+    }
+    blocks.push(block);
+  };
+
+  const closeCell = () => {
+    if (!cell) return;
+    cell.spans = normalizeSpans(spans);
+    spans = [];
+    cell = null;
+  };
+
+  const addText = (raw: string) => {
+    const text = decodeHtmlEntities(raw);
+    if (pre) {
+      preText += text;
+      return;
+    }
+    const span: TextSpan = { text: text.replace(/\s+/g, ' ') };
+    if (bold > 0) span.bold = true;
+    if (italic > 0) span.italic = true;
+    if (code > 0) span.code = true;
+    const link = links[links.length - 1];
+    if (link) span.link = link;
+    spans.push(span);
+  };
+
+  let pos = 0;
+  while (pos < html.length) {
+    const open = html.indexOf('<', pos);
+    if (open === -1) {
+      addText(html.slice(pos));
+      break;
+    }
+    if (open > pos) addText(html.slice(pos, open));
+    if (html.startsWith('<!--', open)) {
+      const end = html.indexOf('-->', open);
+      pos = end === -1 ? html.length : end + 3;
+      continue;
+    }
+    const close = html.indexOf('>', open);
+    const nameMatch = /^<(\/?)([a-z][a-z0-9]*)/i.exec(html.slice(open, open + 20));
+    if (close === -1 || !nameMatch) {
+      addText('<');
+      pos = open + 1;
+      continue;
+    }
+    const tag = html.slice(open, close + 1);
+    const closing = nameMatch[1] === '/';
+    const name = nameMatch[2].toLowerCase();
+    const step = closing ? -1 : 1;
+    pos = close + 1;
+
+    if (name === 'script' || name === 'style') {
+      const end = closing ? -1 : html.toLowerCase().indexOf(`</${name}`, pos);
+      if (end !== -1) pos = end;
+    } else if (name === 'strong' || name === 'b') {
+      bold = Math.max(0, bold + step);
+    } else if (name === 'em' || name === 'i') {
+      italic = Math.max(0, italic + step);
+    } else if (name === 'code') {
+      code = Math.max(0, code + step);
+    } else if (name === 'a') {
+      if (closing) {
+        links.pop();
+      } else {
+        const href = getHtmlAttribute(tag, 'href');
+        links.push(href && /^(https?:|mailto:)/i.test(href) && URL.canParse(href) ? href : undefined);
+      }
+    } else if (name === 'br') {
+      if (pre) preText += '\n';
+      else spans.push({ text: '\n' });
+    } else if (name === 'img') {
+      const image: DocBlock = {
+        type: 'image',
+        text: getHtmlAttribute(tag, 'alt') ?? '',
+        src: getHtmlAttribute(tag, 'src') ?? '',
+      };
+      if (tableDepth > 0) {
+        imagesInTable.push(image);
+      } else {
+        flush();
+        blocks.push(image);
+      }
+    } else if (/^h[1-6]$/.test(name)) {
+      flush();
+      type = closing ? 'p' : name === 'h1' ? 'h1' : name === 'h2' ? 'h2' : 'h3';
+    } else if (name === 'ul' || name === 'ol') {
+      flush();
+      if (closing) lists.pop();
+      else lists.push({ ordered: name === 'ol', next: Number(getHtmlAttribute(tag, 'start') ?? 1) });
+    } else if (name === 'li') {
+      flush();
+      item = null;
+      if (!closing) {
+        const list = lists[lists.length - 1];
+        const marker = list?.ordered ? `${list.next++}.` : undefined;
+        if (cell) spans.push({ text: `${marker ?? '-'} ` });
+        else item = { marker, level: Math.max(0, lists.length - 1) };
+      }
+    } else if (name === 'pre' && !cell) {
+      flush();
+      if (closing && preText.trim()) {
+        blocks.push({ type: 'code', text: preText.replace(/^\n|\s+$/g, '') });
+      }
+      pre = !closing;
+      preText = '';
+    } else if (name === 'table') {
+      // A table nested in a cell is flattened into that cell's text.
+      if (!closing && tableDepth === 0) {
+        flush();
+        rows = [];
+        imagesInTable = [];
+      }
+      tableDepth = Math.max(0, tableDepth + step);
+      if (closing && tableDepth === 0) {
+        closeCell();
+        const filled = rows.filter((row) => row.length > 0);
+        const text = filled.map((row) => row.map((c) => spansToText(c.spans)).join('\t')).join('\n');
+        if (text.trim()) blocks.push({ type: 'table', text, rows: filled });
+        blocks.push(...imagesInTable);
+        rows = [];
+      } else {
+        flush();
+      }
+    } else if (tableDepth === 1 && name === 'tr') {
+      closeCell();
+      if (!closing) rows.push([]);
+    } else if (tableDepth === 1 && (name === 'td' || name === 'th')) {
+      closeCell();
+      if (!closing) {
+        const count = (attr: string) =>
+          Math.min(1000, Math.max(1, Math.floor(Number(getHtmlAttribute(tag, attr))) || 1));
+        cell = { spans: [], colSpan: count('colspan'), rowSpan: count('rowspan') };
+        if (name === 'th') cell.header = true;
+        if (rows.length === 0) rows.push([]);
+        rows[rows.length - 1].push(cell);
+        spans = [];
+      }
+    } else if (tableDepth > 1 && (name === 'td' || name === 'th') && closing) {
+      spans.push({ text: ' ' });
+    } else if (/^(p|div|blockquote|tr|hr|section|article|dt|dd)$/.test(name)) {
+      flush();
+    }
+  }
+  flush();
 
   return blocks;
+}
+
+function spansToMarkdown(spans: TextSpan[]): string {
+  return spans
+    .map((span) => {
+      // Markers must touch the text they style, so surrounding spaces stay outside.
+      const [, before, body, after] = /^(\s*)([\s\S]*?)(\s*)$/.exec(span.text)!;
+      if (!body) return span.text;
+      let text = span.code ? `\`${body}\`` : body;
+      if (span.italic) text = `*${text}*`;
+      if (span.bold) text = `**${text}**`;
+      if (span.link) text = `[${text}](${span.link})`;
+      return before + text + after;
+    })
+    .join('');
+}
+
+/** Puts each cell at every grid position it covers; positions no cell covers hold null. */
+export function tableToGrid(rows: TableCell[][]): (TableCell | null)[][] {
+  const grid: (TableCell | null)[][] = rows.map(() => []);
+  rows.forEach((row, r) => {
+    let c = 0;
+    for (const cell of row) {
+      while (grid[r][c]) c++;
+      for (let dr = 0; dr < cell.rowSpan && r + dr < rows.length; dr++) {
+        for (let dc = 0; dc < cell.colSpan; dc++) grid[r + dr][c + dc] = cell;
+      }
+      c += cell.colSpan;
+    }
+  });
+  const width = Math.max(0, ...grid.map((row) => row.length));
+  return grid.map((row) => Array.from({ length: width }, (_, c) => row[c] ?? null));
+}
+
+/** Whether position (r, c) is the top-left corner of its cell. */
+export function isCellOrigin(grid: (TableCell | null)[][], r: number, c: number): boolean {
+  const cell = grid[r][c];
+  return !!cell && grid[r - 1]?.[c] !== cell && grid[r][c - 1] !== cell;
+}
+
+function tableToMarkdown(rows: TableCell[][]): string {
+  const grid = tableToGrid(rows);
+  const lines = grid.map((row, r) => {
+    const texts = row.map((cell, c) =>
+      cell && isCellOrigin(grid, r, c)
+        ? spansToMarkdown(cell.spans).replace(/\|/g, '\\|').replace(/\n/g, '<br>')
+        : ''
+    );
+    return `| ${texts.join(' | ')} |`;
+  });
+  lines.splice(1, 0, `|${' --- |'.repeat(grid[0]?.length ?? 0)}`);
+  return lines.join('\n');
+}
+
+export function imagePlaceholder(block: DocBlock): string {
+  return block.text ? `[Image: ${block.text}]` : '[Image]';
 }
 
 export function blocksToMarkdown(blocks: DocBlock[]): string {
   return blocks
     .map((block) => {
+      const text = (block.spans ? spansToMarkdown(block.spans) : block.text).replace(/\n/g, '  \n');
       switch (block.type) {
         case 'h1':
-          return `# ${block.text}`;
+          return `# ${text}`;
         case 'h2':
-          return `## ${block.text}`;
+          return `## ${text}`;
         case 'h3':
-          return `### ${block.text}`;
+          return `### ${text}`;
         case 'li':
-          return `- ${block.text}`;
+          return `${'    '.repeat(block.level ?? 0)}${block.marker ?? '-'} ${text}`;
         case 'code':
           return `\`\`\`\n${block.text}\n\`\`\``;
+        case 'table':
+          return tableToMarkdown(block.rows ?? []);
+        case 'image':
+          return imagePlaceholder(block);
         default:
-          return block.text;
+          return text;
       }
     })
     .join('\n\n');
@@ -395,6 +1252,11 @@ export function getPdfImageRenderScale(
   if (tier === 'pro' || tier === 'strong') return 2.5;
   if (tier === 'ultra') return 3.0;
   return 1.75;
+}
+
+/** Browsers cannot draw a picture above a certain size, so huge pages get the largest scale that works. */
+export function limitRenderScale(width: number, height: number, scale: number): number {
+  return Math.min(scale, 32767 / Math.max(width, height), Math.sqrt(16384 ** 2 / (width * height)));
 }
 
 export type DocumentQualityTier = 'eco' | 'standard' | 'pro' | 'ultra';

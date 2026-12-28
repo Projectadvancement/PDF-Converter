@@ -72,6 +72,16 @@ test('chooseBestCompressedCandidate picks raster output when it shrinks below or
   });
 });
 
+test('chooseBestCompressedCandidate keeps real text when that is also the smaller file', () => {
+  const decision = chooseBestCompressedCandidate({
+    originalSize: 1_000_000,
+    rasterSize: 620_000,
+    repackedSize: 90_000,
+  });
+  assert.equal(decision.kind, 'repacked');
+  assert.equal(decision.savedPercent, 91);
+});
+
 test('chooseBestCompressedCandidate falls back to lossless repacked PDF when raster is >= original', () => {
   const equalCase = chooseBestCompressedCandidate({
     originalSize: 50_000,

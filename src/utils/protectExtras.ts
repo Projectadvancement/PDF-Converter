@@ -1,5 +1,6 @@
-import { PDFDocument, type PDFPage, StandardFonts, degrees, rgb } from 'pdf-lib';
+import { type PDFPage, StandardFonts, degrees, rgb } from 'pdf-lib';
 import { parseHexRgbColor, sanitizeWinAnsiText } from './formatters';
+import { loadPdfForEditing } from './loadPdf';
 import {
   getUprightPageDimensions,
   mapVisualPointToPdf,
@@ -234,7 +235,7 @@ export async function applyWatermarkToPdf(
 
   onProgress?.(10, 'Loading PDF in memory...');
   const srcBytes = await sourceFile.arrayBuffer();
-  const pdfDoc = await PDFDocument.load(srcBytes, { ignoreEncryption: true });
+  const pdfDoc = await loadPdfForEditing(srcBytes, sourceFile.name);
   const pages = pdfDoc.getPages();
   const totalPages = pages.length;
 
@@ -348,7 +349,7 @@ export async function applyPageNumbersToPdf(
 ): Promise<ProtectOutputResult> {
   onProgress?.(10, 'Loading PDF in memory...');
   const srcBytes = await sourceFile.arrayBuffer();
-  const pdfDoc = await PDFDocument.load(srcBytes, { ignoreEncryption: true });
+  const pdfDoc = await loadPdfForEditing(srcBytes, sourceFile.name);
   const pages = pdfDoc.getPages();
   const totalPages = pages.length;
 

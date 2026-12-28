@@ -1,5 +1,7 @@
 import { PDFDocument, type PDFPage, PageSizes, StandardFonts, rgb } from 'pdf-lib';
 import type * as pdfjsTypes from 'pdfjs-dist';
+import { limitRenderScale } from './formatters';
+import { loadPdfForEditing } from './loadPdf';
 import type { ProtectOutputResult } from './protectExtras';
 
 export type RedactPatternKind = 'email' | 'phone' | 'id-card';
@@ -17,12 +19,29 @@ export interface RedactBox {
   enabled: boolean;
 }
 
+interface Point {
+  x: number;
+  y: number;
+}
+
+/** What is needed to find single letters inside a piece of text. */
+export interface TextLayout {
+  /** Start and end of the text along its lower edge, then along its upper edge (0..1 of the page). */
+  corners: [Point, Point, Point, Point];
+  fontName: string;
+  /** Full width, counted in letter sizes. */
+  widthEm: number;
+  /** False for right-to-left and vertical text: the order of its letters is not their position. */
+  splittable: boolean;
+}
+
 export interface VisualTextSpan {
   str: string;
   xPct: number;
   yPct: number;
   wPct: number;
   hPct: number;
+  layout?: TextLayout;
 }
 
 export interface TextLineSegment {
@@ -33,6 +52,7 @@ export interface TextLineSegment {
   wPct: number;
   hPct: number;
   text: string;
+  layout?: TextLayout;
 }
 
 export interface ExtractedTextLine {
@@ -41,9 +61,13 @@ export interface ExtractedTextLine {
   segments: TextLineSegment[];
 }
 
+/** Real letter widths, in letter sizes, by font name and letter. */
+export type LetterWidths = Map<string, Map<string, number>>;
+
 export interface PageExtractedLines {
   pageNumber: number;
   lines: ExtractedTextLine[];
+  letterWidths?: LetterWidths;
 }
 
 export function clampRedactBoxRect(rect: {
@@ -75,11 +99,7 @@ export function resizeRedactBoxRect(
   };
 }
 
-export function applyAffinePoint(
-  m: readonly number[],
-  x: number,
-  y: number
-): { x: number; y: number } {
+export function applyAffinePoint(m: readonly number[], x: number, y: number): Point {
   return {
     x: m[0] * x + m[2] * y + m[4],
     y: m[1] * x + m[3] * y + m[5],
@@ -87,14 +107,22 @@ export function applyAffinePoint(
 }
 
 export function mapPdfTextItemToVisualSpan(
-  item: { str: string; transform: readonly number[]; width: number; height: number },
+  item: {
+    str: string;
+    transform: readonly number[];
+    width: number;
+    height: number;
+    dir?: string;
+    fontName?: string;
+  },
   viewportTransform: readonly number[],
   viewportWidth: number,
   viewportHeight: number
 ): VisualTextSpan | null {
   if (!item.str || viewportWidth <= 0 || viewportHeight <= 0) return null;
 
-  const [ta, tb, tc, td, te, tf] = item.transform;
+  const [ta, tb, tc, td] = item.transform;
+  let [, , , , te, tf] = item.transform;
   const baseLen = Math.hypot(ta, tb) || 1;
   const ux = ta / baseLen;
   const uy = tb / baseLen;
@@ -106,8 +134,15 @@ export function mapPdfTextItemToVisualSpan(
   const spanW = Math.max(2, item.width || baseLen * item.str.length * 0.5);
   const spanH = Math.max(item.height || 0, ascLen, baseLen, 6);
 
-  const descOffset = -0.22 * spanH;
-  const ascOffset = 0.86 * spanH;
+  let descOffset = -0.22 * spanH;
+  let ascOffset = 0.86 * spanH;
+  if (item.dir === 'ttb') {
+    // Vertical text hangs down from its starting point and is centred on it.
+    te -= (ux * spanW) / 2;
+    tf -= (uy * spanW) / 2;
+    descOffset = -spanH - 0.15 * baseLen;
+    ascOffset = 0.15 * baseLen;
+  }
 
   const c0 = applyAffinePoint(viewportTransform, te + ax * descOffset, tf + ay * descOffset);
   const c1 = applyAffinePoint(
@@ -138,6 +173,15 @@ export function mapPdfTextItemToVisualSpan(
     yPct,
     wPct,
     hPct,
+    layout: {
+      corners: [c0, c1, c2, c3].map((c) => ({
+        x: c.x / viewportWidth,
+        y: c.y / viewportHeight,
+      })) as TextLayout['corners'],
+      fontName: item.fontName ?? '',
+      widthEm: item.width / baseLen,
+      splittable: item.dir !== 'rtl' && item.dir !== 'ttb',
+    },
   };
 }
 
@@ -202,6 +246,7 @@ export function buildTextLinesFromSpans(
         wPct: span.wPct,
         hPct: span.hPct,
         text: span.str,
+        layout: span.layout,
       });
     }
 
@@ -223,10 +268,47 @@ function estimateCharAdvance(ch: string): number {
   return 0.52;
 }
 
+/** Where the letters `from`..`to` of a piece of text start and end, as fractions of its length. */
+function findLetterRange(
+  { text, layout }: TextLineSegment,
+  from: number,
+  to: number,
+  letterWidths?: LetterWidths
+): [number, number] {
+  if (layout && !layout.splittable) return [0, 1];
+
+  const fontWidths = layout && letterWidths?.get(layout.fontName);
+  const widths = Array.from({ length: text.length }, (_, i) =>
+    fontWidths?.get(text[i]) ?? estimateCharAdvance(text[i])
+  );
+  const natural = widths.reduce((sum, w) => sum + w, 0);
+  const candidates = [widths];
+  const extra = (layout?.widthEm ?? 0) - natural;
+  if (fontWidths && Math.abs(extra) < natural) {
+    // The PDF does not say if extra room was added to every letter or only to the spaces, so the
+    // box covers both. Without extra room the results are the same.
+    const spaces = text.split(' ').length - 1;
+    candidates.push(widths.map((w) => w + extra / text.length));
+    if (spaces) candidates.push(widths.map((w, i) => (text[i] === ' ' ? w + extra / spaces : w)));
+  }
+
+  let start = 1;
+  let end = 0;
+  for (const candidate of candidates) {
+    const total = candidate.reduce((sum, w) => sum + w, 0);
+    const before = candidate.slice(0, from).reduce((sum, w) => sum + w, 0);
+    const until = candidate.slice(0, to).reduce((sum, w) => sum + w, 0);
+    start = Math.min(start, before / total);
+    end = Math.max(end, until / total);
+  }
+  return [start, end];
+}
+
 export function extractRectForLineMatch(
   line: ExtractedTextLine,
   matchStart: number,
-  matchEnd: number
+  matchEnd: number,
+  letterWidths?: LetterWidths
 ): { xPct: number; yPct: number; wPct: number; hPct: number } | null {
   let minX = Number.POSITIVE_INFINITY;
   let minY = Number.POSITIVE_INFINITY;
@@ -235,32 +317,31 @@ export function extractRectForLineMatch(
 
   for (const seg of line.segments) {
     if (seg.charEnd <= matchStart || seg.charStart >= matchEnd) continue;
-    const text = seg.text;
-    const segLen = Math.max(1, text.length);
+    const segLen = Math.max(1, seg.text.length);
     const localStart = Math.max(0, Math.min(segLen, matchStart - seg.charStart));
     const localEnd = Math.max(0, Math.min(segLen, matchEnd - seg.charStart));
 
-    let totalWeight = 0;
-    let startWeight = 0;
-    let endWeight = 0;
-    for (let i = 0; i < segLen; i++) {
-      const w = estimateCharAdvance(text[i] ?? 'a');
-      if (i < localStart) startWeight += w;
-      if (i < localEnd) endWeight += w;
-      totalWeight += w;
+    const right = seg.xPct + seg.wPct;
+    const bottom = seg.yPct + seg.hPct;
+    const [lowStart, lowEnd, highStart, highEnd] = seg.layout?.corners ?? [
+      { x: seg.xPct, y: bottom },
+      { x: right, y: bottom },
+      { x: seg.xPct, y: seg.yPct },
+      { x: right, y: seg.yPct },
+    ];
+    for (const frac of findLetterRange(seg, localStart, localEnd, letterWidths)) {
+      for (const [a, b] of [
+        [lowStart, lowEnd],
+        [highStart, highEnd],
+      ]) {
+        const x = Math.min(1, Math.max(0, a.x + (b.x - a.x) * frac));
+        const y = Math.min(1, Math.max(0, a.y + (b.y - a.y) * frac));
+        minX = Math.min(minX, x);
+        maxX = Math.max(maxX, x);
+        minY = Math.min(minY, y);
+        maxY = Math.max(maxY, y);
+      }
     }
-
-    const denom = totalWeight > 0 ? totalWeight : segLen;
-    const fracStart = Math.max(0, Math.min(1, startWeight / denom));
-    const fracEnd = Math.max(0, Math.min(1, endWeight / denom));
-
-    const sx = seg.xPct + fracStart * seg.wPct;
-    const ex = seg.xPct + fracEnd * seg.wPct;
-
-    minX = Math.min(minX, sx);
-    maxX = Math.max(maxX, ex);
-    minY = Math.min(minY, seg.yPct);
-    maxY = Math.max(maxY, seg.yPct + seg.hPct);
   }
 
   if (!Number.isFinite(minX) || !Number.isFinite(maxX) || maxX <= minX) {
@@ -276,26 +357,59 @@ export function extractRectForLineMatch(
   return { xPct, yPct, wPct, hPct };
 }
 
+interface SearchLetter {
+  key: string;
+  start: number;
+  end: number;
+  gapBefore: boolean;
+  line: ExtractedTextLine | null;
+  /** Widely spaced headings read as "S E C R E T", so gaps mean nothing there. */
+  spacedOut: boolean;
+}
+
+/** Letters with their accents joined, because the same accented letter can be stored in several ways. */
+function toSearchLetters(text: string, line: ExtractedTextLine | null = null): SearchLetter[] {
+  const letters = [...text.matchAll(/(\s*)(\S\p{M}*)/gu)].map((m, i) => ({
+    key: m[2].normalize('NFC').toLowerCase(),
+    start: m.index + m[1].length,
+    end: m.index + m[0].length,
+    gapBefore: i === 0 || m[1].length > 0,
+    line,
+  }));
+  const gaps = letters.filter((letter) => letter.gapBefore).length;
+  const spacedOut = letters.length > 3 && gaps > letters.length * 0.8;
+  return letters.map((letter) => ({ ...letter, spacedOut }));
+}
+
+/** Finds a phrase, also where it wraps onto the next line; each line then gets its own box. */
 export function findSearchMatchesInDocumentLines(
   pages: PageExtractedLines[],
   query: string
 ): RedactBox[] {
-  const cleanQuery = query.trim();
-  if (!cleanQuery) return [];
+  const wanted = toSearchLetters(query);
+  if (wanted.length === 0) return [];
 
-  const lowerQuery = cleanQuery.toLowerCase();
   const matches: RedactBox[] = [];
   let seq = 0;
 
   for (const page of pages) {
-    for (const line of page.lines) {
-      const lowerLine = line.text.toLowerCase();
-      let fromIdx = 0;
-      while (fromIdx <= lowerLine.length - lowerQuery.length) {
-        const hitIdx = lowerLine.indexOf(lowerQuery, fromIdx);
-        if (hitIdx === -1) break;
-        const matchEnd = hitIdx + lowerQuery.length;
-        const rect = extractRectForLineMatch(line, hitIdx, matchEnd);
+    const letters = page.lines.flatMap((line) => toSearchLetters(line.text, line));
+    for (let i = 0; i + wanted.length <= letters.length; i++) {
+      const isMatch = wanted.every(({ key, gapBefore }, k) => {
+        const letter = letters[i + k];
+        return (
+          letter.key === key && (k === 0 || letter.spacedOut || letter.gapBefore === gapBefore)
+        );
+      });
+      if (!isMatch) continue;
+
+      const hit = letters.slice(i, i + wanted.length);
+      for (const line of new Set(hit.map((letter) => letter.line))) {
+        if (!line) continue;
+        const onLine = hit.filter((letter) => letter.line === line);
+        const start = onLine[0].start;
+        const end = onLine[onLine.length - 1].end;
+        const rect = extractRectForLineMatch(line, start, end, page.letterWidths);
         if (rect) {
           seq++;
           matches.push({
@@ -303,12 +417,12 @@ export function findSearchMatchesInDocumentLines(
             pageNumber: page.pageNumber,
             ...rect,
             source: 'search',
-            label: line.text.slice(hitIdx, matchEnd),
+            label: line.text.slice(start, end),
             enabled: true,
           });
         }
-        fromIdx = matchEnd;
       }
+      i += wanted.length - 1;
     }
   }
 
@@ -316,8 +430,9 @@ export function findSearchMatchesInDocumentLines(
 }
 
 const EMAIL_REGEX = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g;
+// The second form is for numbers that end in a short group, such as 0912 345 678 or 0171 123 45 67.
 const PHONE_REGEX =
-  /(?<![\d-])(?:\+?\d{1,3}[\s.-]?)?(?:\(\d{2,4}\)|\d{2,4})[\s.-]?\d{3,4}[\s.-]?\d{4}(?![\d-])/g;
+  /(?<![\d-])(?:(?:\+?\d{1,3}[\s.-]?)?(?:\(\d{2,4}\)|\d{2,4})[\s.-]?\d{3,4}[\s.-]?\d{4}(?![\d-])|(?<!\d[\s.,])(?:\+\d{1,3}[\s.-]?|0)\d{2,3}[\s.-]\d{3}[\s.-](?:\d{3}|\d{2}[\s.-]\d{2})(?![\d-]))/g;
 const SSN_OR_ID_REGEX =
   /(?:\b\d{3}[-\s]\d{2}[-\s]\d{4}\b|\b(?:\d{4}[-\s]?){3}\d{1,4}\b|\b(?:ID|PASSPORT|ACCT|TIN|EIN|DL)[-:\s#]*[A-Z0-9-]{5,14}\b)/gi;
 
@@ -353,7 +468,12 @@ export function detectSmartPatternsInDocumentLines(
           }
         }
 
-        const rect = extractRectForLineMatch(line, m.index, m.index + raw.length);
+        const rect = extractRectForLineMatch(
+          line,
+          m.index,
+          m.index + raw.length,
+          page.letterWidths
+        );
         if (rect) {
           seq++;
           matches.push({
@@ -405,6 +525,59 @@ export async function extractDocumentTextLines(
   return result;
 }
 
+/** Warns about pages that search and detection cannot look at. */
+export function describeTextlessPages(pages: PageExtractedLines[]): string {
+  const textless = pages.filter((page) => page.lines.length === 0).length;
+  if (textless === 0) return '';
+  if (textless === pages.length) {
+    return ' This PDF has no selectable text (it looks scanned), so nothing can be found automatically. Draw the boxes by hand.';
+  }
+  return ` ${textless} of ${pages.length} pages have no selectable text (scanned or blank), so check those by eye.`;
+}
+
+/**
+ * Reads the real letter widths of each font on these pages, so that boxes sit exactly on the text.
+ * Slow on pages with large pictures, so call it only for pages that need boxes.
+ */
+export async function measureLetterWidths(
+  pdfjsDoc: pdfjsTypes.PDFDocumentProxy,
+  pages: PageExtractedLines[],
+  OPS: typeof pdfjsTypes.OPS
+): Promise<void> {
+  for (const target of pages) {
+    if (target.letterWidths) continue;
+    const page = await pdfjsDoc.getPage(target.pageNumber);
+    const letterWidths: LetterWidths = new Map();
+    try {
+      const { fnArray, argsArray } = await page.getOperatorList();
+      let font = '';
+      const savedFonts: string[] = [];
+      fnArray.forEach((fn, i) => {
+        if (fn === OPS.save || fn === OPS.paintFormXObjectBegin) savedFonts.push(font);
+        else if (fn === OPS.restore || fn === OPS.paintFormXObjectEnd) font = savedFonts.pop() ?? font;
+        else if (fn === OPS.setFont) font = argsArray[i][0];
+        else if (fn === OPS.showText) {
+          const widths = letterWidths.get(font) ?? new Map<string, number>();
+          letterWidths.set(font, widths);
+          for (const glyph of argsArray[i][0]) {
+            if (!glyph?.unicode) continue;
+            // One glyph can stand for several letters, such as "ﬁ".
+            const letters: string = glyph.unicode.normalize('NFKC');
+            for (const letter of letters) {
+              if (letters.length === 1 || !widths.has(letter)) {
+                widths.set(letter, glyph.width / 1000 / letters.length);
+              }
+            }
+          }
+        }
+      });
+      target.letterWidths = letterWidths;
+    } finally {
+      page.cleanup();
+    }
+  }
+}
+
 /**
  * TRUE permanent pixel-level redaction:
  * - Pages containing enabled redaction boxes are rendered onto an offscreen canvas at 2.0x scale,
@@ -446,7 +619,7 @@ export async function saveVisiblePagesOnly(pdfDoc: PDFDocument): Promise<Uint8Ar
 export async function applyRedactionsToPdf(
   sourceFile: File,
   boxes: RedactBox[],
-  pdfjsLib: typeof pdfjsTypes,
+  openPdf: (data: Uint8Array) => pdfjsTypes.PDFDocumentLoadingTask,
   onProgress?: (pct: number, msg: string) => void
 ): Promise<ProtectOutputResult> {
   const enabledBoxes = boxes.filter((b) => b.enabled);
@@ -456,7 +629,7 @@ export async function applyRedactionsToPdf(
 
   onProgress?.(8, 'Loading PDF in memory...');
   const srcBytes = await sourceFile.arrayBuffer();
-  const pdfDoc = await PDFDocument.load(srcBytes, { ignoreEncryption: true });
+  const pdfDoc = await loadPdfForEditing(srcBytes, sourceFile.name);
   const totalPages = pdfDoc.getPageCount();
 
   const boxesByPage = new Map<number, RedactBox[]>();
@@ -471,10 +644,7 @@ export async function applyRedactionsToPdf(
     throw new Error('No valid pages selected for redaction.');
   }
 
-  const loadingTask = pdfjsLib.getDocument({
-    data: new Uint8Array(srcBytes),
-    useSystemFonts: true,
-  });
+  const loadingTask = openPdf(new Uint8Array(srcBytes));
 
   let pdfjsDoc: pdfjsTypes.PDFDocumentProxy | null = null;
   let stampedPages = 0;
@@ -502,7 +672,9 @@ export async function applyRedactionsToPdf(
         const uprightW = Math.max(1, baseViewport.width);
         const uprightH = Math.max(1, baseViewport.height);
 
-        const renderViewport = pdfjsPage.getViewport({ scale: 2.0 });
+        const renderViewport = pdfjsPage.getViewport({
+          scale: limitRenderScale(uprightW, uprightH, 2.0),
+        });
         offscreen.width = Math.max(1, Math.round(renderViewport.width));
         offscreen.height = Math.max(1, Math.round(renderViewport.height));
 
