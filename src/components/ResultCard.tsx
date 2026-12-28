@@ -29,7 +29,8 @@ function triggerCleanDownload(blob: Blob, fileName: string) {
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
-  window.setTimeout(() => URL.revokeObjectURL(tempUrl), 1500);
+  // Phones ask before saving, and the file must still be there when the person answers.
+  window.setTimeout(() => URL.revokeObjectURL(tempUrl), 60_000);
 }
 
 export const ResultCard: React.FC<ResultCardProps> = ({

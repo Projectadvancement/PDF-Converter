@@ -24,6 +24,7 @@ import type { ProtectOutputResult } from '../utils/protectExtras';
 import {
   applyRedactionsToPdf,
   clampRedactBoxRect,
+  onlyNewBoxes,
   createSampleRedactPdf,
   describeTextlessPages,
   detectSmartPatternsInDocumentLines,
@@ -313,22 +314,7 @@ export const RedactTab: React.FC<RedactTabProps> = ({ onStepChange }) => {
 
   const mergeUniqueBoxes = (incoming: RedactBox[]): { addedCount: number; firstHitPage: number | null } => {
     // Counted here because React runs a setBoxes updater later, after the count is needed.
-    const next = [...boxesRef.current];
-    const added: RedactBox[] = [];
-    for (const cand of incoming) {
-      const duplicate = next.some(
-        (existing) =>
-          existing.pageNumber === cand.pageNumber &&
-          existing.source === cand.source &&
-          Math.abs(existing.xPct - cand.xPct) < 0.008 &&
-          Math.abs(existing.yPct - cand.yPct) < 0.008 &&
-          Math.abs(existing.wPct - cand.wPct) < 0.015
-      );
-      if (!duplicate) {
-        next.push(cand);
-        added.push(cand);
-      }
-    }
+    const added = onlyNewBoxes(boxesRef.current, incoming);
     setBoxes((prev) => [...prev, ...added]);
     return { addedCount: added.length, firstHitPage: added[0]?.pageNumber ?? null };
   };
@@ -445,7 +431,9 @@ export const RedactTab: React.FC<RedactTabProps> = ({ onStepChange }) => {
       hPct: Math.abs(pt.yPct - start.yPct),
     };
 
-    if (finalRect.wPct >= 0.012 && finalRect.hPct >= 0.012) {
+    // Anything smaller than a few dots on the screen is a click, not a box.
+    const page = e.currentTarget.getBoundingClientRect();
+    if (finalRect.wPct * page.width >= 4 && finalRect.hPct * page.height >= 4) {
       const clamped = clampRedactBoxRect(finalRect);
       const id = `draw-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
       const next: RedactBox = {
@@ -606,7 +594,7 @@ export const RedactTab: React.FC<RedactTabProps> = ({ onStepChange }) => {
   const enabledCount = boxes.filter((b) => b.enabled).length;
 
   return (
-    <div className="grid grid-cols-1 gap-6 lg:grid-cols-[1fr_360px]">
+    <div inert={processing} className="grid grid-cols-1 gap-6 lg:grid-cols-[1fr_360px]">
       {/* Center / Main Column: Single-Page PDF Canvas & Interactive Draw/Edit Overlay */}
       <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5 dark:border-slate-800 dark:bg-[#131A26]">
         {/* Top Viewer Controls */}

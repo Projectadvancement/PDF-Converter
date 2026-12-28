@@ -25,6 +25,7 @@ export const MergeTool: React.FC<MergeToolProps> = ({ onBack }) => {
   const [progress, setProgress] = useState(0);
   const [statusMsg, setStatusMsg] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [skippedNote, setSkippedNote] = useState('');
   const [result, setResult] = useState<ConversionOutput | null>(null);
 
   const addFiles = async (files: File[]) => {
@@ -37,6 +38,12 @@ export const MergeTool: React.FC<MergeToolProps> = ({ onBack }) => {
       setError('Please select valid PDF (.pdf) files.');
       return;
     }
+    const skipped = files.filter((file) => !pdfs.includes(file)).map((file) => file.name);
+    setSkippedNote(
+      skipped.length > 0
+        ? `Not added, because only PDF files can be merged: ${skipped.join(', ')}. Convert can turn many other files into PDF first.`
+        : ''
+    );
 
     const newEntries: QueuedPdf[] = pdfs.map((file) => ({
       id: `${file.name}-${file.size}-${Math.random().toString(36).slice(2, 8)}`,
@@ -114,6 +121,7 @@ export const MergeTool: React.FC<MergeToolProps> = ({ onBack }) => {
 
   const handleReset = () => {
     setItems([]);
+    setSkippedNote('');
     setResult(null);
     setError(null);
     setProgress(0);
@@ -187,6 +195,12 @@ export const MergeTool: React.FC<MergeToolProps> = ({ onBack }) => {
                 </button>
               </div>
             </div>
+
+            {skippedNote && (
+              <p role="status" className="mt-3 break-words text-xs text-amber-700 dark:text-amber-300">
+                {skippedNote}
+              </p>
+            )}
 
             <ul className="mt-4 divide-y divide-slate-100 dark:divide-slate-800">
               {items.map((item, idx) => (

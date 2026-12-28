@@ -147,7 +147,10 @@ export const PageNumbersTab: React.FC<PageNumbersTabProps> = ({ onStepChange }) 
   })();
 
   return (
-    <div className="mx-auto grid max-w-5xl grid-cols-1 gap-6 lg:grid-cols-[320px_1fr]">
+    <div
+      inert={processing}
+      className="mx-auto grid max-w-5xl grid-cols-1 gap-6 lg:grid-cols-[320px_1fr]"
+    >
       {/* Left: File Banner + Placement Preview */}
       <div className="space-y-4">
         <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-[#131A26]">

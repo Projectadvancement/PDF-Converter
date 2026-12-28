@@ -200,7 +200,7 @@ export const ProtectPreviewCard: React.FC<ProtectPreviewCardProps> = ({
     window.setTimeout(() => {
       URL.revokeObjectURL(tempUrl);
       activeBlobUrlsRef.current.delete(tempUrl);
-    }, 1500);
+    }, 60_000);
   };
 
   const handleClearAndReset = () => {

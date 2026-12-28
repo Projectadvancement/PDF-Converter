@@ -149,7 +149,10 @@ export const CleanTab: React.FC<CleanTabProps> = ({ onStepChange }) => {
   const nothingChosen = !choices.removeDetails && !choices.removeHiddenContent;
 
   return (
-    <div className="mx-auto grid max-w-5xl grid-cols-1 gap-6 lg:grid-cols-[320px_1fr]">
+    <div
+      inert={processing}
+      className="mx-auto grid max-w-5xl grid-cols-1 gap-6 lg:grid-cols-[320px_1fr]"
+    >
       {/* Left: File Banner + Good to know */}
       <div className="space-y-4">
         <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-[#131A26]">

@@ -217,6 +217,12 @@ export const SplitTool: React.FC<SplitToolProps> = ({ onBack }) => {
                       onChange={(e) => {
                         setRangeInput(e.target.value);
                         setResult(null);
+                        // Keeps the marked pages and the button's page count in step with the typing.
+                        const typed = parsePageRanges(e.target.value, totalPages);
+                        if (!typed.error) {
+                          setSelectedPages(typed.pages);
+                          setRangeError(null);
+                        }
                       }}
                       onKeyDown={(e) => {
                         if (e.key === 'Enter') applyRange();
