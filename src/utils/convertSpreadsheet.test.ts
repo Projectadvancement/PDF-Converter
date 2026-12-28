@@ -5,6 +5,7 @@ import * as XLSX from 'xlsx';
 import {
   getShortDateFormat,
   readWorkbookForDisplay,
+  removeHiddenRowsAndColumns,
   sheetToDisplayedRows,
 } from './spreadsheetCells';
 
@@ -126,6 +127,14 @@ test('hidden sheets, rows and columns are left out of the PDF, and it says so', 
     assert.doesNotMatch(text, /secret|Pay|Salaries/);
     assert.match(note ?? '', /Hidden/);
   }
+});
+
+test('hiding a column keeps a title merged across it and leaves no empty gap', () => {
+  const sheet = XLSX.utils.aoa_to_sheet([['Title'], ['a', 'b', 'c'], ['d', 'e', 'f']]);
+  sheet['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: 2 } }];
+  sheet['!cols'] = [{ hidden: true }, {}, {}];
+  removeHiddenRowsAndColumns({ SheetNames: ['S'], Sheets: { S: sheet } });
+  assert.deepEqual(sheetToDisplayedRows(sheet), [['Title', ''], ['b', 'c'], ['e', 'f']]);
 });
 
 test('a stray cell far from the data does not make the sheet endless', () => {

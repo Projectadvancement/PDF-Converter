@@ -69,6 +69,7 @@ import {
   getCompressionPreset,
 } from './compressionPresets';
 import { copyPagesInto } from './copyPages';
+import { renderWordToPdf } from './docxToPdf';
 import { describePdfError, loadPdfForEditing } from './loadPdf';
 import { openPdf } from './openPdf';
 import { getPageText } from './pageText';
@@ -1110,6 +1111,31 @@ async function openOfficeFile(data: ArrayBuffer, fileName: string): Promise<JSZi
   }
 }
 
+/** Adds a picture stored in an Office file to the PDF, or gives null when the browser cannot read it. */
+async function embedOfficePicture(
+  pdfDoc: PDFDocument,
+  bytes: Uint8Array,
+  path: string,
+  profile: DocumentTierProfile
+): Promise<PDFImage | null> {
+  try {
+    if (bytes[0] === 0x89 && bytes[1] === 0x50) return await pdfDoc.embedPng(bytes);
+    if (bytes[0] === 0xff && bytes[1] === 0xd8) return await pdfDoc.embedJpg(bytes);
+  } catch {
+    // Fall through and let the browser decode it instead
+  }
+  try {
+    const type = /\.svg$/i.test(path) ? 'image/svg+xml' : '';
+    const file = new File([bytes as BlobPart], path.slice(path.lastIndexOf('/') + 1), { type });
+    const decoded = await imageFileToCompatibleBytes(file, profile);
+    return decoded.type === 'jpg'
+      ? await pdfDoc.embedJpg(decoded.bytes)
+      : await pdfDoc.embedPng(decoded.bytes);
+  } catch {
+    return null;
+  }
+}
+
 /** Display widths (in points) of a Word document's pictures, in document order. */
 async function readDocxImageWidths(docx: ArrayBuffer): Promise<number[]> {
   const zip = await JSZip.loadAsync(docx);
@@ -1871,9 +1897,26 @@ export async function convertFiles(
   if (sourceFormat === 'docx') {
     onProgress?.(25, 'Reading Word (.docx) document...');
     let arrayBuffer: ArrayBuffer | null = await primary.arrayBuffer();
-    const skippedNote = await describeSkippedWordParts(
-      await openOfficeFile(arrayBuffer, primary.name)
-    );
+    const zip = await openOfficeFile(arrayBuffer, primary.name);
+
+    let layoutNote: string | undefined;
+    if (targetFormat === 'pdf') {
+      try {
+        const { blob, pageCount, note } = await renderWordToPdf(
+          zip,
+          baseName,
+          (pdfDoc, bytes, path) => embedOfficePicture(pdfDoc, bytes, path, docProfile),
+          onProgress
+        );
+        onProgress?.(100, 'Done');
+        return { blob, fileName: `${baseName}.pdf`, mimeType: 'application/pdf', pageCount, note };
+      } catch (error) {
+        // Better a plain PDF with all the text than none.
+        console.error('Could not keep the layout of this Word file:', error);
+        layoutNote = 'The layout of this Word file could not be kept, so the PDF has a simple layout.';
+      }
+    }
+    const skippedNote = await describeSkippedWordParts(zip);
 
     if (targetFormat === 'txt' || (docProfile.textFirst && targetFormat === 'html')) {
       const result = await mammoth.extractRawText({ arrayBuffer });
@@ -1994,7 +2037,7 @@ ${bodyHtml}
         fileName: `${baseName}.pdf`,
         mimeType: 'application/pdf',
         pageCount,
-        note: [note, skippedNote].filter(Boolean).join(' ') || undefined,
+        note: [layoutNote, note, skippedNote].filter(Boolean).join(' ') || undefined,
       };
     }
   }

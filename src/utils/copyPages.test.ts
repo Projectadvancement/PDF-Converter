@@ -7,6 +7,7 @@ import {
   PDFName,
   PDFRawStream,
   PDFRef,
+  PDFString,
   StandardFonts,
   decodePDFRawStream,
 } from 'pdf-lib';
@@ -159,5 +160,58 @@ test('text typed into form fields is read, and found for redaction, on turned pa
       assert.ok(wPct * hPct < 0.05);
     }
     await pdf.loadingTask.destroy();
+  }
+});
+
+test('links that name their target reach the copied page', async () => {
+  for (const viaAction of [false, true]) {
+    const doc = await PDFDocument.create();
+    const [first, second] = [doc.addPage(), doc.addPage()];
+    doc.catalog.set(
+      name('Names'),
+      doc.context.obj({ Dests: { Kids: [{ Names: [PDFString.of('ch1'), { D: [second.ref, 'Fit'] }] }] } })
+    );
+    const target = PDFString.of('ch1');
+    first.node.addAnnot(
+      doc.context.register(
+        doc.context.obj({
+          Type: 'Annot',
+          Subtype: 'Link',
+          Rect: [0, 0, 9, 9],
+          ...(viaAction ? { A: { S: 'GoTo', D: target } } : { Dest: target }),
+        })
+      )
+    );
+    const merged = await PDFDocument.create();
+    (await copyPagesInto(merged, await reload(doc))).forEach((page) => merged.addPage(page));
+    const out = await reload(merged);
+    assert.equal(linkTarget(out, 0), out.getPage(1).ref);
+  }
+});
+
+test('hidden layers stay hidden and visible ones stay visible', async () => {
+  for (const startsOff of [false, true]) {
+    const doc = await PDFDocument.create();
+    const [shown, hidden] = ['Shown', 'Hidden'].map((title) =>
+      doc.context.register(doc.context.obj({ Type: 'OCG', Name: PDFString.of(title) }))
+    );
+    doc.catalog.set(
+      name('OCProperties'),
+      doc.context.obj({
+        OCGs: [shown, hidden],
+        D: startsOff ? { BaseState: 'OFF', ON: [shown] } : { OFF: [hidden] },
+      })
+    );
+    const page = doc.addPage();
+    page.node.set(name('Resources'), doc.context.obj({ Properties: { A: shown, B: hidden } }));
+    const merged = await PDFDocument.create();
+    const source = await reload(doc);
+    for (let i = 0; i < 2; i++) {
+      (await copyPagesInto(merged, source)).forEach((copy) => merged.addPage(copy));
+    }
+    const pdf = await getDocument({ data: await merged.save() }).promise;
+    const layers = [...(await pdf.getOptionalContentConfig())].map(([, layer]) => [layer.name, layer.visible]);
+    await pdf.loadingTask.destroy();
+    assert.deepEqual(layers, [['Shown', true], ['Hidden', false], ['Shown', true], ['Hidden', false]]);
   }
 });

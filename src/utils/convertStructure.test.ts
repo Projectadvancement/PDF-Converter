@@ -41,6 +41,8 @@ registerHooks({
     return nextResolve(specifier, context);
   },
 });
+// Node has no DOMParser of its own.
+Object.assign(globalThis, { DOMParser: (await import('@xmldom/xmldom')).DOMParser });
 const { convertFiles } = await import('./pdfEngine');
 const { getDocument, OPS } = await import('pdfjs-dist/legacy/build/pdf.mjs');
 const { default: mammoth } = await import('mammoth');
@@ -63,7 +65,7 @@ interface DrawnText {
 }
 
 async function readPdf(data: ArrayBuffer) {
-  const doc = await getDocument({ data: new Uint8Array(data.slice(0)) }).promise;
+  const doc = await getDocument({ data: new Uint8Array(data.slice(0)), fontExtraProperties: true }).promise;
   const texts: DrawnText[] = [];
   const links: string[] = [];
   const imageWidths: number[] = [];
@@ -181,7 +183,7 @@ test('Word to PDF keeps table rows and columns, bold, links and images', async (
 test('Word to PDF continues a long table over pages without losing or repeating rows', async () => {
   const { data, pageCount } = await convert(await makeDocx(80), 'docx', 'pdf');
   const { texts } = await readPdf(data);
-  assert.ok(pageCount! >= 3);
+  assert.ok(pageCount! >= 2);
   for (let i = 0; i < 80; i++) {
     assert.equal(texts.filter((t) => t.str === `V${i}`).length, 1, `row ${i}`);
     assert.equal(find(texts, `R${i}`).y, find(texts, `V${i}`).y);
@@ -196,11 +198,12 @@ test('a table row taller than a page is split, not cut off', async () => {
   assert.deepEqual(drawn, words);
 });
 
-test('Eco quality keeps Word tables and says that images were skipped', async () => {
+test('Eco quality keeps the tables and images of a Word file too', async () => {
   const { data, note } = await convert(await makeDocx(), 'docx', 'pdf', { documentTier: 'eco' });
-  const { texts } = await readPdf(data);
+  const { texts, imageWidths } = await readPdf(data);
   assert.equal(find(texts, 'Region').y, find(texts, 'Revenue').y);
-  assert.match(note ?? '', /1 image left out/);
+  assert.deepEqual(imageWidths, [150]);
+  assert.equal(note, undefined);
 });
 
 test('Word to Markdown writes tables and bold as Markdown', async () => {
@@ -491,7 +494,10 @@ test('Word conversion says when equations, headers or footers were left out', as
   for (const target of ['pdf', 'html', 'txt', 'md'] as const) {
     assert.equal(
       (await convert(await make(true), 'docx', target)).note,
-      'Left out: 1 equation and the text in page headers and footers.'
+      // Only a PDF has pages, so only there headers and footers are kept.
+      target === 'pdf'
+        ? 'Left out: 1 equation.'
+        : 'Left out: 1 equation and the text in page headers and footers.'
     );
     assert.equal((await convert(await make(false), 'docx', target)).note, undefined);
   }

@@ -53,6 +53,17 @@ export function removeHiddenRowsAndColumns(workbook: XLSX.WorkBook): boolean {
   for (const sheet of Object.values(workbook.Sheets)) {
     const rows = sheet['!rows'] ?? [];
     const columns = sheet['!cols'] ?? [];
+    // Excel shows the text of merged cells as long as any of them is visible, so move it there.
+    for (const { s, e } of sheet['!merges'] ?? []) {
+      let { r, c } = s;
+      while (r < e.r && rows[r]?.hidden) r++;
+      while (c < e.c && columns[c]?.hidden) c++;
+      const from = XLSX.utils.encode_cell(s);
+      const to = XLSX.utils.encode_cell({ r, c });
+      if (from === to || !sheet[from]) continue;
+      sheet[to] = sheet[from];
+      delete sheet[from];
+    }
     for (const [address, cell] of Object.entries(sheet)) {
       if (address.startsWith('!')) continue;
       const { r, c } = XLSX.utils.decode_cell(address);
@@ -79,11 +90,15 @@ export function sheetToDisplayedRows(sheet: XLSX.WorkSheet): string[][] {
       `This sheet reaches as far as cell ${XLSX.utils.encode_cell(end)}, which is too large to turn into a PDF. If something was typed out there by accident, delete it and try again.`
     );
   }
-  return XLSX.utils.sheet_to_json<string[]>(sheet, {
+  const rows = XLSX.utils.sheet_to_json<string[]>(sheet, {
     range: { s: { r: 0, c: 0 }, e: end },
     header: 1,
     defval: '',
     blankrows: false,
     raw: false,
   });
+  const columns = sheet['!cols'] ?? [];
+  return columns.some((column) => column?.hidden)
+    ? rows.map((row) => row.filter((_, c) => !columns[c]?.hidden))
+    : rows;
 }

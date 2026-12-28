@@ -30,6 +30,8 @@ registerHooks({
     };
   },
 });
+// Node has no DOMParser of its own.
+Object.assign(globalThis, { DOMParser: (await import('@xmldom/xmldom')).DOMParser });
 const { convertFiles } = await import('./pdfEngine');
 const { applyProtectStampsToPdf } = await import('./protectPdf');
 const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
@@ -83,9 +85,9 @@ async function readEmbeddedShapes(pdfBytes: ArrayBuffer): Promise<Set<string>> {
 
 function assertVietnameseIntact(
   { text, shapes }: { text: string; shapes: Set<string> },
-  fontFile = '400Regular/Arimo_400Regular.ttf'
+  fontFile = 'arimo/400Regular/Arimo_400Regular.ttf'
 ) {
-  const source = openFont(readFileSync(require.resolve(`@expo-google-fonts/arimo/${fontFile}`)));
+  const source = openFont(readFileSync(require.resolve(`@expo-google-fonts/${fontFile}`)));
   const undrawn = [...LETTERS].filter(
     (char) => !shapes.has(source.glyphForCodePoint(char.codePointAt(0)!).path.toSVG())
   );
@@ -109,7 +111,8 @@ test('Word to PDF keeps Vietnamese text', async () => {
     ],
   });
   const pdf = await convertToPdf(await Packer.toArrayBuffer(doc), 'báo cáo.docx', 'docx');
-  assertVietnameseIntact(pdf);
+  // A Word file that names no font uses Times New Roman.
+  assertVietnameseIntact(pdf, 'tinos/400Regular/Tinos_400Regular.ttf');
 });
 
 test('Markdown to PDF keeps Vietnamese text, including in code blocks', async () => {
@@ -152,7 +155,7 @@ test('Protect text stamps keep Vietnamese text', async () => {
     file,
     [VIETNAMESE, LETTERS, LOOSE_ACCENTS].map((text, i) => ({ ...stamp, id: `${i}`, text, yPct: 0.1 + i * 0.1 }))
   );
-  assertVietnameseIntact(await readPdf(blob), '700Bold/Arimo_700Bold.ttf');
+  assertVietnameseIntact(await readPdf(blob), 'arimo/700Bold/Arimo_700Bold.ttf');
 });
 
 test('Western European documents keep the small built-in fonts', async () => {

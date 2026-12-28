@@ -34,6 +34,7 @@ const linkedPartsCache = new WeakMap<PDFDocument, PDFRef[]>();
 function findLinkedParts(doc: PDFDocument): PDFRef[] {
   let refs = linkedPartsCache.get(doc);
   if (!refs) {
+    spellOutNamedLinks(doc);
     refs = doc.context
       .enumerateIndirectObjects()
       .filter(([, obj]) => obj instanceof PDFPageLeaf || isFormPart(obj))
@@ -41,6 +42,58 @@ function findLinkedParts(doc: PDFDocument): PDFRef[] {
     linkedPartsCache.set(doc, refs);
   }
   return refs;
+}
+
+/** Links can name a place that only the document's own index knows. This writes the place into the link. */
+function spellOutNamedLinks(doc: PDFDocument): void {
+  const { context, catalog } = doc;
+  const places = new Map<string, PDFArray>();
+  const addPlace = (key: PDFObject | undefined, value: PDFObject | undefined) => {
+    const found = context.lookup(value);
+    const place = found instanceof PDFDict ? context.lookup(found.get(name('D'))) : found;
+    const label = nameOf(key);
+    if (label !== undefined && place instanceof PDFArray) places.set(label, place);
+  };
+  const nameOf = (obj: PDFObject | undefined) => {
+    const found = context.lookup(obj);
+    return found instanceof PDFString || found instanceof PDFHexString || found instanceof PDFName
+      ? found.decodeText()
+      : undefined;
+  };
+
+  const oldIndex = context.lookup(catalog.get(name('Dests')));
+  if (oldIndex instanceof PDFDict) for (const [key, value] of oldIndex.entries()) addPlace(key, value);
+  const indexes = context.lookup(catalog.get(name('Names')));
+  const queue = indexes instanceof PDFDict ? [indexes.get(name('Dests'))] : [];
+  const seen = new Set<PDFObject>();
+  while (queue.length > 0) {
+    const node = context.lookup(queue.pop());
+    if (!(node instanceof PDFDict) || seen.has(node)) continue;
+    seen.add(node);
+    const entries = context.lookup(node.get(name('Names')));
+    if (entries instanceof PDFArray) {
+      for (let i = 0; i + 1 < entries.size(); i += 2) addPlace(entries.get(i), entries.get(i + 1));
+    }
+    const kids = context.lookup(node.get(name('Kids')));
+    if (kids instanceof PDFArray) queue.push(...kids.asArray());
+  }
+  if (places.size === 0) return;
+
+  for (const page of doc.getPages()) {
+    const annots = context.lookup(page.node.get(name('Annots')));
+    if (!(annots instanceof PDFArray)) continue;
+    for (const entry of annots.asArray()) {
+      const annot = context.lookup(entry);
+      if (!(annot instanceof PDFDict) || annot.get(name('Subtype')) !== name('Link')) continue;
+      const action = context.lookup(annot.get(name('A')));
+      const goTo =
+        action instanceof PDFDict && action.get(name('S')) === name('GoTo') ? action : undefined;
+      const place = places.get(nameOf(annot.get(name('Dest')) ?? goTo?.get(name('D'))) ?? '');
+      if (!place) continue;
+      if (goTo) annot.delete(name('A'));
+      annot.set(name('Dest'), place);
+    }
+  }
 }
 
 function readContents(page: PDFPageLeaf): string | null {
@@ -169,6 +222,8 @@ export async function copyPagesInto(
     for (let i = kids.size() - 1; i >= 0; i--) if (kids.get(i) === PDFNull) kids.remove(i);
   }
 
+  copyLayerSettings(target, source, copied);
+
   const sourceForm = lookupDict(source.catalog.get(name('AcroForm')));
   if (sourceForm && topFields.size > 0) {
     addFieldsToForm(
@@ -179,6 +234,41 @@ export async function copyPagesInto(
     );
   }
   return pages;
+}
+
+/** Which layers are switched off is stored outside the pages; without it, hidden layers would show. */
+function copyLayerSettings(
+  target: PDFDocument,
+  source: PDFDocument,
+  copied: Map<PDFObject, PDFObject>
+): void {
+  const src = source.context;
+  const settings = src.lookup(source.catalog.get(name('OCProperties')));
+  if (!(settings instanceof PDFDict)) return;
+  const listOf = (dict: PDFObject | undefined, key: string) => {
+    const list = dict instanceof PDFDict ? src.lookup(dict.get(name(key))) : undefined;
+    return list instanceof PDFArray ? list.asArray() : [];
+  };
+  const defaults = src.lookup(settings.get(name('D')));
+  const startsOff =
+    defaults instanceof PDFDict && defaults.get(name('BaseState')) === name('OFF');
+  const switched = new Set(listOf(defaults, startsOff ? 'ON' : 'OFF'));
+
+  for (const layer of new Set(listOf(settings, 'OCGs'))) {
+    const copy = copied.get(layer);
+    if (!copy) continue;
+    if (!target.catalog.has(name('OCProperties'))) {
+      target.catalog.set(
+        name('OCProperties'),
+        target.context.obj({ OCGs: [], D: { OFF: [], Order: [] } })
+      );
+    }
+    const merged = target.catalog.lookup(name('OCProperties'), PDFDict);
+    const mergedDefaults = merged.lookup(name('D'), PDFDict);
+    merged.lookup(name('OCGs'), PDFArray).push(copy);
+    mergedDefaults.lookup(name('Order'), PDFArray).push(copy);
+    if (switched.has(layer) !== startsOff) mergedDefaults.lookup(name('OFF'), PDFArray).push(copy);
+  }
 }
 
 function addFieldsToForm(
