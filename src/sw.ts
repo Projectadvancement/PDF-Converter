@@ -109,23 +109,21 @@ function buildSnapshotResponse(entry: SnapshotEntry): Response {
   });
 }
 
+/** Throws when the connection fails, because a copy with holes in it does not work offline. */
 async function fetchFreshForSnapshot(url: string): Promise<SnapshotEntry | null> {
-  try {
-    const resp = await fetch(url, { cache: 'reload' });
-    if (resp && resp.ok && resp.type === 'basic') {
-      const body = await resp.arrayBuffer();
-      return {
-        url,
-        body,
-        status: resp.status,
-        statusText: resp.statusText,
-        headers: toSnapshotHeaders(resp.headers),
-      };
-    }
-  } catch {
-    // Ignore transient failure on non-critical asset
-  }
-  return null;
+  // Names in assets/ change whenever the content does, so a saved copy is as good as a new one.
+  const saved = url.includes('/assets/') ? await caches.match(url) : undefined;
+  const resp = saved ?? (await fetch(url, { cache: 'reload' }));
+  // The list can name files that a newer version no longer has.
+  if (resp.status === 404) return null;
+  if (!resp.ok) throw new Error(`Failed to fetch ${url}`);
+  return {
+    url,
+    body: await resp.arrayBuffer(),
+    status: resp.status,
+    statusText: resp.statusText,
+    headers: toSnapshotHeaders(resp.headers),
+  };
 }
 
 async function fetchSnapshotAssets(urls: string[]): Promise<SnapshotEntry[]> {
@@ -173,15 +171,18 @@ async function writeSnapshotToCache(
   cache: Cache,
   fetchedEntries: SnapshotEntry[]
 ): Promise<void> {
-  const existing = await cache.keys();
+  // index.html goes in after the files it needs, and old files go last, so that being cut off
+  // halfway leaves the old version working.
+  const [index, ...assets] = fetchedEntries;
+  await Promise.all(assets.map((entry) => cache.put(entry.url, buildSnapshotResponse(entry))));
+  await cache.put(index.url, buildSnapshotResponse(index));
+
   const nextUrlSet = new Set(fetchedEntries.map((e) => e.url));
+  const existing = await cache.keys();
   await Promise.all(
     existing
       .filter((req) => !nextUrlSet.has(req.url))
       .map((req) => cache.delete(req))
-  );
-  await Promise.all(
-    fetchedEntries.map((entry) => cache.put(entry.url, buildSnapshotResponse(entry)))
   );
 }
 
@@ -201,20 +202,18 @@ self.addEventListener('install', (event) => {
       const existingPinnedKeys = hasPinned ? await pinnedCache.keys() : [];
       const needsPinnedSnapshot = existingPinnedKeys.length === 0;
 
-      try {
-        const fetchedEntries = await fetchSnapshotAssets(urls);
+      // If this fails, the install fails and the browser tries again on the next visit. The site
+      // itself keeps working, but must not claim to be ready for offline use.
+      const fetchedEntries = await fetchSnapshotAssets(urls);
 
-        // Snapshot into pinned-app-cache ONLY if it does not exist yet or is empty
-        if (needsPinnedSnapshot) {
-          await writeSnapshotToCache(pinnedCache, fetchedEntries);
-        }
-
-        // Refresh website live cache independently
-        const websiteCache = await caches.open(WEBSITE_CACHE_NAME);
-        await writeSnapshotToCache(websiteCache, fetchedEntries);
-      } catch {
-        // Ignore non-fatal snapshot error; runtime fetch handlers remain intact
+      // Snapshot into pinned-app-cache ONLY if it does not exist yet or is empty
+      if (needsPinnedSnapshot) {
+        await writeSnapshotToCache(pinnedCache, fetchedEntries);
       }
+
+      // Refresh website live cache independently
+      const websiteCache = await caches.open(WEBSITE_CACHE_NAME);
+      await writeSnapshotToCache(websiteCache, fetchedEntries);
     })()
   );
 });
