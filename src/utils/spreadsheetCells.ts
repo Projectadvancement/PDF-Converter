@@ -1,4 +1,5 @@
 import * as XLSX from 'xlsx';
+import { t } from './i18n';
 
 // Excel's default short date follows the computer's region, so follow the browser's.
 export function getShortDateFormat(locale?: string): string {
@@ -117,7 +118,10 @@ export function sheetToDisplayedRows(sheet: XLSX.WorkSheet): string[][] {
   }
   if ((end.r + 1) * (end.c + 1) > 20_000_000) {
     throw new Error(
-      `This sheet reaches as far as cell ${XLSX.utils.encode_cell(end)}, which is too large to turn into a PDF. If something was typed out there by accident, delete it and try again.`
+      t(
+        'This sheet reaches as far as cell {cell}, which is too large to turn into a PDF. If something was typed out there by accident, delete it and try again.',
+        { cell: XLSX.utils.encode_cell(end) }
+      )
     );
   }
   const rows = XLSX.utils.sheet_to_json<string[]>(sheet, {

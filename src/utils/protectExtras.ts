@@ -9,6 +9,7 @@ import {
   resolveVisiblePageBox,
   trimCanvasToTransparentPng,
 } from './protectPdf';
+import { t } from './i18n';
 
 export type WatermarkStyle = 'diagonal' | 'tiled';
 
@@ -22,10 +23,10 @@ export interface WatermarkOptions {
 }
 
 export const WATERMARK_COLOR_CHOICES: Array<{ id: string; label: string; hex: string }> = [
-  { id: 'gray', label: 'Gray', hex: '#64748B' },
-  { id: 'red', label: 'Red', hex: '#DC2626' },
-  { id: 'blue', label: 'Blue', hex: '#1D4ED8' },
-  { id: 'black', label: 'Black', hex: '#0F172A' },
+  { id: 'gray', label: t('Gray'), hex: '#64748B' },
+  { id: 'red', label: t('Red'), hex: '#DC2626' },
+  { id: 'blue', label: t('Blue'), hex: '#1D4ED8' },
+  { id: 'black', label: t('Black'), hex: '#0F172A' },
 ];
 
 export type PageNumberPosition =
@@ -47,17 +48,17 @@ export interface PageNumberOptions {
 }
 
 export const PAGE_NUMBER_COLOR_CHOICES: Array<{ id: string; label: string; hex: string }> = [
-  { id: 'black', label: 'Black', hex: '#0F172A' },
-  { id: 'gray', label: 'Gray', hex: '#64748B' },
+  { id: 'black', label: t('Black'), hex: '#0F172A' },
+  { id: 'gray', label: t('Gray'), hex: '#64748B' },
 ];
 
 export const PAGE_NUMBER_POSITIONS: Array<{ id: PageNumberPosition; label: string }> = [
-  { id: 'top-left', label: 'Top Left' },
-  { id: 'top-center', label: 'Top Center' },
-  { id: 'top-right', label: 'Top Right' },
-  { id: 'bottom-left', label: 'Bottom Left' },
-  { id: 'bottom-center', label: 'Bottom Center' },
-  { id: 'bottom-right', label: 'Bottom Right' },
+  { id: 'top-left', label: t('Top Left') },
+  { id: 'top-center', label: t('Top Center') },
+  { id: 'top-right', label: t('Top Right') },
+  { id: 'bottom-left', label: t('Bottom Left') },
+  { id: 'bottom-center', label: t('Bottom Center') },
+  { id: 'bottom-right', label: t('Bottom Right') },
 ];
 
 export interface ProtectOutputResult {
@@ -204,7 +205,7 @@ export function computePageNumberPlacement(
 async function renderWatermarkTextPng(text: string, colorHex: string) {
   const canvas = document.createElement('canvas');
   const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('Canvas 2D context unavailable.');
+  if (!ctx) throw new Error(t('Canvas 2D context unavailable.'));
   try {
     const fontCss = 'bold 160px Arial, "Helvetica Neue", sans-serif';
     ctx.font = fontCss;
@@ -215,7 +216,7 @@ async function renderWatermarkTextPng(text: string, colorHex: string) {
     ctx.textBaseline = 'middle';
     ctx.fillText(text, 20, canvas.height / 2);
     const png = await trimCanvasToTransparentPng(canvas, 2);
-    if (!png) throw new Error('Could not draw the watermark text.');
+    if (!png) throw new Error(t('Could not draw the watermark text.'));
     return png;
   } finally {
     canvas.width = 0;
@@ -230,10 +231,10 @@ export async function applyWatermarkToPdf(
 ): Promise<ProtectOutputResult> {
   const safeText = sanitizeWinAnsiText(options.text).trim();
   if (!safeText) {
-    throw new Error('Enter watermark text before applying.');
+    throw new Error(t('Enter watermark text before applying.'));
   }
 
-  onProgress?.(10, 'Loading PDF in memory...');
+  onProgress?.(10, t('Loading PDF in memory...'));
   const srcBytes = await sourceFile.arrayBuffer();
   const pdfDoc = await loadPdfForEditing(srcBytes, sourceFile.name);
   const pages = pdfDoc.getPages();
@@ -280,7 +281,7 @@ export async function applyWatermarkToPdf(
   for (let i = 0; i < totalPages; i++) {
     onProgress?.(
       Math.round(20 + ((i + 1) / Math.max(1, totalPages)) * 68),
-      `Watermarking page ${i + 1} of ${totalPages}...`
+      t('Watermarking page {page} of {total}...', { page: i + 1, total: totalPages })
     );
 
     if (options.skipCoverPage && i === 0) {
@@ -329,10 +330,10 @@ export async function applyWatermarkToPdf(
     stampedPages++;
   }
 
-  onProgress?.(93, 'Finalizing watermarked PDF...');
+  onProgress?.(93, t('Finalizing watermarked PDF...'));
   const outBytes = await pdfDoc.save({ useObjectStreams: true });
   const baseName = sourceFile.name.replace(/\.pdf$/i, '') || 'document';
-  onProgress?.(100, 'Done');
+  onProgress?.(100, t('Done'));
 
   return {
     blob: new Blob([new Uint8Array(outBytes)], { type: 'application/pdf' }),
@@ -347,7 +348,7 @@ export async function applyPageNumbersToPdf(
   options: PageNumberOptions,
   onProgress?: (pct: number, msg: string) => void
 ): Promise<ProtectOutputResult> {
-  onProgress?.(10, 'Loading PDF in memory...');
+  onProgress?.(10, t('Loading PDF in memory...'));
   const srcBytes = await sourceFile.arrayBuffer();
   const pdfDoc = await loadPdfForEditing(srcBytes, sourceFile.name);
   const pages = pdfDoc.getPages();
@@ -363,7 +364,7 @@ export async function applyPageNumbersToPdf(
   for (let i = 0; i < totalPages; i++) {
     onProgress?.(
       Math.round(20 + ((i + 1) / Math.max(1, totalPages)) * 68),
-      `Numbering page ${i + 1} of ${totalPages}...`
+      t('Numbering page {page} of {total}...', { page: i + 1, total: totalPages })
     );
 
     if (options.skipCoverPage && i === 0) {
@@ -396,10 +397,10 @@ export async function applyPageNumbersToPdf(
     stampedPages++;
   }
 
-  onProgress?.(93, 'Finalizing numbered PDF...');
+  onProgress?.(93, t('Finalizing numbered PDF...'));
   const outBytes = await pdfDoc.save({ useObjectStreams: true });
   const baseName = sourceFile.name.replace(/\.pdf$/i, '') || 'document';
-  onProgress?.(100, 'Done');
+  onProgress?.(100, t('Done'));
 
   return {
     blob: new Blob([new Uint8Array(outBytes)], { type: 'application/pdf' }),

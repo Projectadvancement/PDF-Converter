@@ -18,6 +18,7 @@ import tinosItalicUrl from '@expo-google-fonts/tinos/400Regular_Italic/Tinos_400
 import fontkit from '@pdf-lib/fontkit';
 import type { jsPDF } from 'jspdf';
 import { type PDFDocument, type PDFFont, StandardFonts } from 'pdf-lib';
+import { t } from './i18n';
 
 // Arimo and Cousine have the same letter widths as Helvetica and Courier, so layouts do not shift.
 const FONTS = {
@@ -54,7 +55,7 @@ const fullOffsetFontkit = {
 async function loadFontBytes(url: string): Promise<Uint8Array> {
   const response = await fetch(url);
   if (!response.ok) {
-    throw new Error('Could not load the PDF font for this text. Check your connection and try again.');
+    throw new Error(t('Could not load the PDF font for this text. Check your connection and try again.'));
   }
   return new Uint8Array(await response.arrayBuffer());
 }

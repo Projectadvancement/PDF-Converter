@@ -88,10 +88,11 @@ import {
   sheetToDisplayedRows,
   splitColumns,
 } from './spreadsheetCells';
+import { t } from './i18n';
 
 export class ScannedPdfError extends Error {
   constructor(
-    message = 'This PDF appears to be a scanned image with no selectable text. Text extraction requires selectable text rather than embedded page images.'
+    message = t('This PDF appears to be a scanned image with no selectable text. Text extraction requires selectable text rather than embedded page images.')
   ) {
     super(message);
     this.name = 'ScannedPdfError';
@@ -170,7 +171,7 @@ function canvasToBlob(canvas: HTMLCanvasElement, mime: string, quality?: number)
     canvas.toBlob(
       (blob) => {
         if (blob) resolve(blob);
-        else reject(new Error('Failed to encode canvas output.'));
+        else reject(new Error(t('Failed to encode canvas output.')));
       },
       mime,
       quality
@@ -233,7 +234,7 @@ export async function renderPdfThumbnails(
       canvas.width = Math.max(1, Math.round(viewport.width));
       canvas.height = Math.max(1, Math.round(viewport.height));
       const ctx = canvas.getContext('2d', { alpha: false });
-      if (!ctx) throw new Error('Could not initialize 2D canvas context.');
+      if (!ctx) throw new Error(t('Could not initialize 2D canvas context.'));
 
       ctx.fillStyle = '#FFFFFF';
       ctx.fillRect(0, 0, canvas.width, canvas.height);
@@ -265,14 +266,14 @@ export async function mergePdfFiles(
   onProgress?: (pct: number, msg: string) => void
 ): Promise<ConversionOutput> {
   if (files.length < 2) {
-    throw new Error('Select at least 2 PDF files to merge.');
+    throw new Error(t('Select at least 2 PDF files to merge.'));
   }
   const merged = await PDFDocument.create();
   let totalPages = 0;
 
   for (let i = 0; i < files.length; i++) {
     const file = files[i];
-    onProgress?.(Math.round((i / files.length) * 85), `Reading ${file.name}...`);
+    onProgress?.(Math.round((i / files.length) * 85), t('Reading {name}...', { name: file.name }));
     const bytes = await file.arrayBuffer();
     const src = await loadPdfForEditing(bytes, file.name);
     const copied = await copyPagesInto(merged, src);
@@ -283,10 +284,10 @@ export async function mergePdfFiles(
     await yieldToMain();
   }
 
-  onProgress?.(94, 'Building merged PDF...');
+  onProgress?.(94, t('Building merged PDF...'));
   const outBytes = await merged.save({ useObjectStreams: true });
   const blob = new Blob([outBytes.buffer as ArrayBuffer], { type: 'application/pdf' });
-  onProgress?.(100, 'Done');
+  onProgress?.(100, t('Done'));
 
   return {
     blob,
@@ -302,17 +303,17 @@ export async function splitOrModifyPdf(
   onProgress?: (pct: number, msg: string) => void
 ): Promise<ConversionOutput> {
   if (options.selectedPages.length === 0) {
-    throw new Error('Select at least one page to keep or extract.');
+    throw new Error(t('Select at least one page to keep or extract.'));
   }
 
-  onProgress?.(15, 'Loading PDF pages...');
+  onProgress?.(15, t('Loading PDF pages...'));
   const bytes = await file.arrayBuffer();
   const srcDoc = await loadPdfForEditing(bytes, file.name);
   const totalPages = srcDoc.getPageCount();
   const validPages = options.selectedPages.filter((p) => p >= 1 && p <= totalPages);
 
   if (validPages.length === 0) {
-    throw new Error('No valid pages selected.');
+    throw new Error(t('No valid pages selected.'));
   }
 
   const baseName = stripExtension(file.name);
@@ -323,7 +324,7 @@ export async function splitOrModifyPdf(
       const pageNum = validPages[i];
       onProgress?.(
         Math.round(20 + (i / validPages.length) * 70),
-        `Extracting page ${pageNum}...`
+        t('Extracting page {page}...', { page: pageNum })
       );
       const singleDoc = await PDFDocument.create();
       const [copied] = await copyPagesInto(singleDoc, srcDoc, [pageNum - 1]);
@@ -338,9 +339,9 @@ export async function splitOrModifyPdf(
       await yieldToMain();
     }
 
-    onProgress?.(95, 'Packaging ZIP archive...');
+    onProgress?.(95, t('Packaging ZIP archive...'));
     const zipBlob = await zip.generateAsync({ type: 'blob' });
-    onProgress?.(100, 'Done');
+    onProgress?.(100, t('Done'));
     return {
       blob: zipBlob,
       fileName: `${baseName}-split-pages.zip`,
@@ -360,7 +361,7 @@ export async function splitOrModifyPdf(
     const pageNum = validPages[i];
     onProgress?.(
       Math.round(20 + (i / validPages.length) * 70),
-      `Adding page ${pageNum}...`
+      t('Adding page {page}...', { page: pageNum })
     );
     const copied = copiedPages[i];
     const extraRot = options.rotations[pageNum] ?? 0;
@@ -372,10 +373,10 @@ export async function splitOrModifyPdf(
     await yieldToMain();
   }
 
-  onProgress?.(94, 'Saving PDF...');
+  onProgress?.(94, t('Saving PDF...'));
   const outBytes = await outDoc.save({ useObjectStreams: true });
   const blob = new Blob([outBytes.buffer as ArrayBuffer], { type: 'application/pdf' });
-  onProgress?.(100, 'Done');
+  onProgress?.(100, t('Done'));
 
   return {
     blob,
@@ -422,7 +423,7 @@ export async function compressPdfFile(
     for (let i = 1; i <= total; i++) {
       onProgress?.(
         Math.round(10 + ((i - 1) / total) * 78),
-        `Compressing page ${i} of ${total} (~${preset.dpi} DPI)...`
+        t('Compressing page {page} of {total} (~{dpi} DPI)...', { page: i, total, dpi: preset.dpi })
       );
       const page = await pdfJsDoc.getPage(i);
       const canvas = document.createElement('canvas');
@@ -433,7 +434,7 @@ export async function compressPdfFile(
         canvas.width = Math.max(1, Math.round(renderViewport.width));
         canvas.height = Math.max(1, Math.round(renderViewport.height));
         const ctx = canvas.getContext('2d', { alpha: false });
-        if (!ctx) throw new Error('Canvas 2D context unavailable.');
+        if (!ctx) throw new Error(t('Canvas 2D context unavailable.'));
 
         ctx.fillStyle = '#FFFFFF';
         ctx.fillRect(0, 0, canvas.width, canvas.height);
@@ -464,13 +465,13 @@ export async function compressPdfFile(
     await closePdfJsDocument(pdfJsDoc);
   }
 
-  onProgress?.(91, 'Writing compressed PDF...');
+  onProgress?.(91, t('Writing compressed PDF...'));
   const outBytes = await outDoc.save({ useObjectStreams: true });
   const rasterBlob = new Blob([outBytes.buffer as ArrayBuffer], {
     type: 'application/pdf',
   });
 
-  onProgress?.(96, 'Applying lossless size safeguard...');
+  onProgress?.(96, t('Applying lossless size safeguard...'));
   // A locked file cannot be re-packed; the picture version or the original is used instead.
   const repacked = await buildLosslessRepackedPdfBlob(buf, file.name).catch(() => null);
   buf = null;
@@ -487,7 +488,7 @@ export async function compressPdfFile(
         ? repacked
         : file.slice(0, originalSize, 'application/pdf');
 
-  onProgress?.(100, 'Done');
+  onProgress?.(100, t('Done'));
 
   return {
     blob: finalBlob,
@@ -501,11 +502,11 @@ export async function compressPdfFile(
     note:
       decision.kind === 'raster'
         ? hasText
-          ? 'Pages were saved as pictures to make the file smaller, so text can no longer be selected or searched. Keep your original if you need that.'
+          ? t('Pages were saved as pictures to make the file smaller, so text can no longer be selected or searched. Keep your original if you need that.')
           : undefined
         : decision.savedBytes > 0
-          ? 'Preserved original crisp text and vector graphics with lossless re-packing (saving pages as pictures would have made a larger file).'
-          : 'Preserved your original PDF size — this file is already tightly packed and cannot be made smaller without inflating size.',
+          ? t('Preserved original crisp text and vector graphics with lossless re-packing (saving pages as pictures would have made a larger file).')
+          : t('Preserved your original PDF size — this file is already tightly packed and cannot be made smaller without inflating size.'),
   };
 }
 
@@ -526,7 +527,7 @@ async function extractPdfStructuredPages(
     for (let i = 1; i <= total; i++) {
       onProgress?.(
         Math.round(10 + (i / total) * 75),
-        `Extracting text from page ${i} of ${total}...`
+        t('Extracting text from page {page} of {total}...', { page: i, total })
       );
       const page = await pdfDoc.getPage(i);
       const texts = await getPageText(page);
@@ -564,7 +565,7 @@ async function extractPdfStructuredPages(
 
   if (total > 0 && totalCharCount < 10) {
     throw new ScannedPdfError(
-      'This PDF appears to be a scanned image with no selectable text. Try converting it to PNG/JPG images instead, or run OCR first.'
+      t('This PDF appears to be a scanned image with no selectable text. Try converting it to PNG/JPG images instead, or run OCR first.')
     );
   }
 
@@ -574,7 +575,12 @@ async function extractPdfStructuredPages(
 /** Says when part of a PDF had nothing to convert, so that a missing page is not a surprise. */
 function describeEmptyPages(empty: number, total: number): string | undefined {
   if (empty === 0) return undefined;
-  return `${empty} of ${total} pages ${empty === 1 ? 'has' : 'have'} no selectable text (scanned or blank), so nothing from ${empty === 1 ? 'it' : 'them'} is in this file.`;
+  return t(
+    empty === 1
+      ? '{n} of {total} pages has no selectable text (scanned or blank), so nothing from it is in this file.'
+      : '{n} of {total} pages have no selectable text (scanned or blank), so nothing from them is in this file.',
+    { n: empty, total }
+  );
 }
 
 async function extractPdfTableRows(
@@ -594,7 +600,7 @@ async function extractPdfTableRows(
     for (let i = 1; i <= total; i++) {
       onProgress?.(
         Math.round(10 + ((i - 1) / Math.max(1, total)) * 70),
-        `Extracting table data from page ${i} of ${total}...`
+        t('Extracting table data from page {page} of {total}...', { page: i, total })
       );
       const page = await pdfDoc.getPage(i);
       const texts = await getPageText(page);
@@ -629,7 +635,7 @@ async function extractPdfTableRows(
 
   if (total > 0 && totalCharCount < 10) {
     throw new ScannedPdfError(
-      'This PDF appears to be a scanned image with no selectable text. Table extraction to Excel requires selectable text rather than embedded page images.'
+      t('This PDF appears to be a scanned image with no selectable text. Table extraction to Excel requires selectable text rather than embedded page images.')
     );
   }
 
@@ -1061,7 +1067,7 @@ async function renderBlocksToPdfBlob(
   for (let i = 0; i < blocks.length; i++) {
     const block = blocks[i];
     if (i % 10 === 0) {
-      onProgress?.(Math.round(35 + (i / Math.max(1, blocks.length)) * 55), 'Paginating PDF...');
+      onProgress?.(Math.round(35 + (i / Math.max(1, blocks.length)) * 55), t('Paginating PDF...'));
     }
     const spans = block.spans ?? [{ text: block.text }];
 
@@ -1088,7 +1094,7 @@ async function renderBlocksToPdfBlob(
     }
   }
 
-  onProgress?.(94, 'Finalizing PDF...');
+  onProgress?.(94, t('Finalizing PDF...'));
   const bytes = await pdfDoc.save({ useObjectStreams: profile.useObjectStreams });
   return {
     blob: new Blob([bytes.buffer as ArrayBuffer], { type: 'application/pdf' }),
@@ -1096,11 +1102,16 @@ async function renderBlocksToPdfBlob(
     note:
       [
         missingImages > 0 &&
-          `${missingImages} image${missingImages === 1 ? '' : 's'} left out${
+          t(
             profile.skipGraphics
-              ? ' (Eco quality skips images).'
-              : ': linked from elsewhere or in a format the browser cannot read.'
-          }`,
+              ? missingImages === 1
+                ? '{n} image left out (Eco quality skips images).'
+                : '{n} images left out (Eco quality skips images).'
+              : missingImages === 1
+                ? '{n} image left out: linked from elsewhere or in a format the browser cannot read.'
+                : '{n} images left out: linked from elsewhere or in a format the browser cannot read.',
+            { n: missingImages }
+          ),
         lostLettersNote(),
       ]
         .filter(Boolean)
@@ -1114,7 +1125,10 @@ function markdownToBlocks(mdText: string): DocBlock[] {
 
 function unreadableOfficeFile(fileName: string): Error {
   return new Error(
-    `"${fileName}" could not be opened. It may be password-protected, damaged, or a different file type that was renamed.`
+    t(
+      '"{name}" could not be opened. It may be password-protected, damaged, or a different file type that was renamed.',
+      { name: fileName }
+    )
   );
 }
 
@@ -1166,13 +1180,13 @@ async function describeSkippedWordParts(zip: JSZip): Promise<string | undefined>
   const readXml = async (path: string) => (await zip.file(path)?.async('string')) ?? '';
   const skipped: string[] = [];
   const equations = (await readXml('word/document.xml')).match(/<m:oMath[ >]/g)?.length ?? 0;
-  if (equations > 0) skipped.push(`${equations} equation${equations === 1 ? '' : 's'}`);
+  if (equations > 0) skipped.push(t(equations === 1 ? '{n} equation' : '{n} equations', { n: equations }));
   const edges = Object.keys(zip.files).filter((path) => /^word\/(header|footer)\d*\.xml$/.test(path));
   const edgeTexts = await Promise.all(edges.map(readXml));
   if (edgeTexts.some((xml) => /<w:t[ >][^<]*[^<\s]/.test(xml.replace(/<w:t [^>]*>/g, '<w:t>')))) {
-    skipped.push('the text in page headers and footers');
+    skipped.push(t('the text in page headers and footers'));
   }
-  return skipped.length > 0 ? `Left out: ${skipped.join(' and ')}.` : undefined;
+  return skipped.length > 0 ? t('Left out: {parts}.', { parts: skipped.join(t(' and ')) }) : undefined;
 }
 
 function plainTextToBlocks(txt: string): DocBlock[] {
@@ -1338,7 +1352,7 @@ async function decodeImageFallbackElement(file: File): Promise<HTMLImageElement>
     return await new Promise<HTMLImageElement>((resolve, reject) => {
       const el = new Image();
       el.onload = () => resolve(el);
-      el.onerror = () => reject(new Error(`Could not decode image: ${file.name}`));
+      el.onerror = () => reject(new Error(t('Could not decode image: {name}', { name: file.name })));
       el.src = url;
     });
   } finally {
@@ -1394,7 +1408,7 @@ async function imageFileToCompatibleBytes(
       alpha: isPngOrWebp && profile.tier !== 'eco',
       willReadFrequently: isPngOrWebp && (profile.tier === 'standard' || profile.tier === 'pro'),
     });
-    if (!uprightCtx) throw new Error('Canvas unavailable.');
+    if (!uprightCtx) throw new Error(t('Canvas unavailable.'));
 
     if (!(isPngOrWebp && profile.tier !== 'eco')) {
       uprightCtx.fillStyle = '#FFFFFF';
@@ -1423,7 +1437,7 @@ async function imageFileToCompatibleBytes(
       const outCtx = outputCanvas.getContext('2d', {
         alpha: plan.outputMime === 'image/png',
       });
-      if (!outCtx) throw new Error('Canvas unavailable.');
+      if (!outCtx) throw new Error(t('Canvas unavailable.'));
       if (plan.outputMime === 'image/jpeg') {
         outCtx.fillStyle = '#FFFFFF';
         outCtx.fillRect(0, 0, plan.targetWidth, plan.targetHeight);
@@ -1473,7 +1487,7 @@ export async function convertFiles(
   onProgress?: (pct: number, msg: string) => void
 ): Promise<ConversionOutput> {
   if (files.length === 0) {
-    throw new Error('Choose at least one file to convert.');
+    throw new Error(t('Choose at least one file to convert.'));
   }
 
   const primary = files[0];
@@ -1494,7 +1508,7 @@ export async function convertFiles(
       const imgFile = files[i];
       onProgress?.(
         Math.round(10 + (i / files.length) * 80),
-        `Embedding image ${i + 1} of ${files.length}...`
+        t('Embedding image {n} of {total}...', { n: i + 1, total: files.length })
       );
       const decoded = await imageFileToCompatibleBytes(imgFile, docProfile);
       const embedded =
@@ -1532,9 +1546,9 @@ export async function convertFiles(
       await yieldToMain();
     }
 
-    onProgress?.(95, 'Saving PDF...');
+    onProgress?.(95, t('Saving PDF...'));
     const pdfBytes = await pdfDoc.save({ useObjectStreams: docProfile.useObjectStreams });
-    onProgress?.(100, 'Done');
+    onProgress?.(100, t('Done'));
     return {
       blob: new Blob([pdfBytes.buffer as ArrayBuffer], { type: 'application/pdf' }),
       fileName: files.length > 1 ? `${baseName}-images.pdf` : `${baseName}.pdf`,
@@ -1561,7 +1575,7 @@ export async function convertFiles(
         const img = await new Promise<HTMLImageElement>((resolve, reject) => {
           const el = new Image();
           el.onload = () => resolve(el);
-          el.onerror = () => reject(new Error(`Could not decode image: ${file.name}`));
+          el.onerror = () => reject(new Error(t('Could not decode image: {name}', { name: file.name })));
           el.src = srcUrl;
         });
 
@@ -1575,7 +1589,7 @@ export async function convertFiles(
 
         if (targetFormat === 'jpg') {
           const ctx = canvas.getContext('2d', { alpha: false });
-          if (!ctx) throw new Error('Canvas unavailable.');
+          if (!ctx) throw new Error(t('Canvas unavailable.'));
           if (docProfile.highPrecisionAssets) {
             ctx.imageSmoothingEnabled = true;
             ctx.imageSmoothingQuality = 'high';
@@ -1585,7 +1599,7 @@ export async function convertFiles(
           ctx.drawImage(img, 0, 0, width, height);
         } else {
           const ctx = canvas.getContext('2d');
-          if (!ctx) throw new Error('Canvas unavailable.');
+          if (!ctx) throw new Error(t('Canvas unavailable.'));
           if (docProfile.highPrecisionAssets) {
             ctx.imageSmoothingEnabled = true;
             ctx.imageSmoothingQuality = 'high';
@@ -1602,10 +1616,10 @@ export async function convertFiles(
     };
 
     if (files.length === 1) {
-      onProgress?.(40, `Converting ${primary.name} to ${ext.toUpperCase()}...`);
+      onProgress?.(40, t('Converting {name} to {type}...', { name: primary.name, type: ext.toUpperCase() }));
       const outBlob = await convertSingleImageViaCanvas(primary);
       const outName = formatConvertedImageFileName(primary.name, ext, usedNames);
-      onProgress?.(100, 'Done');
+      onProgress?.(100, t('Done'));
       return {
         blob: outBlob,
         fileName: outName,
@@ -1620,7 +1634,7 @@ export async function convertFiles(
         const file = files[i];
         onProgress?.(
           Math.round(10 + (i / files.length) * 85),
-          `Converting image ${i + 1} of ${files.length}...`
+          t('Converting image {n} of {total}...', { n: i + 1, total: files.length })
         );
         const outBlob = await convertSingleImageViaCanvas(file);
         individualFiles.push({
@@ -1632,7 +1646,7 @@ export async function convertFiles(
         await yieldToMain();
       }
 
-      onProgress?.(100, 'Done');
+      onProgress?.(100, t('Done'));
       return {
         blob: individualFiles[0].blob,
         fileName: individualFiles[0].fileName,
@@ -1648,7 +1662,7 @@ export async function convertFiles(
       const file = files[i];
       onProgress?.(
         Math.round(10 + (i / files.length) * 80),
-        `Converting image ${i + 1} of ${files.length}...`
+        t('Converting image {n} of {total}...', { n: i + 1, total: files.length })
       );
       const outBlob = await convertSingleImageViaCanvas(file);
       const outName = formatConvertedImageFileName(file.name, ext, usedNames);
@@ -1656,9 +1670,9 @@ export async function convertFiles(
       await yieldToMain();
     }
 
-    onProgress?.(94, 'Packaging ZIP archive...');
+    onProgress?.(94, t('Packaging ZIP archive...'));
     const zipBlob = await zip.generateAsync({ type: 'blob' });
-    onProgress?.(100, 'Done');
+    onProgress?.(100, t('Done'));
     return {
       blob: zipBlob,
       fileName: `${baseName}-${ext}-images.zip`,
@@ -1682,14 +1696,14 @@ export async function convertFiles(
 
     try {
       if (total === 1) {
-        onProgress?.(40, 'Rendering page 1...');
+        onProgress?.(40, t('Rendering page 1...'));
         const page = await pdfDoc.getPage(1);
         const viewport = page.getViewport({ scale: fitRenderScale(page, renderScale) });
         const canvas = document.createElement('canvas');
         canvas.width = Math.max(1, Math.round(viewport.width));
         canvas.height = Math.max(1, Math.round(viewport.height));
         const ctx = canvas.getContext('2d', { alpha: false });
-        if (!ctx) throw new Error('Canvas unavailable.');
+        if (!ctx) throw new Error(t('Canvas unavailable.'));
         ctx.fillStyle = '#FFFFFF';
         ctx.fillRect(0, 0, canvas.width, canvas.height);
         await page.render({ canvas, canvasContext: ctx, viewport }).promise;
@@ -1699,7 +1713,7 @@ export async function convertFiles(
         if (docProfile.aggressiveCleanup) {
           await pdfDoc.cleanup();
         }
-        onProgress?.(100, 'Done');
+        onProgress?.(100, t('Done'));
         return {
           blob,
           fileName: formatPageImageFileName(baseName, 1, 1, ext),
@@ -1714,7 +1728,7 @@ export async function convertFiles(
         for (let i = 1; i <= total; i++) {
           onProgress?.(
             Math.round(10 + ((i - 1) / total) * 85),
-            `Rendering page ${i} of ${total}...`
+            t('Rendering page {page} of {total}...', { page: i, total })
           );
           const page = await pdfDoc.getPage(i);
           const viewport = page.getViewport({ scale: fitRenderScale(page, renderScale) });
@@ -1722,7 +1736,7 @@ export async function convertFiles(
           canvas.width = Math.max(1, Math.round(viewport.width));
           canvas.height = Math.max(1, Math.round(viewport.height));
           const ctx = canvas.getContext('2d', { alpha: false });
-          if (!ctx) throw new Error('Canvas unavailable.');
+          if (!ctx) throw new Error(t('Canvas unavailable.'));
           ctx.fillStyle = '#FFFFFF';
           ctx.fillRect(0, 0, canvas.width, canvas.height);
           await page.render({ canvas, canvasContext: ctx, viewport }).promise;
@@ -1741,7 +1755,7 @@ export async function convertFiles(
           await yieldToMain();
         }
 
-        onProgress?.(100, 'Done');
+        onProgress?.(100, t('Done'));
         return {
           blob: individualFiles[0].blob,
           fileName: individualFiles[0].fileName,
@@ -1757,7 +1771,7 @@ export async function convertFiles(
       for (let i = 1; i <= total; i++) {
         onProgress?.(
           Math.round(10 + ((i - 1) / total) * 80),
-          `Rendering page ${i} of ${total}...`
+          t('Rendering page {page} of {total}...', { page: i, total })
         );
         const page = await pdfDoc.getPage(i);
         const viewport = page.getViewport({ scale: fitRenderScale(page, renderScale) });
@@ -1765,7 +1779,7 @@ export async function convertFiles(
         canvas.width = Math.max(1, Math.round(viewport.width));
         canvas.height = Math.max(1, Math.round(viewport.height));
         const ctx = canvas.getContext('2d', { alpha: false });
-        if (!ctx) throw new Error('Canvas unavailable.');
+        if (!ctx) throw new Error(t('Canvas unavailable.'));
         ctx.fillStyle = '#FFFFFF';
         ctx.fillRect(0, 0, canvas.width, canvas.height);
         await page.render({ canvas, canvasContext: ctx, viewport }).promise;
@@ -1779,9 +1793,9 @@ export async function convertFiles(
         await yieldToMain();
       }
 
-      onProgress?.(94, 'Packaging ZIP archive...');
+      onProgress?.(94, t('Packaging ZIP archive...'));
       const zipBlob = await zip.generateAsync({ type: 'blob' });
-      onProgress?.(100, 'Done');
+      onProgress?.(100, t('Done'));
       return {
         blob: zipBlob,
         fileName: `${baseName}-${ext}-pages.zip`,
@@ -1805,10 +1819,10 @@ export async function convertFiles(
     if (targetFormat === 'xlsx') {
       const { rows, pageCount, note } = await extractPdfTableRows(primary, onProgress, docProfile);
       if (rows.length === 0) {
-        throw new Error('No tabular or text data could be extracted from this PDF.');
+        throw new Error(t('No tabular or text data could be extracted from this PDF.'));
       }
 
-      onProgress?.(88, 'Building Excel (.xlsx) workbook...');
+      onProgress?.(88, t('Building Excel (.xlsx) workbook...'));
       const wb = XLSX.utils.book_new();
       if (docProfile.tier === 'ultra') {
         wb.Props = { Title: baseName, Application: 'PDF Converter' };
@@ -1845,7 +1859,7 @@ export async function convertFiles(
         .join('\n')
         .slice(0, 600);
 
-      onProgress?.(100, 'Done');
+      onProgress?.(100, t('Done'));
       return {
         blob: xlsxBlob,
         fileName: `${baseName}.xlsx`,
@@ -1869,7 +1883,7 @@ export async function convertFiles(
 
     if (targetFormat === 'txt') {
       const txt = pagesLines.map((lines) => pdfLinesToStrings(lines).join('\n')).join('\n\n---\n\n').trim();
-      onProgress?.(100, 'Done');
+      onProgress?.(100, t('Done'));
       return {
         blob: new Blob([txt], { type: 'text/plain;charset=utf-8' }),
         fileName: `${baseName}.txt`,
@@ -1884,7 +1898,7 @@ export async function convertFiles(
       const md = docProfile.textFirst
         ? pagesLines.map((lines) => pdfLinesToStrings(lines).join('\n')).join('\n\n---\n\n').trim()
         : pagesLines.map((lines) => linesToMarkdown(pdfLinesToStrings(lines))).join('\n\n---\n\n').trim();
-      onProgress?.(100, 'Done');
+      onProgress?.(100, t('Done'));
       return {
         blob: new Blob([md], { type: 'text/markdown;charset=utf-8' }),
         fileName: `${baseName}.md`,
@@ -1896,10 +1910,10 @@ export async function convertFiles(
     }
 
     // PDF -> DOCX
-    onProgress?.(90, 'Building Word (.docx) document...');
+    onProgress?.(90, t('Building Word (.docx) document...'));
     const blocks = pdfLinesToBlocks(pagesLines);
     const docxBlob = await blocksToDocxBlob(blocks, docProfile);
-    onProgress?.(100, 'Done');
+    onProgress?.(100, t('Done'));
     return {
       blob: docxBlob,
       fileName: `${baseName}.docx`,
@@ -1911,7 +1925,7 @@ export async function convertFiles(
 
   // 4. DOCX -> HTML / TXT / Markdown / PDF
   if (sourceFormat === 'docx') {
-    onProgress?.(25, 'Reading Word (.docx) document...');
+    onProgress?.(25, t('Reading Word (.docx) document...'));
     let arrayBuffer: ArrayBuffer | null = await primary.arrayBuffer();
     const zip = await openOfficeFile(arrayBuffer, primary.name);
 
@@ -1924,12 +1938,12 @@ export async function convertFiles(
           (pdfDoc, bytes, path) => embedOfficePicture(pdfDoc, bytes, path, docProfile),
           onProgress
         );
-        onProgress?.(100, 'Done');
+        onProgress?.(100, t('Done'));
         return { blob, fileName: `${baseName}.pdf`, mimeType: 'application/pdf', pageCount, note };
       } catch (error) {
         // Better a plain PDF with all the text than none.
         console.error('Could not keep the layout of this Word file:', error);
-        layoutNote = 'The layout of this Word file could not be kept, so the PDF has a simple layout.';
+        layoutNote = t('The layout of this Word file could not be kept, so the PDF has a simple layout.');
       }
     }
     const skippedNote = await describeSkippedWordParts(zip);
@@ -1939,11 +1953,11 @@ export async function convertFiles(
       arrayBuffer = null;
       const txt = result.value.trim();
       if (!txt) {
-        throw new Error('This Word document contains no readable text.');
+        throw new Error(t('This Word document contains no readable text.'));
       }
 
       if (targetFormat === 'txt') {
-        onProgress?.(100, 'Done');
+        onProgress?.(100, t('Done'));
         return {
           blob: new Blob([txt], { type: 'text/plain;charset=utf-8' }),
           fileName: `${baseName}.txt`,
@@ -1968,7 +1982,7 @@ export async function convertFiles(
 ${bodyHtml}
 </body>
 </html>`;
-      onProgress?.(100, 'Done');
+      onProgress?.(100, t('Done'));
       return {
         blob: new Blob([ecoHtml], { type: 'text/html;charset=utf-8' }),
         fileName: `${baseName}.html`,
@@ -2009,7 +2023,7 @@ ${printCss}
 ${bodyHtml}
 </body>
 </html>`;
-      onProgress?.(100, 'Done');
+      onProgress?.(100, t('Done'));
       return {
         blob: new Blob([standaloneHtml], { type: 'text/html;charset=utf-8' }),
         fileName: `${baseName}.html`,
@@ -2021,7 +2035,7 @@ ${bodyHtml}
 
     const blocks = htmlToBlocks(bodyHtml);
     if (blocks.length === 0) {
-      throw new Error('This Word document contains no extractable text.');
+      throw new Error(t('This Word document contains no extractable text.'));
     }
     const images = blocks.filter((block) => block.type === 'image');
     if (images.length === imageWidths.length) {
@@ -2030,7 +2044,7 @@ ${bodyHtml}
 
     if (targetFormat === 'md') {
       const md = blocksToMarkdown(blocks);
-      onProgress?.(100, 'Done');
+      onProgress?.(100, t('Done'));
       return {
         blob: new Blob([md], { type: 'text/markdown;charset=utf-8' }),
         fileName: `${baseName}.md`,
@@ -2047,7 +2061,7 @@ ${bodyHtml}
         onProgress,
         docProfile
       );
-      onProgress?.(100, 'Done');
+      onProgress?.(100, t('Done'));
       return {
         blob,
         fileName: `${baseName}.pdf`,
@@ -2060,10 +2074,10 @@ ${bodyHtml}
 
   // 5. TXT / Markdown -> PDF / DOCX / HTML
   if (sourceFormat === 'txt' || sourceFormat === 'md') {
-    onProgress?.(20, 'Reading text content...');
+    onProgress?.(20, t('Reading text content...'));
     const rawText = await readTextFile(primary);
     if (!rawText.trim()) {
-      throw new Error('The uploaded text file is empty.');
+      throw new Error(t('The uploaded text file is empty.'));
     }
 
     if (sourceFormat === 'md' && targetFormat === 'html') {
@@ -2092,7 +2106,7 @@ ${bodyHtml}
 ${rendered}
 </body>
 </html>`;
-      onProgress?.(100, 'Done');
+      onProgress?.(100, t('Done'));
       return {
         blob: new Blob([standaloneHtml], { type: 'text/html;charset=utf-8' }),
         fileName: `${baseName}.html`,
@@ -2110,7 +2124,7 @@ ${rendered}
         onProgress,
         docProfile
       );
-      onProgress?.(100, 'Done');
+      onProgress?.(100, t('Done'));
       return {
         blob,
         fileName: `${baseName}.pdf`,
@@ -2121,9 +2135,9 @@ ${rendered}
     }
 
     if (targetFormat === 'docx') {
-      onProgress?.(70, 'Building Word (.docx) document...');
+      onProgress?.(70, t('Building Word (.docx) document...'));
       const docxBlob = await blocksToDocxBlob(blocks, docProfile);
-      onProgress?.(100, 'Done');
+      onProgress?.(100, t('Done'));
       return {
         blob: docxBlob,
         fileName: `${baseName}.docx`,
@@ -2137,7 +2151,7 @@ ${rendered}
     (sourceFormat === 'xlsx' || sourceFormat === 'xls' || sourceFormat === 'csv') &&
     targetFormat === 'pdf'
   ) {
-    onProgress?.(20, 'Reading spreadsheet locally...');
+    onProgress?.(20, t('Reading spreadsheet locally...'));
     let workbook: DisplayWorkbook;
     if (sourceFormat === 'csv') {
       workbook = readCsvForDisplay(await readTextFile(primary));
@@ -2199,12 +2213,12 @@ ${rendered}
     if (parsedSheets.length === 0) {
       throw new Error(
         hiddenParts
-          ? 'Everything in this spreadsheet is hidden. Unhide what you need in Excel, then try again.'
-          : 'This spreadsheet contains no readable rows or cells.'
+          ? t('Everything in this spreadsheet is hidden. Unhide what you need in Excel, then try again.')
+          : t('This spreadsheet contains no readable rows or cells.')
       );
     }
 
-    onProgress?.(55, 'Rendering wrapped PDF tables...');
+    onProgress?.(55, t('Rendering wrapped PDF tables...'));
     const landscapeThreshold = docProfile.tier === 'ultra' ? 5 : 6;
     const firstOrientation =
       parsedSheets[0].maxCols > landscapeThreshold ? 'landscape' : 'portrait';
@@ -2235,7 +2249,7 @@ ${rendered}
 
       onProgress?.(
         Math.round(55 + (s / parsedSheets.length) * 35),
-        `Formatting sheet "${sheet.name}"...`
+        t('Formatting sheet "{name}"...', { name: sheet.name })
       );
 
       const sheetLabel =
@@ -2355,11 +2369,11 @@ ${rendered}
       }
     }
 
-    onProgress?.(95, 'Saving PDF...');
+    onProgress?.(95, t('Saving PDF...'));
     const pdfArrayBuffer = doc.output('arraybuffer');
     const pageCount = doc.getNumberOfPages();
     const pdfBlob = new Blob([pdfArrayBuffer], { type: 'application/pdf' });
-    onProgress?.(100, 'Done');
+    onProgress?.(100, t('Done'));
     return {
       blob: pdfBlob,
       fileName: `${baseName}.pdf`,
@@ -2368,11 +2382,16 @@ ${rendered}
       note:
         [
           workbook.emptyFormulas &&
-            `${workbook.emptyFormulas} formula ${workbook.emptyFormulas === 1 ? 'cell is' : 'cells are'} empty in the PDF, because this file was saved without the results. Open it in Excel, save it, then convert it again.`,
+            t(
+              workbook.emptyFormulas === 1
+                ? '{n} formula cell is empty in the PDF, because this file was saved without the results. Open it in Excel, save it, then convert it again.'
+                : '{n} formula cells are empty in the PDF, because this file was saved without the results. Open it in Excel, save it, then convert it again.',
+              { n: workbook.emptyFormulas }
+            ),
           lostLettersNote(),
-          workbook.hasPictures && 'Charts, pictures and text boxes in the spreadsheet were left out.',
+          workbook.hasPictures && t('Charts, pictures and text boxes in the spreadsheet were left out.'),
           hiddenParts &&
-            'Hidden sheets, rows or columns were left out, as when printing from Excel. Unhide them first if you want them in the PDF.',
+            t('Hidden sheets, rows or columns were left out, as when printing from Excel. Unhide them first if you want them in the PDF.'),
         ]
           .filter(Boolean)
           .join(' ') || undefined,
@@ -2381,7 +2400,7 @@ ${rendered}
 
   // 7. PowerPoint (.pptx) -> PDF via JSZip + native DOMParser + pdf-lib
   if (sourceFormat === 'pptx' && targetFormat === 'pdf') {
-    onProgress?.(12, 'Unzipping PowerPoint (.pptx)...');
+    onProgress?.(12, t('Unzipping PowerPoint (.pptx)...'));
     let rawBuf: ArrayBuffer | null = await primary.arrayBuffer();
     const zip = await openOfficeFile(rawBuf, primary.name);
     rawBuf = null;
@@ -2475,7 +2494,7 @@ ${rendered}
     // 1. Read slide dimensions and ordered slide paths from ppt/presentation.xml
     const presDoc = await readZipXml('ppt/presentation.xml');
     if (!presDoc) {
-      throw new Error('Invalid .pptx archive: missing ppt/presentation.xml.');
+      throw new Error(t('Invalid .pptx archive: missing ppt/presentation.xml.'));
     }
 
     let slideWidthPt = 960; // default 16:9 (12192000 EMU)
@@ -2521,7 +2540,7 @@ ${rendered}
     }
 
     if (orderedSlidePaths.length === 0) {
-      throw new Error('No slides were found inside this PowerPoint (.pptx) file.');
+      throw new Error(t('No slides were found inside this PowerPoint (.pptx) file.'));
     }
 
     const pdfDoc = await PDFDocument.create();
@@ -2926,7 +2945,7 @@ ${rendered}
       const slidePath = orderedSlidePaths[sIdx];
       onProgress?.(
         Math.round(18 + (sIdx / orderedSlidePaths.length) * 72),
-        `Rendering slide ${sIdx + 1} of ${orderedSlidePaths.length}...`
+        t('Rendering slide {n} of {total}...', { n: sIdx + 1, total: orderedSlidePaths.length })
       );
 
       const { root: slideRoot, rels: slideRels } = await readPart(slidePath);
@@ -3425,10 +3444,10 @@ ${rendered}
       await yieldToMain();
     }
 
-    onProgress?.(95, 'Saving PDF...');
+    onProgress?.(95, t('Saving PDF...'));
     const pdfBytes = await pdfDoc.save({ useObjectStreams: docProfile.useObjectStreams });
     const pdfBlob = new Blob([pdfBytes.buffer as ArrayBuffer], { type: 'application/pdf' });
-    onProgress?.(100, 'Done');
+    onProgress?.(100, t('Done'));
     return {
       blob: pdfBlob,
       fileName: `${baseName}.pdf`,
@@ -3438,11 +3457,26 @@ ${rendered}
       note:
         [
           missingPictures.size > 0 &&
-            `${missingPictures.size} picture${missingPictures.size === 1 ? '' : 's'} left out: in a format the browser cannot read.`,
+            t(
+              missingPictures.size === 1
+                ? '{n} picture left out: in a format the browser cannot read.'
+                : '{n} pictures left out: in a format the browser cannot read.',
+              { n: missingPictures.size }
+            ),
           skippedShapes > 0 &&
-            `${skippedShapes} drawn shape${skippedShapes === 1 ? ' was' : 's were'} left out; any text inside is kept.`,
+            t(
+              skippedShapes === 1
+                ? '{n} drawn shape was left out; any text inside is kept.'
+                : '{n} drawn shapes were left out; any text inside is kept.',
+              { n: skippedShapes }
+            ),
           hiddenSlides > 0 &&
-            `The PDF includes ${hiddenSlides} hidden slide${hiddenSlides === 1 ? '' : 's'}. Delete them first if others should not see them.`,
+            t(
+              hiddenSlides === 1
+                ? 'The PDF includes {n} hidden slide. Delete them first if others should not see them.'
+                : 'The PDF includes {n} hidden slides. Delete them first if others should not see them.',
+              { n: hiddenSlides }
+            ),
           lostLettersNote(),
         ]
           .filter(Boolean)
@@ -3450,5 +3484,8 @@ ${rendered}
     };
   }
 
-  throw new Error(`Conversion from ${sourceFormat.toUpperCase()} to ${targetFormat.toUpperCase()} is not supported.`);
+  throw new Error(t('Conversion from {from} to {to} is not supported.', {
+      from: sourceFormat.toUpperCase(),
+      to: targetFormat.toUpperCase(),
+    }));
 }

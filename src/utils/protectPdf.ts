@@ -6,6 +6,7 @@ import {
   sanitizeWinAnsiText,
 } from './formatters';
 import { loadPdfForEditing } from './loadPdf';
+import { t } from './i18n';
 
 export const PROTECT_PREVIEW_MAX_BYTES = 25 * 1024 * 1024;
 export const PROTECT_PREVIEW_MAX_PAGES = 50;
@@ -317,7 +318,7 @@ export function trimCanvasToTransparentPng(
         outCanvas.width = 0;
         outCanvas.height = 0;
         if (!blob) {
-          reject(new Error('Failed to export signature PNG.'));
+          reject(new Error(t('Failed to export signature PNG.')));
           return;
         }
         const buf = await blob.arrayBuffer();
@@ -383,7 +384,7 @@ export async function normalizeUploadedPngToRam(
     canvas.width = Math.max(1, Math.round(w * scale));
     canvas.height = Math.max(1, Math.round(h * scale));
     const ctx = canvas.getContext('2d');
-    if (!ctx) throw new Error('Canvas unavailable.');
+    if (!ctx) throw new Error(t('Canvas unavailable.'));
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
     const trimmed = await trimCanvasToTransparentPng(canvas, 4);
@@ -391,7 +392,7 @@ export async function normalizeUploadedPngToRam(
       return trimmed;
     }
     const blob = await new Promise<Blob>((resolve, reject) => {
-      canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('Could not encode PNG.'))), 'image/png');
+      canvas.toBlob((b) => (b ? resolve(b) : reject(new Error(t('Could not encode PNG.')))), 'image/png');
     });
     return {
       pngBytes: new Uint8Array(await blob.arrayBuffer()),
@@ -410,10 +411,10 @@ export async function applyProtectStampsToPdf(
   onProgress?: (pct: number, msg: string) => void
 ): Promise<{ blob: Blob; fileName: string; pageCount: number }> {
   if (stamps.length === 0) {
-    throw new Error('Place at least one signature, date, or text stamp before saving.');
+    throw new Error(t('Place at least one signature, date, or text stamp before saving.'));
   }
 
-  onProgress?.(12, 'Loading PDF document in memory...');
+  onProgress?.(12, t('Loading PDF document in memory...'));
   const srcBytes = await sourceFile.arrayBuffer();
   const pdfDoc = await loadPdfForEditing(srcBytes, sourceFile.name);
   const pages = pdfDoc.getPages();
@@ -431,7 +432,7 @@ export async function applyProtectStampsToPdf(
     const stamp = stamps[i];
     onProgress?.(
       Math.round(25 + (i / Math.max(1, stamps.length)) * 60),
-      `Applying stamp ${i + 1} of ${stamps.length}...`
+      t('Applying stamp {n} of {total}...', { n: i + 1, total: stamps.length })
     );
 
     const pageIndex = stamp.pageNumber - 1;
@@ -490,10 +491,10 @@ export async function applyProtectStampsToPdf(
     }
   }
 
-  onProgress?.(92, 'Building protected PDF...');
+  onProgress?.(92, t('Building protected PDF...'));
   const outBytes = await pdfDoc.save({ useObjectStreams: true });
   const baseName = sourceFile.name.replace(/\.pdf$/i, '') || 'document';
-  onProgress?.(100, 'Done');
+  onProgress?.(100, t('Done'));
   return {
     blob: new Blob([outBytes.buffer as ArrayBuffer], { type: 'application/pdf' }),
     fileName: `${baseName}-protected.pdf`,

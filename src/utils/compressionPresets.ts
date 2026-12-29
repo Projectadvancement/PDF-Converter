@@ -1,3 +1,5 @@
+import { t } from './i18n';
+
 export type CompressionLevel = 'gentle' | 'balanced' | 'strong' | 'compact';
 
 export const PDF_BASE_DPI = 72;
@@ -16,32 +18,32 @@ export interface CompressionPreset {
 export const COMPRESSION_PRESETS: CompressionPreset[] = [
   {
     id: 'gentle',
-    title: 'Gentle',
-    subtitle: 'Gentle change of quality (~230 DPI)',
+    title: t('Gentle'),
+    subtitle: t('Gentle change of quality (~230 DPI)'),
     dpi: 230,
     scale: 230 / PDF_BASE_DPI,
     jpegQuality: 0.92,
   },
   {
     id: 'balanced',
-    title: 'Balanced (Default)',
-    subtitle: 'Everyday crisp quality (~200 DPI)',
+    title: t('Balanced (Default)'),
+    subtitle: t('Everyday crisp quality (~200 DPI)'),
     dpi: 200,
     scale: 200 / PDF_BASE_DPI,
     jpegQuality: 0.88,
   },
   {
     id: 'strong',
-    title: 'Strong',
-    subtitle: 'Smaller size for uploads (~150 DPI)',
+    title: t('Strong'),
+    subtitle: t('Smaller size for uploads (~150 DPI)'),
     dpi: 150,
     scale: 150 / PDF_BASE_DPI,
     jpegQuality: 0.82,
   },
   {
     id: 'compact',
-    title: 'Compact',
-    subtitle: 'Smallest readable size (~125 DPI)',
+    title: t('Compact'),
+    subtitle: t('Smallest readable size (~125 DPI)'),
     dpi: 125,
     scale: 125 / PDF_BASE_DPI,
     jpegQuality: 0.74,

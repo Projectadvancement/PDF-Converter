@@ -50,6 +50,7 @@ import {
   readWordDocument,
 } from './docxRead';
 import { type LookalikeFamily, type TextFont, embedTextFont } from './pdfFonts';
+import { type Phrase, t } from './i18n';
 
 // Lays a Word document out into PDF pages the way Word does: same page size, margins, fonts, line
 // breaks, lists, tables and page breaks. Positions count down from the top of the page, in points.
@@ -358,7 +359,7 @@ export async function renderWordToPdf(
   const pdfDoc = await PDFDocument.create();
   if (title) pdfDoc.setTitle(title);
 
-  onProgress?.(45, 'Loading fonts and pictures...');
+  onProgress?.(45, t('Loading fonts and pictures...'));
   const fonts = await loadFonts(pdfDoc, zip, doc);
   const images = new Map<string, PDFImage>();
   let missingPictures = 0;
@@ -369,7 +370,7 @@ export async function renderWordToPdf(
     else missingPictures += 1;
   }
 
-  onProgress?.(60, 'Laying out pages...');
+  onProgress?.(60, t('Laying out pages...'));
   const glyphs = new Map<string, Glyph | null>();
   let missingLetters = false;
   const bookmarks = new Map<string, { page: PDFPage; top: number }>();
@@ -1384,12 +1385,12 @@ export async function renderWordToPdf(
     if (section.columns > 1) y = lowest;
   }
   if (!hasContent || (doc.texts.every(({ text }) => !text.trim()) && images.size === 0)) {
-    throw new Error('This Word document contains no extractable text.');
+    throw new Error(t('This Word document contains no extractable text.'));
   }
 
   // ---- Drawing
 
-  onProgress?.(80, 'Drawing pages...');
+  onProgress?.(80, t('Drawing pages...'));
   const drawn: Pen[] = [];
   const finalChunks = pages.map((page) => {
     const values: PageValues = {
@@ -1450,13 +1451,13 @@ export async function renderWordToPdf(
     );
   }
 
-  onProgress?.(95, 'Saving PDF...');
+  onProgress?.(95, t('Saving PDF...'));
   const bytes = await pdfDoc.save();
-  const count = (n: number, name: string) => (n > 0 ? [`${n} ${name}${n === 1 ? '' : 's'}`] : []);
+  const count = (n: number, one: Phrase, many: Phrase) => (n > 0 ? [t(n === 1 ? one : many, { n })] : []);
   const leftOut = [
-    ...count(doc.leftOut.equations, 'equation'),
-    ...count(doc.leftOut.drawings, 'drawn shape'),
-    ...count(missingPictures, 'picture'),
+    ...count(doc.leftOut.equations, '{n} equation', '{n} equations'),
+    ...count(doc.leftOut.drawings, '{n} drawn shape', '{n} drawn shapes'),
+    ...count(missingPictures, '{n} picture', '{n} pictures'),
   ];
   const replaced = [...fonts.replaced];
   return {
@@ -1464,10 +1465,15 @@ export async function renderWordToPdf(
     pageCount: pages.length,
     note:
       [
-        leftOut.length > 0 && `Left out: ${leftOut.join(' and ')}.`,
+        leftOut.length > 0 && t('Left out: {parts}.', { parts: leftOut.join(t(' and ')) }),
         replaced.length > 0 &&
-          `The Word file does not contain the font${replaced.length === 1 ? '' : 's'} ${replaced.join(', ')}, so a similar one was used. Lines and pages may break in slightly different places.`,
-        missingLetters && 'Some symbols could not be drawn and show as "?".',
+          t(
+            replaced.length === 1
+              ? 'The Word file does not contain the font {fonts}, so a similar one was used. Lines and pages may break in slightly different places.'
+              : 'The Word file does not contain the fonts {fonts}, so a similar one was used. Lines and pages may break in slightly different places.',
+            { fonts: replaced.join(', ') }
+          ),
+        missingLetters && t('Some symbols could not be drawn and show as "?".'),
       ]
         .filter(Boolean)
         .join(' ') || undefined,

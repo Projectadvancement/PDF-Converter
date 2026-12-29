@@ -1,4 +1,5 @@
 import { type PageRules, type PdfTable, findColumns, findRuledTables } from './pdfTables';
+import { isVietnamese, t } from './i18n';
 
 export type SourceFormat =
   | 'pdf'
@@ -22,22 +23,22 @@ export interface FormatOption {
 }
 
 export const FORMAT_META: Record<SourceFormat | TargetFormat, FormatOption> = {
-  pdf: { id: 'pdf', label: 'PDF Document (.pdf)', extension: '.pdf', accept: '.pdf,application/pdf' },
+  pdf: { id: 'pdf', label: t('PDF Document (.pdf)'), extension: '.pdf', accept: '.pdf,application/pdf' },
   docx: {
     id: 'docx',
-    label: 'Word Document (.docx)',
+    label: t('Word Document (.docx)'),
     extension: '.docx',
     accept: '.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   },
   pptx: {
     id: 'pptx',
-    label: 'PowerPoint Presentation (.pptx)',
+    label: t('PowerPoint Presentation (.pptx)'),
     extension: '.pptx',
     accept: '.pptx,application/vnd.openxmlformats-officedocument.presentationml.presentation',
   },
   xlsx: {
     id: 'xlsx',
-    label: 'Excel Workbook (.xlsx)',
+    label: t('Excel Workbook (.xlsx)'),
     extension: '.xlsx',
     accept: '.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   },
@@ -49,16 +50,16 @@ export const FORMAT_META: Record<SourceFormat | TargetFormat, FormatOption> = {
   },
   csv: {
     id: 'csv',
-    label: 'CSV Spreadsheet (.csv)',
+    label: t('CSV Spreadsheet (.csv)'),
     extension: '.csv',
     accept: '.csv,text/csv',
   },
   md: { id: 'md', label: 'Markdown (.md)', extension: '.md', accept: '.md,.markdown,text/markdown' },
-  txt: { id: 'txt', label: 'Plain Text (.txt)', extension: '.txt', accept: '.txt,text/plain' },
-  html: { id: 'html', label: 'HTML Web Page (.html)', extension: '.html', accept: '.html,text/html' },
-  png: { id: 'png', label: 'PNG Image (.png)', extension: '.png', accept: '.png,image/png' },
-  jpg: { id: 'jpg', label: 'JPG Image (.jpg)', extension: '.jpg', accept: '.jpg,.jpeg,image/jpeg' },
-  webp: { id: 'webp', label: 'WebP Image (.webp)', extension: '.webp', accept: '.webp,image/webp' },
+  txt: { id: 'txt', label: t('Plain Text (.txt)'), extension: '.txt', accept: '.txt,text/plain' },
+  html: { id: 'html', label: t('HTML Web Page (.html)'), extension: '.html', accept: '.html,text/html' },
+  png: { id: 'png', label: t('PNG Image (.png)'), extension: '.png', accept: '.png,image/png' },
+  jpg: { id: 'jpg', label: t('JPG Image (.jpg)'), extension: '.jpg', accept: '.jpg,.jpeg,image/jpeg' },
+  webp: { id: 'webp', label: t('WebP Image (.webp)'), extension: '.webp', accept: '.webp,image/webp' },
 };
 
 export const CONVERSION_MATRIX: Record<SourceFormat, TargetFormat[]> = {
@@ -130,9 +131,9 @@ export function formatFileSize(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
   if (bytes < 1024) return `${bytes} B`;
   const kb = bytes / 1024;
-  if (kb < 1024) return `${kb.toFixed(kb < 10 ? 1 : 0)} KB`;
   const mb = kb / 1024;
-  return `${mb.toFixed(mb < 10 ? 2 : 1)} MB`;
+  const size = kb < 1024 ? `${kb.toFixed(kb < 10 ? 1 : 0)} KB` : `${mb.toFixed(mb < 10 ? 2 : 1)} MB`;
+  return isVietnamese ? size.replace('.', ',') : size;
 }
 
 export function stripExtension(fileName: string): string {
@@ -145,16 +146,16 @@ export function parsePageRanges(
   totalPages: number
 ): { pages: number[]; error?: string } {
   if (totalPages < 1) {
-    return { pages: [], error: 'The document has no pages.' };
+    return { pages: [], error: t('The document has no pages.') };
   }
   const trimmed = input.trim();
   if (!trimmed) {
-    return { pages: [], error: 'Enter page numbers or ranges (for example: 1-3, 5).' };
+    return { pages: [], error: t('Enter page numbers or ranges (for example: 1-3, 5).') };
   }
 
   const tokens = trimmed.split(',').map((t) => t.trim()).filter(Boolean);
   if (tokens.length === 0) {
-    return { pages: [], error: 'Enter at least one page number.' };
+    return { pages: [], error: t('Enter at least one page number.') };
   }
 
   const selected = new Set<number>();
@@ -166,13 +167,13 @@ export function parsePageRanges(
       if (start < 1 || end < 1 || start > totalPages || end > totalPages) {
         return {
           pages: [],
-          error: `Page range "${token}" is outside 1-${totalPages}.`,
+          error: t('Page range "{range}" is outside 1-{total}.', { range: token, total: totalPages }),
         };
       }
       if (start > end) {
         return {
           pages: [],
-          error: `Invalid range "${token}": start page cannot exceed end page.`,
+          error: t('Invalid range "{range}": start page cannot exceed end page.', { range: token }),
         };
       }
       for (let p = start; p <= end; p++) {
@@ -186,7 +187,7 @@ export function parsePageRanges(
       if (page < 1 || page > totalPages) {
         return {
           pages: [],
-          error: `Page ${page} is outside 1-${totalPages}.`,
+          error: t('Page {page} is outside 1-{total}.', { page, total: totalPages }),
         };
       }
       selected.add(page);
@@ -195,7 +196,7 @@ export function parsePageRanges(
 
     return {
       pages: [],
-      error: `Invalid page entry "${token}". Use numbers or ranges like 1-3, 5.`,
+      error: t('Invalid page entry "{entry}". Use numbers or ranges like 1-3, 5.', { entry: token }),
     };
   }
 
@@ -899,7 +900,7 @@ export function createPdfTextCleaner(unicode: boolean) {
       return cleaned;
     },
     lostLettersNote: () =>
-      lost ? 'Some symbols, such as emoji, ticks or Chinese letters, could not be drawn and show as "?".' : undefined,
+      lost ? t('Some symbols, such as emoji, ticks or Chinese letters, could not be drawn and show as "?".') : undefined,
   };
 }
 

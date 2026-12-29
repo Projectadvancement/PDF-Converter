@@ -10,6 +10,7 @@ import {
 } from 'pdf-lib';
 import { loadPdfForEditing } from './loadPdf';
 import type { ProtectOutputResult } from './protectExtras';
+import { type Phrase, t } from './i18n';
 
 export interface CleanOptions {
   removeDetails: boolean; // author, title, software, dates, comment authors
@@ -170,13 +171,13 @@ export function cleanPdfDocument(pdfDoc: PDFDocument, options: CleanOptions): st
     context.delete(ref);
   }
 
-  const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
   const report: string[] = [];
-  if (details) report.push('Hidden details removed (author, title, software, dates)');
-  if (attachedFiles) report.push(`${plural(attachedFiles, 'attached file', 'attached files')} removed`);
-  if (scripts) report.push('Scripts and auto-run actions removed');
-  if (thumbnails) report.push(`${plural(thumbnails, 'page thumbnail', 'page thumbnails')} removed`);
-  if (hiddenPages) report.push(`${plural(hiddenPages, 'hidden old page', 'hidden old pages')} removed`);
+  const count = (n: number, one: Phrase, many: Phrase) => report.push(t(n === 1 ? one : many, { n }));
+  if (details) report.push(t('Hidden details removed (author, title, software, dates)'));
+  if (attachedFiles) count(attachedFiles, '{n} attached file removed', '{n} attached files removed');
+  if (scripts) report.push(t('Scripts and auto-run actions removed'));
+  if (thumbnails) count(thumbnails, '{n} page thumbnail removed', '{n} page thumbnails removed');
+  if (hiddenPages) count(hiddenPages, '{n} hidden old page removed', '{n} hidden old pages removed');
   return report;
 }
 
@@ -186,21 +187,21 @@ export async function cleanPdf(
   onProgress?: (pct: number, msg: string) => void
 ): Promise<CleanResult> {
   if (!options.removeDetails && !options.removeHiddenContent) {
-    throw new Error('Choose at least one thing to remove.');
+    throw new Error(t('Choose at least one thing to remove.'));
   }
 
-  onProgress?.(10, 'Loading PDF in memory...');
+  onProgress?.(10, t('Loading PDF in memory...'));
   const srcBytes = await sourceFile.arrayBuffer();
   // updateMetadata: false stops pdf-lib from stamping its own producer and date on the file.
   const pdfDoc = await loadPdfForEditing(srcBytes, sourceFile.name, { updateMetadata: false });
 
-  onProgress?.(45, 'Removing hidden data...');
+  onProgress?.(45, t('Removing hidden data...'));
   const report = cleanPdfDocument(pdfDoc, options);
 
-  onProgress?.(85, 'Finalizing clean PDF...');
+  onProgress?.(85, t('Finalizing clean PDF...'));
   const outBytes = await pdfDoc.save({ useObjectStreams: true });
   const baseName = sourceFile.name.replace(/\.pdf$/i, '') || 'document';
-  onProgress?.(100, 'Done');
+  onProgress?.(100, t('Done'));
 
   const pageCount = pdfDoc.getPageCount();
   return {

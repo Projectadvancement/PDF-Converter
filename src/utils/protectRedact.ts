@@ -5,6 +5,7 @@ import { copyPagesInto } from './copyPages';
 import { loadPdfForEditing } from './loadPdf';
 import { getPageText } from './pageText';
 import type { ProtectOutputResult } from './protectExtras';
+import { t } from './i18n';
 
 export type RedactPatternKind = 'email' | 'phone' | 'id-card';
 export type RedactSource = 'draw' | 'search' | RedactPatternKind;
@@ -669,9 +670,12 @@ export function describeTextlessPages(pages: PageExtractedLines[]): string {
   const textless = pages.filter((page) => page.lines.length === 0).length;
   if (textless === 0) return '';
   if (textless === pages.length) {
-    return ' This PDF has no selectable text (it looks scanned), so nothing can be found automatically. Draw the boxes by hand.';
+    return ` ${t('This PDF has no selectable text (it looks scanned), so nothing can be found automatically. Draw the boxes by hand.')}`;
   }
-  return ` ${textless} of ${pages.length} pages have no selectable text (scanned or blank), so check those by eye.`;
+  return ` ${t('{n} of {total} pages have no selectable text (scanned or blank), so check those by eye.', {
+    n: textless,
+    total: pages.length,
+  })}`;
 }
 
 /**
@@ -825,10 +829,10 @@ export async function applyRedactionsToPdf(
 ): Promise<ProtectOutputResult> {
   const enabledBoxes = boxes.filter((b) => b.enabled);
   if (enabledBoxes.length === 0) {
-    throw new Error('Draw, search, or detect at least one redaction box before applying.');
+    throw new Error(t('Draw, search, or detect at least one redaction box before applying.'));
   }
 
-  onProgress?.(8, 'Loading PDF in memory...');
+  onProgress?.(8, t('Loading PDF in memory...'));
   const srcBytes = await sourceFile.arrayBuffer();
   const pdfDoc = await loadPdfForEditing(srcBytes, sourceFile.name);
   const totalPages = pdfDoc.getPageCount();
@@ -842,7 +846,7 @@ export async function applyRedactionsToPdf(
   }
 
   if (boxesByPage.size === 0) {
-    throw new Error('No valid pages selected for redaction.');
+    throw new Error(t('No valid pages selected for redaction.'));
   }
 
   const loadingTask = openPdf(new Uint8Array(srcBytes));
@@ -861,7 +865,7 @@ export async function applyRedactionsToPdf(
 
       onProgress?.(
         Math.round(18 + ((idx + 1) / Math.max(1, sortedPageNums.length)) * 68),
-        `Permanently redacting page ${pageNumber} of ${totalPages}...`
+        t('Permanently redacting page {page} of {total}...', { page: pageNumber, total: totalPages })
       );
 
       const pageIndex = pageNumber - 1;
@@ -880,7 +884,7 @@ export async function applyRedactionsToPdf(
         offscreen.height = Math.max(1, Math.round(renderViewport.height));
 
         const ctx = offscreen.getContext('2d', { alpha: false });
-        if (!ctx) throw new Error('Canvas 2D context unavailable.');
+        if (!ctx) throw new Error(t('Canvas 2D context unavailable.'));
 
         ctx.fillStyle = '#FFFFFF';
         ctx.fillRect(0, 0, offscreen.width, offscreen.height);
@@ -903,7 +907,7 @@ export async function applyRedactionsToPdf(
 
         const pngBlob = await new Promise<Blob>((resolve, reject) => {
           offscreen.toBlob(
-            (b) => (b ? resolve(b) : reject(new Error('Failed to encode redacted page image.'))),
+            (b) => (b ? resolve(b) : reject(new Error(t('Failed to encode redacted page image.')))),
             'image/png'
           );
         });
@@ -932,10 +936,10 @@ export async function applyRedactionsToPdf(
     await loadingTask.destroy().catch(() => {});
   }
 
-  onProgress?.(93, 'Building permanently redacted PDF...');
+  onProgress?.(93, t('Building permanently redacted PDF...'));
   const outBytes = await saveVisiblePagesOnly(pdfDoc);
   const baseName = sourceFile.name.replace(/\.pdf$/i, '') || 'document';
-  onProgress?.(100, 'Done');
+  onProgress?.(100, t('Done'));
 
   return {
     blob: new Blob([new Uint8Array(outBytes)], { type: 'application/pdf' }),
