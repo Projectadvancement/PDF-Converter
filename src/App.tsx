@@ -9,6 +9,8 @@ import { ProtectTool } from './components/ProtectTool';
 import { SplitTool } from './components/SplitTool';
 import { useOfflineStatus, usePWAInstall } from './hooks/usePWA';
 import type { SourceFormat, TargetFormat } from './utils/formatters';
+import { RichText } from './components/RichText';
+import { t } from './utils/i18n';
 
 // Browsers can block storage (strict privacy settings, embedded pages). The app must still open.
 function readSavedTheme(): string | null {
@@ -106,11 +108,11 @@ export default function App() {
             <div className="text-sm text-rose-950 dark:text-rose-100">
               {pwa.isInstallable ? (
                 <span>
-                  <strong>Ready to install on your laptop:</strong> Click the button to add PDF Converter as an independent offline desktop app.
+                  <RichText text={t('**Ready to install on your laptop:** Click the button to add PDF Converter as an independent offline desktop app.')} />
                 </span>
               ) : (
                 <span>
-                  <strong>Standalone tab opened:</strong> Use the <strong>Install icon</strong> in your browser&apos;s address bar (or menu → <strong>Save and share → Install PDF Converter</strong>).
+                  <RichText text={t("**Standalone tab opened:** Use the **Install icon** in your browser's address bar (or menu → **Save and share → Install PDF Converter**).")} />
                 </span>
               )}
             </div>
@@ -123,13 +125,13 @@ export default function App() {
                   className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-700 transition-colors shadow-xs"
                 >
                   <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                  Install PDF Converter Now
+                  {t('Install PDF Converter Now')}
                 </button>
               )}
               <button
                 type="button"
                 onClick={pwa.dismissInstallIntent}
-                aria-label="Dismiss install banner"
+                aria-label={t('Dismiss install banner')}
                 className="rounded-lg p-1.5 text-rose-700 hover:bg-rose-100 dark:text-rose-300 dark:hover:bg-rose-900/50"
               >
                 <X className="h-4 w-4" />
@@ -159,7 +161,7 @@ export default function App() {
       </div>
 
       <footer className="border-t border-slate-200 bg-white py-5 text-center text-xs text-slate-500 dark:border-slate-800 dark:bg-[#0F1520] dark:text-slate-400">
-        PDF Converter · 100% client-side PDF &amp; document tools · Runs independently and locally in your browser
+        {t('PDF Converter · 100% client-side PDF & document tools · Runs independently and locally in your browser')}
       </footer>
     </div>
   );
