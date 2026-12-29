@@ -130,7 +130,7 @@ export const CleanTab: React.FC<CleanTabProps> = ({ onStepChange }) => {
             </ul>
           ) : (
             <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">
-              {t('Nothing hidden was found. This file was already clean.')}
+              {t('Nothing to remove was found in this file.')}
             </p>
           )}
         </div>
@@ -191,7 +191,7 @@ export const CleanTab: React.FC<CleanTabProps> = ({ onStepChange }) => {
             <li>{t('Pages, text, images, links and form fields stay exactly as they are.')}</li>
             <li>{t('Old pages and unused data left behind by earlier edits are always cleared.')}</li>
             <li>
-              {t('Photos inside the PDF may carry their own hidden camera or location data. This tool cannot clean those.')}
+              {t('Not removed: what comments say, switched-off layers, cropped-away parts, signature details, and camera or location data inside photos.')}
             </li>
           </ul>
         </div>
@@ -201,7 +201,7 @@ export const CleanTab: React.FC<CleanTabProps> = ({ onStepChange }) => {
       <div className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 dark:border-slate-800 dark:bg-[#131A26]">
         <h2 className="text-base font-bold text-slate-900 dark:text-white">{t('What to Remove')}</h2>
         <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-          {t('Clean a PDF before sharing it, so it carries only what people can see.')}
+          {t('Clean a PDF before sharing it, so these hidden things do not travel with it.')}
         </p>
 
         <div className="mt-5 space-y-3">
