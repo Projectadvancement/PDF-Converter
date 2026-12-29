@@ -57,7 +57,7 @@ test('redacting a page leaves no hidden copy of its text, even when another page
 
   const doc = await PDFDocument.load(await makeSecretPdf());
   replaceWithBlankPage(doc, 1, 300, 300);
-  const found = await findLeftovers(await saveVisiblePagesOnly(doc));
+  const found = await findLeftovers(new Uint8Array(await (await saveVisiblePagesOnly(doc)).arrayBuffer()));
 
   assert.equal(found.visiblePages, 2);
   assert.equal(found.secret, false);

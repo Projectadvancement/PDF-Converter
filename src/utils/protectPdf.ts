@@ -5,7 +5,7 @@ import {
   sanitizeUnicodePdfText,
   sanitizeWinAnsiText,
 } from './formatters';
-import { loadPdfForEditing } from './loadPdf';
+import { brokenSignatureNote, isSigned, loadPdfForEditing, savePdf } from './loadPdf';
 import { t } from './i18n';
 
 export const PROTECT_PREVIEW_MAX_BYTES = 25 * 1024 * 1024;
@@ -409,14 +409,14 @@ export async function applyProtectStampsToPdf(
   sourceFile: File,
   stamps: PlacedStamp[],
   onProgress?: (pct: number, msg: string) => void
-): Promise<{ blob: Blob; fileName: string; pageCount: number }> {
+): Promise<{ blob: Blob; fileName: string; pageCount: number; note?: string }> {
   if (stamps.length === 0) {
     throw new Error(t('Place at least one signature, date, or text stamp before saving.'));
   }
 
   onProgress?.(12, t('Loading PDF document in memory...'));
-  const srcBytes = await sourceFile.arrayBuffer();
-  const pdfDoc = await loadPdfForEditing(srcBytes, sourceFile.name);
+  const pdfDoc = await loadPdfForEditing(sourceFile);
+  const note = brokenSignatureNote(isSigned(pdfDoc) ? [sourceFile.name] : []);
   const pages = pdfDoc.getPages();
   const totalPages = pages.length;
 
@@ -492,11 +492,12 @@ export async function applyProtectStampsToPdf(
   }
 
   onProgress?.(92, t('Building protected PDF...'));
-  const outBytes = await pdfDoc.save({ useObjectStreams: true });
+  const blob = await savePdf(pdfDoc);
   const baseName = sourceFile.name.replace(/\.pdf$/i, '') || 'document';
   onProgress?.(100, t('Done'));
   return {
-    blob: new Blob([outBytes.buffer as ArrayBuffer], { type: 'application/pdf' }),
+    blob,
+    note,
     fileName: `${baseName}-protected.pdf`,
     pageCount: totalPages,
   };

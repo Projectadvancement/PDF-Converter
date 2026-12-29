@@ -11,7 +11,7 @@ import {
   PDFStream,
 } from 'pdf-lib';
 import { withoutUnusedPictures } from './copyPages';
-import { loadPdfForEditing } from './loadPdf';
+import { brokenSignatureNote, isSigned, loadPdfForEditing, savePdf } from './loadPdf';
 import { withoutPhotoData } from './photoData';
 import type { ProtectOutputResult } from './protectExtras';
 import { type Phrase, t } from './i18n';
@@ -323,21 +323,22 @@ export async function cleanPdf(
   }
 
   onProgress?.(10, t('Loading PDF in memory...'));
-  const srcBytes = await sourceFile.arrayBuffer();
   // updateMetadata: false stops pdf-lib from stamping its own producer and date on the file.
-  const pdfDoc = await loadPdfForEditing(srcBytes, sourceFile.name, { updateMetadata: false });
+  const pdfDoc = await loadPdfForEditing(sourceFile, { updateMetadata: false });
+  const note = brokenSignatureNote(isSigned(pdfDoc) ? [sourceFile.name] : []);
 
   onProgress?.(45, t('Removing hidden data...'));
   const report = cleanPdfDocument(pdfDoc, options);
 
   onProgress?.(85, t('Finalizing clean PDF...'));
-  const outBytes = await pdfDoc.save({ useObjectStreams: true });
+  const blob = await savePdf(pdfDoc);
   const baseName = sourceFile.name.replace(/\.pdf$/i, '') || 'document';
   onProgress?.(100, t('Done'));
 
   const pageCount = pdfDoc.getPageCount();
   return {
-    blob: new Blob([new Uint8Array(outBytes)], { type: 'application/pdf' }),
+    blob,
+    note,
     fileName: `${baseName}-clean.pdf`,
     pageCount,
     stampedPages: pageCount,

@@ -175,16 +175,16 @@ export function resolveUpdateCheckOutcome(params: {
     return 'offline';
   }
 
+  if (params.serverUpdateDetected === null) {
+    return 'check-failed';
+  }
+
   if (
     params.serverUpdateDetected ||
     params.needRefreshSignal ||
     Boolean(params.registration?.waiting)
   ) {
     return 'update-ready';
-  }
-
-  if (params.serverUpdateDetected === null) {
-    return 'check-failed';
   }
 
   return 'up-to-date';

@@ -5,6 +5,7 @@ import {
   PDFDict,
   PDFDocument,
   PDFName,
+  PDFNumber,
   PDFRawStream,
   PDFRef,
   PDFString,
@@ -12,7 +13,7 @@ import {
   decodePDFRawStream,
 } from 'pdf-lib';
 import { OPS, getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
-import { copyPagesInto } from './copyPages';
+import { copyAttachments, copyBookmarks, copyPagesInto } from './copyPages';
 import { getPageText } from './pageText';
 import {
   detectSmartPatternsInDocumentLines,
@@ -85,7 +86,7 @@ test('pages left out leave nothing behind through links or form fields', async (
 test('a redacted page does not survive through a form field on another page', async () => {
   const doc = await makeForm();
   replaceWithBlankPage(doc, 1, 400, 400);
-  const out = await PDFDocument.load(await saveVisiblePagesOnly(doc));
+  const out = await PDFDocument.load(await (await saveVisiblePagesOnly(doc)).arrayBuffer());
   assert.doesNotMatch(everythingIn(out), /HIDDENTEXT|SECRET-123/);
   assert.equal(out.getForm().getTextField('form1.email').getText(), 'an@example.com');
 });
@@ -276,4 +277,78 @@ test('the words inside a signature or stamp are read, and found for redaction', 
   assert.ok(box.xPct * 400 <= 20 && (box.xPct + box.wPct) * 400 >= 170);
   assert.ok(box.yPct * 400 <= 330 && (box.yPct + box.hPct) * 400 >= 380);
   await pdf.loadingTask.destroy();
+});
+
+/** Three pages: "Part" (page 1, open) holds "Named" (page 2, by name) and "Last" (page 3). */
+async function makeBookmarked(title: string): Promise<PDFDocument> {
+  const doc = await PDFDocument.create();
+  const pages = [doc.addPage(), doc.addPage(), doc.addPage()];
+  const { context, catalog } = doc;
+  const [root, part, named, last] = Array.from({ length: 4 }, () => context.nextRef());
+  const text = (value: string) => PDFString.of(value);
+  context.assign(root, context.obj({ Type: 'Outlines', First: part, Last: part, Count: 3 }));
+  context.assign(part, context.obj({ Title: text(title), Parent: root, First: named, Last: last, Count: 2, Dest: [pages[0].ref, 'Fit'] }));
+  context.assign(named, context.obj({ Title: text('Named'), Parent: part, Next: last, A: { S: 'GoTo', D: text('there') } }));
+  context.assign(last, context.obj({ Title: text('Last'), Parent: part, Prev: named, Dest: [2, 'XYZ', null, 50, null] }));
+  catalog.set(name('Outlines'), root);
+  catalog.set(name('Names'), context.obj({ Dests: { Names: [text('there'), [pages[1].ref, 'Fit']] } }));
+  await doc.attach(new TextEncoder().encode(`data of ${title}`), 'data.txt');
+  return reload(doc);
+}
+
+const readBookmarks = async (doc: PDFDocument) => {
+  const pdf = await getDocument({ data: await doc.save() }).promise;
+  const list = async (items: Awaited<ReturnType<typeof pdf.getOutline>>): Promise<string[]> =>
+    (
+      await Promise.all(
+        (items ?? []).map(async (item) => [
+          `${item.title} ${(await pdf.getPageIndex((item.dest as [never])[0])) + 1}`,
+          ...(await list(item.items as typeof items)).map((line) => `- ${line}`),
+        ])
+      )
+    ).flat();
+  const names = [...((await pdf.getAttachments()) as Map<string, unknown> | null ?? new Map()).keys()];
+  const files = await Promise.all(names.map((id) => pdf.getAttachmentContent(id)));
+  return {
+    bookmarks: await list(await pdf.getOutline()),
+    files: files.map((file) => new TextDecoder().decode(file as Uint8Array)),
+  };
+};
+
+test('merged files keep their bookmarks and attached files', async () => {
+  const target = await PDFDocument.create();
+  for (const title of ['One', 'Two']) {
+    const source = await makeBookmarked(title);
+    const pages = await copyPagesInto(target, source);
+    pages.forEach((page) => target.addPage(page));
+    copyBookmarks(target, source, pages);
+    copyAttachments(target, source);
+  }
+  const { bookmarks, files } = await readBookmarks(target);
+  assert.deepEqual(bookmarks, ['One 1', '- Named 2', '- Last 3', 'Two 4', '- Named 5', '- Last 6']);
+  assert.deepEqual(files, ['data of One', 'data of Two']);
+  assert.equal(target.catalog.lookup(name('Outlines'), PDFDict).lookup(name('Count'), PDFNumber).asNumber(), 6);
+});
+
+test('split pages keep only their own bookmarks, below the headings they had', async () => {
+  const source = await makeBookmarked('One');
+  const target = await PDFDocument.create();
+  const pages = await copyPagesInto(target, source, [2]);
+  pages.forEach((page) => target.addPage(page));
+  copyBookmarks(target, source, pages, [2]);
+  const { bookmarks, files } = await readBookmarks(target);
+  assert.deepEqual(bookmarks, ['One 1', '- Last 1']);
+  assert.deepEqual(files, []);
+});
+
+test('fields that add up others keep doing so in the new file', async () => {
+  const source = await makeForm();
+  const form = source.catalog.getAcroForm()!.dict;
+  const field = source.getForm().getTextField('form1.email').acroField.ref;
+  form.set(name('CO'), source.context.obj([field, source.getForm().getTextField('form1.ssn').acroField.ref]));
+  const target = await PDFDocument.create();
+  (await copyPagesInto(target, source, [0])).forEach((page) => target.addPage(page));
+  const order = target.catalog.getAcroForm()!.dict.lookup(name('CO'), PDFArray);
+  assert.equal(order.size(), 1);
+  assert.equal(order.get(0), target.getForm().getTextField('form1.email').acroField.ref);
 });

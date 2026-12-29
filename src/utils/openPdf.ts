@@ -25,20 +25,33 @@ class BundledPdfData {
   }
 }
 
-/** Opens a PDF for viewing, drawing or reading text. Takes ownership of `data`. */
-export function openPdf(data: Uint8Array, withFontNames = false): pdfjsLib.PDFDocumentLoadingTask {
+/**
+ * Opens a PDF for viewing, drawing or reading text. Takes ownership of `data`. Whoever opens many small
+ * PDFs in a row should bring one `worker` for all, as starting one takes longer than reading such a PDF.
+ */
+export function openPdf(
+  data: Uint8Array,
+  withFontNames = false,
+  worker?: pdfjsLib.PDFWorker
+): pdfjsLib.PDFDocumentLoadingTask {
   return pdfjsLib.getDocument({
     data,
+    worker,
     useSystemFonts: true,
     fontExtraProperties: withFontNames,
     BinaryDataFactory: BundledPdfData,
     useWorkerFetch: false,
+    // The browser's own photo reader is faster, but holds on to hundreds of megabytes, too much for a weak
+    // phone. Browsers that do not tell how much memory there is keep the fast way.
+    isImageDecoderSupported: ((navigator as { deviceMemory?: number }).deviceMemory ?? 8) > 2,
     // Only checked for being set: BundledPdfData finds each file by its name.
     cMapUrl: '/',
     standardFontDataUrl: '/',
     wasmUrl: '/',
   });
 }
+
+export const createPdfWorker = () => new pdfjsLib.PDFWorker();
 
 /** Opens a PDF that will be changed later, so that a locked one is refused before any work goes into it. */
 export async function openPdfForEditing(data: Uint8Array): Promise<pdfjsLib.PDFDocumentProxy> {

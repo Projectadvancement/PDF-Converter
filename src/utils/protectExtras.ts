@@ -1,6 +1,6 @@
 import { type PDFPage, StandardFonts, degrees, rgb } from 'pdf-lib';
 import { parseHexRgbColor, sanitizeWinAnsiText } from './formatters';
-import { loadPdfForEditing } from './loadPdf';
+import { brokenSignatureNote, isSigned, loadPdfForEditing, savePdf } from './loadPdf';
 import {
   getUprightPageDimensions,
   mapVisualPointToPdf,
@@ -66,6 +66,7 @@ export interface ProtectOutputResult {
   fileName: string;
   pageCount: number;
   stampedPages: number;
+  note?: string;
 }
 
 export function clampWatermarkOpacity(opacityPct: number): number {
@@ -235,8 +236,8 @@ export async function applyWatermarkToPdf(
   }
 
   onProgress?.(10, t('Loading PDF in memory...'));
-  const srcBytes = await sourceFile.arrayBuffer();
-  const pdfDoc = await loadPdfForEditing(srcBytes, sourceFile.name);
+  const pdfDoc = await loadPdfForEditing(sourceFile);
+  const note = brokenSignatureNote(isSigned(pdfDoc) ? [sourceFile.name] : []);
   const pages = pdfDoc.getPages();
   const totalPages = pages.length;
 
@@ -331,12 +332,13 @@ export async function applyWatermarkToPdf(
   }
 
   onProgress?.(93, t('Finalizing watermarked PDF...'));
-  const outBytes = await pdfDoc.save({ useObjectStreams: true });
+  const blob = await savePdf(pdfDoc);
   const baseName = sourceFile.name.replace(/\.pdf$/i, '') || 'document';
   onProgress?.(100, t('Done'));
 
   return {
-    blob: new Blob([new Uint8Array(outBytes)], { type: 'application/pdf' }),
+    blob,
+    note,
     fileName: `${baseName}-watermarked.pdf`,
     pageCount: totalPages,
     stampedPages,
@@ -349,8 +351,8 @@ export async function applyPageNumbersToPdf(
   onProgress?: (pct: number, msg: string) => void
 ): Promise<ProtectOutputResult> {
   onProgress?.(10, t('Loading PDF in memory...'));
-  const srcBytes = await sourceFile.arrayBuffer();
-  const pdfDoc = await loadPdfForEditing(srcBytes, sourceFile.name);
+  const pdfDoc = await loadPdfForEditing(sourceFile);
+  const note = brokenSignatureNote(isSigned(pdfDoc) ? [sourceFile.name] : []);
   const pages = pdfDoc.getPages();
   const totalPages = pages.length;
 
@@ -398,12 +400,13 @@ export async function applyPageNumbersToPdf(
   }
 
   onProgress?.(93, t('Finalizing numbered PDF...'));
-  const outBytes = await pdfDoc.save({ useObjectStreams: true });
+  const blob = await savePdf(pdfDoc);
   const baseName = sourceFile.name.replace(/\.pdf$/i, '') || 'document';
   onProgress?.(100, t('Done'));
 
   return {
-    blob: new Blob([new Uint8Array(outBytes)], { type: 'application/pdf' }),
+    blob,
+    note,
     fileName: `${baseName}-numbered.pdf`,
     pageCount: totalPages,
     stampedPages,

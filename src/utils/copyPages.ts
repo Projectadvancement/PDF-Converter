@@ -6,6 +6,7 @@ import {
   PDFHexString,
   PDFName,
   PDFNull,
+  PDFNumber,
   type PDFObject,
   PDFObjectCopier,
   PDFPage,
@@ -44,27 +45,19 @@ function findLinkedParts(doc: PDFDocument): PDFRef[] {
   return refs;
 }
 
-/** Links can name a place that only the document's own index knows. This writes the place into the link. */
-function spellOutNamedLinks(doc: PDFDocument): void {
-  const { context, catalog } = doc;
-  const places = new Map<string, PDFArray>();
-  const addPlace = (key: PDFObject | undefined, value: PDFObject | undefined) => {
-    const found = context.lookup(value);
-    const place = found instanceof PDFDict ? context.lookup(found.get(name('D'))) : found;
-    const label = nameOf(key);
-    if (label !== undefined && place instanceof PDFArray) places.set(label, place);
-  };
-  const nameOf = (obj: PDFObject | undefined) => {
-    const found = context.lookup(obj);
-    return found instanceof PDFString || found instanceof PDFHexString || found instanceof PDFName
-      ? found.decodeText()
-      : undefined;
-  };
+const readText = (doc: PDFDocument, obj: PDFObject | undefined) => {
+  const found = doc.context.lookup(obj);
+  return found instanceof PDFString || found instanceof PDFHexString || found instanceof PDFName
+    ? found.decodeText()
+    : undefined;
+};
 
-  const oldIndex = context.lookup(catalog.get(name('Dests')));
-  if (oldIndex instanceof PDFDict) for (const [key, value] of oldIndex.entries()) addPlace(key, value);
-  const indexes = context.lookup(catalog.get(name('Names')));
-  const queue = indexes instanceof PDFDict ? [indexes.get(name('Dests'))] : [];
+/** The entries of one of the document's own lists: places that links go to, or attached files. */
+function readNameList(doc: PDFDocument, kind: 'Dests' | 'EmbeddedFiles'): [PDFObject, PDFObject][] {
+  const { context, catalog } = doc;
+  const found: [PDFObject, PDFObject][] = [];
+  const lists = context.lookup(catalog.get(name('Names')));
+  const queue = lists instanceof PDFDict ? [lists.get(name(kind))] : [];
   const seen = new Set<PDFObject>();
   while (queue.length > 0) {
     const node = context.lookup(queue.pop());
@@ -72,11 +65,32 @@ function spellOutNamedLinks(doc: PDFDocument): void {
     seen.add(node);
     const entries = context.lookup(node.get(name('Names')));
     if (entries instanceof PDFArray) {
-      for (let i = 0; i + 1 < entries.size(); i += 2) addPlace(entries.get(i), entries.get(i + 1));
+      for (let i = 0; i + 1 < entries.size(); i += 2) found.push([entries.get(i), entries.get(i + 1)]);
     }
     const kids = context.lookup(node.get(name('Kids')));
     if (kids instanceof PDFArray) queue.push(...kids.asArray());
   }
+  return found;
+}
+
+function readNamedPlaces(doc: PDFDocument): Map<string, PDFArray> {
+  const { context, catalog } = doc;
+  const places = new Map<string, PDFArray>();
+  const oldIndex = context.lookup(catalog.get(name('Dests')));
+  const all = [...(oldIndex instanceof PDFDict ? oldIndex.entries() : []), ...readNameList(doc, 'Dests')];
+  for (const [key, value] of all) {
+    const found = context.lookup(value);
+    const place = found instanceof PDFDict ? context.lookup(found.get(name('D'))) : found;
+    const label = readText(doc, key);
+    if (label !== undefined && place instanceof PDFArray) places.set(label, place);
+  }
+  return places;
+}
+
+/** Links can name a place that only the document's own index knows. This writes the place into the link. */
+function spellOutNamedLinks(doc: PDFDocument): void {
+  const { context } = doc;
+  const places = readNamedPlaces(doc);
   if (places.size === 0) return;
 
   for (const page of doc.getPages()) {
@@ -88,7 +102,7 @@ function spellOutNamedLinks(doc: PDFDocument): void {
       const action = context.lookup(annot.get(name('A')));
       const goTo =
         action instanceof PDFDict && action.get(name('S')) === name('GoTo') ? action : undefined;
-      const place = places.get(nameOf(annot.get(name('Dest')) ?? goTo?.get(name('D'))) ?? '');
+      const place = places.get(readText(doc, annot.get(name('Dest')) ?? goTo?.get(name('D'))) ?? '');
       if (!place) continue;
       if (goTo) annot.delete(name('A'));
       annot.set(name('Dest'), place);
@@ -232,8 +246,124 @@ export async function copyPagesInto(
       copier,
       [...topFields].map((ref) => copied.get(ref) as PDFRef)
     );
+    // The fields that add up others, in the order they are worked out. Without it totals stand still.
+    const order = src.lookup(sourceForm.get(name('CO')));
+    const newOrder = (order instanceof PDFArray ? order.asArray() : [])
+      .filter((ref) => keptFields.has(ref))
+      .map((ref) => copied.get(ref)!);
+    if (newOrder.length > 0) {
+      const form = target.catalog.getOrCreateAcroForm().dict;
+      if (!form.has(name('CO'))) form.set(name('CO'), target.context.obj([]));
+      newOrder.forEach((ref) => form.lookup(name('CO'), PDFArray).push(ref));
+    }
   }
   return pages;
+}
+
+/**
+ * Adds the bookmarks that lead to the copied pages, with the headings above them, after those the
+ * target already has. Separate from copying pages, because a bookmark can repeat redacted words.
+ * shortcut: bookmarks that open a website or another file are left out, add them if anyone misses them.
+ */
+export function copyBookmarks(
+  target: PDFDocument,
+  source: PDFDocument,
+  pages: PDFPage[],
+  indices: number[] = source.getPageIndices()
+): void {
+  const src = source.context;
+  const { context } = target;
+  const sourcePages = source.getPages();
+  const newPages = new Map<PDFObject, PDFRef>(
+    indices.map((index, i) => [sourcePages[index].ref, pages[i].ref])
+  );
+  const places = readNamedPlaces(source);
+  const copier = PDFObjectCopier.for(src, context);
+  const dictAt = (obj: PDFObject | undefined) => {
+    const found = src.lookup(obj);
+    return found instanceof PDFDict ? found : undefined;
+  };
+
+  type Bookmark = { ref: PDFRef; dict: PDFDict; place?: PDFArray; shown: number };
+  const putInto = (parentRef: PDFRef, parent: PDFDict, items: Bookmark[]) => {
+    let last = parent.get(name('Last'));
+    for (const { ref, dict } of items) {
+      dict.set(name('Parent'), parentRef);
+      if (last instanceof PDFRef) {
+        dict.set(name('Prev'), last);
+        context.lookup(last, PDFDict).set(name('Next'), ref);
+      } else parent.set(name('First'), ref);
+      parent.set(name('Last'), ref);
+      last = ref;
+    }
+    return items.reduce((sum, { shown }) => sum + 1 + shown, 0);
+  };
+  const placeOf = (item: PDFDict): PDFArray | undefined => {
+    const action = dictAt(item.get(name('A')));
+    const goal =
+      item.get(name('Dest')) ??
+      (action?.get(name('S')) === name('GoTo') ? action.get(name('D')) : undefined);
+    const found = src.lookup(goal);
+    const place = found instanceof PDFArray ? found : places.get(readText(source, found) ?? '');
+    if (!place || place.size() === 0) return undefined;
+    const [at, ...view] = place.asArray();
+    const page = newPages.get(at instanceof PDFNumber ? sourcePages[at.asNumber()]?.ref : at);
+    return page && context.obj([page, ...view.map((value) => src.lookup(value) ?? PDFNull)]);
+  };
+  const seen = new Set<PDFObject>();
+  const copyList = (first: PDFObject | undefined): Bookmark[] => {
+    const kept: Bookmark[] = [];
+    let item = dictAt(first);
+    for (; item && !seen.has(item); item = dictAt(item.get(name('Next')))) {
+      seen.add(item);
+      const inner = copyList(item.get(name('First')));
+      const place = placeOf(item) ?? inner[0]?.place;
+      if (!place) continue;
+      const dict = context.obj({ Dest: place });
+      for (const key of ['Title', 'C', 'F']) {
+        const value = item.get(name(key));
+        if (value) dict.set(name(key), copier.copy(value));
+      }
+      const ref = context.register(dict);
+      const count = src.lookup(item.get(name('Count')));
+      const isOpen = count instanceof PDFNumber && count.asNumber() > 0;
+      const shown = putInto(ref, dict, inner);
+      if (shown > 0) dict.set(name('Count'), PDFNumber.of(isOpen ? shown : -shown));
+      kept.push({ ref, dict, place, shown: isOpen ? shown : 0 });
+    }
+    return kept;
+  };
+
+  const items = copyList(dictAt(source.catalog.get(name('Outlines')))?.get(name('First')));
+  if (items.length === 0) return;
+  if (!target.catalog.has(name('Outlines'))) {
+    target.catalog.set(name('Outlines'), context.register(context.obj({ Type: 'Outlines', Count: 0 })));
+  }
+  const root = target.catalog.lookup(name('Outlines'), PDFDict);
+  const before = root.lookup(name('Count'), PDFNumber).asNumber();
+  const shown = putInto(target.catalog.get(name('Outlines')) as PDFRef, root, items);
+  root.set(name('Count'), PDFNumber.of(before + shown));
+}
+
+/** Adds the files attached to the whole source document to those the target already has. */
+export function copyAttachments(target: PDFDocument, source: PDFDocument): void {
+  const files = readNameList(source, 'EmbeddedFiles');
+  if (files.length === 0) return;
+  const { context, catalog } = target;
+  if (!catalog.has(name('Names'))) {
+    catalog.set(name('Names'), context.obj({ EmbeddedFiles: { Names: [] } }));
+  }
+  const list = catalog
+    .lookup(name('Names'), PDFDict)
+    .lookup(name('EmbeddedFiles'), PDFDict)
+    .lookup(name('Names'), PDFArray);
+  const copier = PDFObjectCopier.for(source.context, context);
+  for (const [key, file] of files) {
+    // This list has to be in alphabetical order, and two files can bring the same name.
+    const label = `${String(list.size() / 2 + 1).padStart(4, '0')} ${readText(source, key) ?? ''}`;
+    list.push(PDFHexString.fromText(label));
+    list.push(copier.copy(file));
+  }
 }
 
 /** Which layers are switched off is stored outside the pages; without it, hidden layers would show. */

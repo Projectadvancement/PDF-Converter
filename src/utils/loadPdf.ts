@@ -1,4 +1,5 @@
-import { PDFDocument, PDFName, type LoadOptions } from 'pdf-lib';
+import { PDFDict, PDFDocument, PDFName, PDFStreamWriter, type LoadOptions, type PDFObject, type PDFRef } from 'pdf-lib';
+import { describeBrowserError } from './errorText';
 import { t } from './i18n';
 
 /** Turns a library error about an unreadable PDF into something a person can act on. */
@@ -9,20 +10,25 @@ export function describePdfError(err: unknown, fileName: string): string {
       { name: fileName }
     );
   }
+  const browserError = describeBrowserError(err);
+  if (browserError) return `"${fileName}": ${browserError}`;
   return t('"{name}" could not be read. It may be damaged, or not really a PDF.', { name: fileName });
+}
+
+/** File data that is never copied: pdf-lib would copy every picture when reading a file and again when copying pages. */
+class SharedBytes extends Uint8Array<ArrayBuffer> {
+  override slice(start?: number, end?: number) {
+    return this.subarray(start, end);
+  }
 }
 
 /**
  * Opens a PDF whose pages will be copied or changed. pdf-lib cannot decrypt, and its
  * `ignoreEncryption` option saves locked files as blank or broken pages, so they are refused.
  */
-export async function loadPdfForEditing(
-  bytes: ArrayBuffer | Uint8Array,
-  fileName: string,
-  options?: LoadOptions
-): Promise<PDFDocument> {
+export async function loadPdfForEditing(file: File, options?: LoadOptions): Promise<PDFDocument> {
   try {
-    const doc = await PDFDocument.load(bytes, options);
+    const doc = await PDFDocument.load(new SharedBytes(await file.arrayBuffer()), options);
     // Some files forget the page size. Viewers then use US Letter; pdf-lib would stop with an error.
     for (const { node } of doc.getPages()) {
       if (!node.getInheritableAttribute(PDFName.MediaBox)) {
@@ -31,6 +37,49 @@ export async function loadPdfForEditing(
     }
     return doc;
   } catch (err) {
-    throw new Error(describePdfError(err, fileName));
+    throw new Error(describePdfError(err, file.name));
   }
+}
+
+/** Whether someone signed this file digitally. Any change to a file makes such a signature invalid. */
+export const isSigned = (doc: PDFDocument): boolean =>
+  doc.context.enumerateIndirectObjects().some(([, obj]) => obj instanceof PDFDict && obj.has(PDFName.of('ByteRange')));
+
+export const brokenSignatureNote = (signedNames: string[]): string | undefined =>
+  signedNames.length > 0
+    ? t('Signed digitally: {names}. That signature is not valid in the new file, so keep the original too.', { names: signedNames.join(', ') })
+    : undefined;
+
+const PIECE_SIZE = 8_000_000;
+
+/**
+ * Saves a changed PDF in small pieces, which the browser can keep on disk. pdf-lib's own `save` needs
+ * the whole file in memory once more, which is too much for a big scan on a phone.
+ */
+export async function savePdf(doc: PDFDocument): Promise<Blob> {
+  await doc.flush();
+  const writer = PDFStreamWriter.forContext(doc.context, 50) as unknown as {
+    computeBufferSize(): Promise<{ header: Part; indirectObjects: [PDFRef, PDFObject][]; trailer: Part }>;
+  };
+  type Part = Pick<PDFObject, 'sizeInBytes' | 'copyBytesInto'>;
+  const { header, indirectObjects, trailer } = await writer.computeBufferSize();
+  const pieces: Blob[] = [];
+  let waiting: BlobPart[] = [];
+  let size = 0;
+  const add = (before: string, part: Part, after: string) => {
+    const bytes = new Uint8Array(part.sizeInBytes());
+    part.copyBytesInto(bytes, 0);
+    waiting.push(before, bytes, after);
+    size += bytes.length;
+    if (size < PIECE_SIZE) return;
+    pieces.push(new Blob(waiting));
+    waiting = [];
+    size = 0;
+  };
+  add('', header, '\n\n');
+  for (const [{ objectNumber, generationNumber }, object] of indirectObjects) {
+    add(`${objectNumber} ${generationNumber} obj\n`, object, '\nendobj\n\n');
+  }
+  add('', trailer, '');
+  return new Blob([...pieces, ...waiting], { type: 'application/pdf' });
 }

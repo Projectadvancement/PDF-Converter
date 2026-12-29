@@ -2,10 +2,10 @@ import {
   PDFArray, PDFDict, PDFDocument, PDFName, PDFNumber, type PDFObject, PDFObjectCopier, PDFRawStream, PDFRef, PDFStream, decodePDFRawStream,
 } from 'pdf-lib';
 import pako from 'pako';
-import type { PDFPageProxy } from 'pdfjs-dist';
+import type { PDFPageProxy, PDFWorker } from 'pdfjs-dist';
 import { limitRenderScale } from './formatters';
-import { loadPdfForEditing } from './loadPdf';
-import { openPdf } from './openPdf';
+import { isSigned, loadPdfForEditing, savePdf } from './loadPdf';
+import { createPdfWorker, openPdf } from './openPdf';
 
 const name = PDFName.of;
 
@@ -58,7 +58,7 @@ function isScreenColor(doc: PDFDocument, space: PDFObject | undefined): boolean 
 }
 
 /** Draws one picture at the wanted size and saves it as JPEG. pdf.js reads every kind of picture data that PDFs use. */
-async function redrawAsJpeg(source: PDFDocument, picture: PDFRawStream, scale: number, quality: number) {
+async function redrawAsJpeg(source: PDFDocument, picture: PDFRawStream, scale: number, quality: number, worker?: PDFWorker) {
   const numberOf = (key: string) => (picture.dict.lookup(name(key)) as PDFNumber).asNumber();
   const [width, height] = [numberOf('Width'), numberOf('Height')];
   const doc = await PDFDocument.create();
@@ -68,7 +68,7 @@ async function redrawAsJpeg(source: PDFDocument, picture: PDFRawStream, scale: n
   const sheet = doc.addPage([width, height]);
   sheet.node.set(name('Resources'), doc.context.obj({ XObject: { P: ref } }));
   sheet.node.set(name('Contents'), doc.context.register(doc.context.stream(`${width} 0 0 ${height} 0 0 cm /P Do`)));
-  const task = openPdf(await doc.save());
+  const task = openPdf(await doc.save(), false, worker);
   const canvas = document.createElement('canvas');
   try {
     const page = await (await task.promise).getPage(1);
@@ -170,13 +170,12 @@ function dropUnused({ context }: PDFDocument): void {
  * pixels than `dpi` needs, and all other data is packed tighter without loss.
  */
 export async function shrinkPdf(
-  bytes: ArrayBuffer,
-  fileName: string,
+  file: File,
   sizes: ShownSizes,
   { dpi, jpegQuality }: { dpi: number; jpegQuality: number },
   onPicture?: (done: number, total: number) => void
-): Promise<{ bytes: Uint8Array; changedPictures: number; isSigned: boolean }> {
-  const doc = await loadPdfForEditing(bytes, fileName, { updateMetadata: false });
+): Promise<{ blob: Blob; changedPictures: number; isSigned: boolean }> {
+  const doc = await loadPdfForEditing(file, { updateMetadata: false });
   const { context } = doc;
   const objects = context.enumerateIndirectObjects();
   const masks = new Set<PDFObject | undefined>();
@@ -189,7 +188,7 @@ export async function shrinkPdf(
     if (object instanceof PDFStream) for (const key of ['SMask', 'Mask']) masks.add(dict.get(name(key)));
   }
   dropUnused(doc);
-  const isSigned = context.enumerateIndirectObjects().some(([, object]) => object instanceof PDFDict && object.has(name('ByteRange')));
+  const wasSigned = isSigned(doc);
 
   const pictures = context.enumerateIndirectObjects().filter((entry): entry is [PDFRef, PDFRawStream] => {
     const [ref, object] = entry;
@@ -209,12 +208,13 @@ export async function shrinkPdf(
     );
   });
   let changedPictures = 0;
+  const worker = pictures.length > 0 ? createPdfWorker() : undefined;
   for (const [at, [ref, picture]] of pictures.entries()) {
     onPicture?.(at + 1, pictures.length);
     const [width, height] = ['Width', 'Height'].map((key) => (picture.dict.lookup(name(key)) as PDFNumber).asNumber());
     const shown = sizes.get(`${width}x${height}`);
     const wanted = shown ? Math.max((shown[0] * dpi) / width, (shown[1] * dpi) / height) : 1;
-    const drawn = await redrawAsJpeg(doc, picture, wanted < 0.8 ? wanted : 1, jpegQuality).catch(() => null);
+    const drawn = await redrawAsJpeg(doc, picture, wanted < 0.8 ? wanted : 1, jpegQuality, worker).catch(() => null);
     // Saving a JPEG again costs a little quality, so it has to be worth it.
     if (!drawn || drawn.bytes.length > picture.contents.length * 0.85) continue;
     const dict = picture.dict.clone(context);
@@ -227,6 +227,7 @@ export async function shrinkPdf(
     context.assign(ref, PDFRawStream.of(dict, drawn.bytes));
     changedPictures++;
   }
+  worker?.destroy();
 
   for (const [ref, object] of context.enumerateIndirectObjects()) {
     if (!(object instanceof PDFRawStream)) continue;
@@ -235,5 +236,5 @@ export async function shrinkPdf(
   }
   mergeCopies(doc);
   dropUnused(doc);
-  return { bytes: await doc.save({ useObjectStreams: true, addDefaultPage: false, updateFieldAppearances: false }), changedPictures, isSigned };
+  return { blob: await savePdf(doc), changedPictures, isSigned: wasSigned };
 }

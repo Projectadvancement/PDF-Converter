@@ -2,7 +2,7 @@ import { PDFDocument, type PDFPage, PageSizes, StandardFonts, rgb } from 'pdf-li
 import type * as pdfjsTypes from 'pdfjs-dist';
 import { limitRenderScale } from './formatters';
 import { copyPagesInto } from './copyPages';
-import { loadPdfForEditing } from './loadPdf';
+import { brokenSignatureNote, isSigned, loadPdfForEditing, savePdf } from './loadPdf';
 import { getPageText } from './pageText';
 import type { ProtectOutputResult } from './protectExtras';
 import { t } from './i18n';
@@ -852,11 +852,11 @@ export function replaceWithBlankPage(
  * pdf-lib saves every object it ever loaded, reachable or not. Copying the visible pages into a
  * fresh document leaves hidden leftovers (and the source's author/title metadata) behind.
  */
-export async function saveVisiblePagesOnly(pdfDoc: PDFDocument): Promise<Uint8Array> {
+export async function saveVisiblePagesOnly(pdfDoc: PDFDocument): Promise<Blob> {
   const cleanDoc = await PDFDocument.create();
   const keptPages = await copyPagesInto(cleanDoc, pdfDoc);
   keptPages.forEach((page) => cleanDoc.addPage(page));
-  return cleanDoc.save({ useObjectStreams: true });
+  return savePdf(cleanDoc);
 }
 
 export async function applyRedactionsToPdf(
@@ -871,29 +871,24 @@ export async function applyRedactionsToPdf(
   }
 
   onProgress?.(8, t('Loading PDF in memory...'));
-  const srcBytes = await sourceFile.arrayBuffer();
-  const pdfDoc = await loadPdfForEditing(srcBytes, sourceFile.name);
-  const totalPages = pdfDoc.getPageCount();
+  const loadingTask = openPdf(new Uint8Array(await sourceFile.arrayBuffer()));
+  const redactedPages: { pageIndex: number; width: number; height: number; picture: Blob }[] = [];
 
-  const boxesByPage = new Map<number, RedactBox[]>();
-  for (const box of enabledBoxes) {
-    if (box.pageNumber < 1 || box.pageNumber > totalPages) continue;
-    const list = boxesByPage.get(box.pageNumber) ?? [];
-    list.push(box);
-    boxesByPage.set(box.pageNumber, list);
-  }
-
-  if (boxesByPage.size === 0) {
-    throw new Error(t('No valid pages selected for redaction.'));
-  }
-
-  const loadingTask = openPdf(new Uint8Array(srcBytes));
-
-  let pdfjsDoc: pdfjsTypes.PDFDocumentProxy | null = null;
-  let stampedPages = 0;
-
+  // First every page picture is made, then the file is opened for changing, so that a big one is not in memory twice.
   try {
-    pdfjsDoc = await loadingTask.promise;
+    const pdfjsDoc = await loadingTask.promise;
+    const totalPages = pdfjsDoc.numPages;
+    const boxesByPage = new Map<number, RedactBox[]>();
+    for (const box of enabledBoxes) {
+      if (box.pageNumber < 1 || box.pageNumber > totalPages) continue;
+      const list = boxesByPage.get(box.pageNumber) ?? [];
+      list.push(box);
+      boxesByPage.set(box.pageNumber, list);
+    }
+
+    if (boxesByPage.size === 0) {
+      throw new Error(t('No valid pages selected for redaction.'));
+    }
     const sortedPageNums = Array.from(boxesByPage.keys()).sort((a, b) => a - b);
 
     for (let idx = 0; idx < sortedPageNums.length; idx++) {
@@ -902,11 +897,10 @@ export async function applyRedactionsToPdf(
       if (pageBoxes.length === 0) continue;
 
       onProgress?.(
-        Math.round(18 + ((idx + 1) / Math.max(1, sortedPageNums.length)) * 68),
+        Math.round(18 + ((idx + 1) / Math.max(1, sortedPageNums.length)) * 60),
         t('Permanently redacting page {page} of {total}...', { page: pageNumber, total: totalPages })
       );
 
-      const pageIndex = pageNumber - 1;
       const pdfjsPage = await pdfjsDoc.getPage(pageNumber);
       const offscreen = document.createElement('canvas');
 
@@ -945,24 +939,13 @@ export async function applyRedactionsToPdf(
           ctx.fillRect(rx, ry, rw, rh);
         }
 
-        const pngBlob = await new Promise<Blob>((resolve, reject) => {
+        const picture = await new Promise<Blob>((resolve, reject) => {
           offscreen.toBlob(
             (b) => (b ? resolve(b) : reject(new Error(t('Failed to encode redacted page image.')))),
             'image/png'
           );
         });
-        const pngBytes = new Uint8Array(await pngBlob.arrayBuffer());
-        const embeddedPng = await pdfDoc.embedPng(pngBytes);
-
-        const flattenedPage = replaceWithBlankPage(pdfDoc, pageIndex, uprightW, uprightH);
-        flattenedPage.drawImage(embeddedPng, {
-          x: 0,
-          y: 0,
-          width: uprightW,
-          height: uprightH,
-        });
-
-        stampedPages++;
+        redactedPages.push({ pageIndex: pageNumber - 1, width: uprightW, height: uprightH, picture });
       } finally {
         pdfjsPage.cleanup();
         offscreen.width = 0;
@@ -970,22 +953,31 @@ export async function applyRedactionsToPdf(
       }
     }
   } finally {
-    if (pdfjsDoc) {
-      await pdfjsDoc.cleanup().catch(() => {});
-    }
     await loadingTask.destroy().catch(() => {});
   }
 
+  onProgress?.(82, t('Building permanently redacted PDF...'));
+  const pdfDoc = await loadPdfForEditing(sourceFile);
+  const note = brokenSignatureNote(isSigned(pdfDoc) ? [sourceFile.name] : []);
+  const totalPages = pdfDoc.getPageCount();
+  for (const { pageIndex, width, height, picture } of redactedPages) {
+    const image = await pdfDoc.embedPng(await picture.arrayBuffer());
+    // Finished right away, or pdf-lib keeps every page unpacked in memory until the end.
+    await image.embed();
+    replaceWithBlankPage(pdfDoc, pageIndex, width, height).drawImage(image, { x: 0, y: 0, width, height });
+  }
+
   onProgress?.(93, t('Building permanently redacted PDF...'));
-  const outBytes = await saveVisiblePagesOnly(pdfDoc);
+  const blob = await saveVisiblePagesOnly(pdfDoc);
   const baseName = sourceFile.name.replace(/\.pdf$/i, '') || 'document';
   onProgress?.(100, t('Done'));
 
   return {
-    blob: new Blob([new Uint8Array(outBytes)], { type: 'application/pdf' }),
+    blob,
+    note,
     fileName: `${baseName}-redacted.pdf`,
     pageCount: totalPages,
-    stampedPages,
+    stampedPages: redactedPages.length,
   };
 }
 

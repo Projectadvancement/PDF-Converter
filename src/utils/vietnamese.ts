@@ -48,6 +48,8 @@ export const VIETNAMESE = {
   'Close update dialog': 'Đóng cửa sổ cập nhật',
   'Downloading the new version. On a slow connection this can take a few minutes. The app reloads by itself when it is done.':
     'Đang tải phiên bản mới. Nếu mạng chậm, việc này có thể mất vài phút. Tải xong, ứng dụng sẽ tự mở lại.',
+  '**Files open in this window will be closed.** Download anything you still need before you press Agree.':
+    '**Các tệp đang mở trong cửa sổ này sẽ bị đóng.** Hãy tải về những gì bạn còn cần trước khi bấm Đồng ý.',
   'Do you want to update to the new version now? Choosing **Agree** will apply the update and reload the app. Choosing **Ignore** keeps you on your current installed version.':
     'Bạn có muốn cập nhật ngay không? Chọn **Đồng ý** để cập nhật và mở lại ứng dụng. Chọn **Bỏ qua** để tiếp tục dùng phiên bản hiện tại.',
   Ignore: 'Bỏ qua',
@@ -680,6 +682,14 @@ export const VIETNAMESE = {
     'Chất lượng được giữ nguyên. Không có hình ảnh nào trong tệp nén nhỏ hơn được, nên dữ liệu chỉ được sắp xếp lại cho gọn.',
   'The digital signature in this PDF is no longer valid in the smaller file, so keep the original too.':
     'Chữ ký số trong tệp này không còn hiệu lực ở bản đã nén, nên hãy giữ cả tệp gốc.',
+  'Signed digitally: {names}. That signature is not valid in the new file, so keep the original too.':
+    'Đã ký số: {names}. Chữ ký số không còn hiệu lực trong tệp mới, nên hãy giữ cả tệp gốc.',
+  'That is too much for one ZIP file. Choose fewer pages and make several.':
+    'Quá nhiều dữ liệu cho một tệp ZIP. Hãy chọn ít trang hơn và làm thành nhiều lần.',
+  'This file could not be opened. It was changed or moved after you chose it, or it is too big for this browser. Choose it again.':
+    'Không mở được tệp này. Tệp đã bị sửa hoặc chuyển đi sau khi bạn chọn, hoặc quá lớn với trình duyệt này. Hãy chọn lại tệp.',
+  'This is too much for the memory of this device. Close other tabs and apps, use fewer or smaller files, or try on a computer.':
+    'Thiết bị không đủ bộ nhớ cho việc này. Hãy đóng bớt thẻ và ứng dụng khác, dùng ít tệp hơn hoặc tệp nhỏ hơn, hoặc thử trên máy tính.',
   'If you need a smaller file, try Compact.': 'Nếu cần tệp nhỏ hơn, hãy thử mức Tối đa.',
   'Preserved your original PDF size — this file is already tightly packed and cannot be made smaller without inflating size.':
     'Giữ nguyên dung lượng gốc, vì tệp này vốn đã gọn và không nén nhỏ hơn được nữa.',

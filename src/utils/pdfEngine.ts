@@ -72,12 +72,12 @@ import {
   getCompressionPreset,
 } from './compressionPresets';
 import { type ShownSizes, measurePictures, shrinkPdf } from './pdfShrink';
-import { copyPagesInto } from './copyPages';
+import { copyAttachments, copyBookmarks, copyPagesInto } from './copyPages';
 import { readWordDocument } from './docxRead';
 import { renderWordToPdf } from './docxToPdf';
 import { readSlides } from './pptxRead';
 import { readSheetsForPdf } from './xlsxRead';
-import { describePdfError, loadPdfForEditing } from './loadPdf';
+import { brokenSignatureNote, describePdfError, isSigned, loadPdfForEditing, savePdf } from './loadPdf';
 import { openPdf } from './openPdf';
 import { getPageText } from './pageText';
 import { readPagePictures, readTextLooks } from './pdfLooks';
@@ -91,7 +91,9 @@ import {
   sheetToDisplayedRows,
   splitColumns,
 } from './spreadsheetCells';
+import { outOfMemoryText } from './errorText';
 import { t } from './i18n';
+import { zipFiles } from './zipFiles';
 
 export class ScannedPdfError extends Error {
   constructor(
@@ -121,6 +123,8 @@ export interface ConversionOutput {
   fileName: string;
   mimeType: string;
   isZip?: boolean;
+  /** The pictures inside the ZIP, so that a preview does not have to unpack them again. */
+  zippedFiles?: { fileName: string; blob: Blob }[];
   pageCount?: number;
   note?: string;
   previewText?: string;
@@ -182,11 +186,11 @@ function canvasToBlob(canvas: HTMLCanvasElement, mime: string, quality?: number)
   });
 }
 
-async function loadPdfJsDocument(data: ArrayBuffer, fileName: string, withFontNames = false) {
+async function loadPdfJsDocument(file: File, withFontNames = false) {
   try {
-    return await openPdf(new Uint8Array(data).slice(), withFontNames).promise;
+    return await openPdf(new Uint8Array(await file.arrayBuffer()), withFontNames).promise;
   } catch (err) {
-    throw new Error(describePdfError(err, fileName));
+    throw new Error(describePdfError(err, file.name));
   }
 }
 
@@ -209,8 +213,7 @@ async function closePdfJsDocument(pdfDoc: pdfjsLib.PDFDocumentProxy) {
 }
 
 export async function getPdfPageCount(file: File): Promise<number> {
-  const buf = await file.arrayBuffer();
-  const doc = await loadPdfJsDocument(buf, file.name);
+  const doc = await loadPdfJsDocument(file);
   const count = doc.numPages;
   await closePdfJsDocument(doc);
   return count;
@@ -220,8 +223,7 @@ export async function renderPdfThumbnails(
   file: File,
   onProgress?: (pct: number, thumb: PageThumbnail, total: number) => void
 ): Promise<PageThumbnail[]> {
-  const buf = await file.arrayBuffer();
-  const pdfDoc = await loadPdfJsDocument(buf, file.name);
+  const pdfDoc = await loadPdfJsDocument(file);
   const total = pdfDoc.numPages;
   const thumbs: PageThumbnail[] = [];
 
@@ -273,23 +275,25 @@ export async function mergePdfFiles(
   }
   const merged = await PDFDocument.create();
   let totalPages = 0;
+  const signed: string[] = [];
 
   for (let i = 0; i < files.length; i++) {
     const file = files[i];
     onProgress?.(Math.round((i / files.length) * 85), t('Reading {name}...', { name: file.name }));
-    const bytes = await file.arrayBuffer();
-    const src = await loadPdfForEditing(bytes, file.name);
+    const src = await loadPdfForEditing(file);
     const copied = await copyPagesInto(merged, src);
     for (const page of copied) {
       merged.addPage(page);
       totalPages++;
     }
+    copyBookmarks(merged, src, copied);
+    copyAttachments(merged, src);
+    if (isSigned(src)) signed.push(file.name);
     await yieldToMain();
   }
 
   onProgress?.(94, t('Building merged PDF...'));
-  const outBytes = await merged.save({ useObjectStreams: true });
-  const blob = new Blob([outBytes.buffer as ArrayBuffer], { type: 'application/pdf' });
+  const blob = await savePdf(merged);
   onProgress?.(100, t('Done'));
 
   return {
@@ -297,6 +301,7 @@ export async function mergePdfFiles(
     fileName: `${stripExtension(files[0].name)}-merged.pdf`,
     mimeType: 'application/pdf',
     pageCount: totalPages,
+    note: brokenSignatureNote(signed),
   };
 }
 
@@ -310,8 +315,7 @@ export async function splitOrModifyPdf(
   }
 
   onProgress?.(15, t('Loading PDF pages...'));
-  const bytes = await file.arrayBuffer();
-  const srcDoc = await loadPdfForEditing(bytes, file.name);
+  const srcDoc = await loadPdfForEditing(file);
   const totalPages = srcDoc.getPageCount();
   const validPages = options.selectedPages.filter((p) => p >= 1 && p <= totalPages);
 
@@ -320,9 +324,10 @@ export async function splitOrModifyPdf(
   }
 
   const baseName = stripExtension(file.name);
+  const note = brokenSignatureNote(isSigned(srcDoc) ? [file.name] : []);
 
   if (options.mode === 'split-zip' && validPages.length > 1) {
-    const zip = new JSZip();
+    const zipped: { fileName: string; blob: Blob }[] = [];
     for (let i = 0; i < validPages.length; i++) {
       const pageNum = validPages[i];
       onProgress?.(
@@ -337,13 +342,15 @@ export async function splitOrModifyPdf(
         copied.setRotation(degrees((current + extraRot) % 360));
       }
       singleDoc.addPage(copied);
-      const singleBytes = await singleDoc.save({ useObjectStreams: true });
-      zip.file(`${baseName}-page-${String(pageNum).padStart(3, '0')}.pdf`, singleBytes);
+      zipped.push({
+        fileName: `${baseName}-page-${String(pageNum).padStart(3, '0')}.pdf`,
+        blob: await savePdf(singleDoc),
+      });
       await yieldToMain();
     }
 
     onProgress?.(95, t('Packaging ZIP archive...'));
-    const zipBlob = await zip.generateAsync({ type: 'blob' });
+    const zipBlob = await zipFiles(zipped);
     onProgress?.(100, t('Done'));
     return {
       blob: zipBlob,
@@ -351,15 +358,14 @@ export async function splitOrModifyPdf(
       mimeType: 'application/zip',
       isZip: true,
       pageCount: validPages.length,
+      note,
     };
   }
 
   const outDoc = await PDFDocument.create();
-  const copiedPages = await copyPagesInto(
-    outDoc,
-    srcDoc,
-    validPages.map((p) => p - 1)
-  );
+  const indices = validPages.map((p) => p - 1);
+  const copiedPages = await copyPagesInto(outDoc, srcDoc, indices);
+  copyBookmarks(outDoc, srcDoc, copiedPages, indices);
   for (let i = 0; i < validPages.length; i++) {
     const pageNum = validPages[i];
     onProgress?.(
@@ -377,8 +383,7 @@ export async function splitOrModifyPdf(
   }
 
   onProgress?.(94, t('Saving PDF...'));
-  const outBytes = await outDoc.save({ useObjectStreams: true });
-  const blob = new Blob([outBytes.buffer as ArrayBuffer], { type: 'application/pdf' });
+  const blob = await savePdf(outDoc);
   onProgress?.(100, t('Done'));
 
   return {
@@ -386,6 +391,7 @@ export async function splitOrModifyPdf(
     fileName: `${baseName}-extracted.pdf`,
     mimeType: 'application/pdf',
     pageCount: validPages.length,
+    note,
   };
 }
 
@@ -395,20 +401,18 @@ export async function compressPdfFile(
   onProgress?: (pct: number, msg: string) => void
 ): Promise<CompressionOutput> {
   const originalSize = file.size;
-  const buf = await file.arrayBuffer();
   const baseName = stripExtension(file.name);
   const preset = getCompressionPreset(level);
 
-  const pdfJsDoc = await loadPdfJsDocument(buf, file.name);
+  let pdfJsDoc = await loadPdfJsDocument(file);
   const total = pdfJsDoc.numPages;
   const pageMessage = (i: number) =>
     t('Compressing page {page} of {total} (~{dpi} DPI)...', { page: i, total, dpi: preset.dpi });
   let hasText = false;
-  let shrunk: Awaited<ReturnType<typeof shrinkPdf>> | null = null;
   let rasterBlob: Blob | null = null;
+  const sizes: ShownSizes = new Map();
 
   try {
-    const sizes: ShownSizes = new Map();
     for (let i = 1; i <= total; i++) {
       onProgress?.(Math.round(5 + ((i - 1) / total) * 35), pageMessage(i));
       const page = await pdfJsDoc.getPage(i);
@@ -419,24 +423,31 @@ export async function compressPdfFile(
       page.cleanup();
       await yieldToMain();
     }
-
-    // A locked file cannot be changed; the picture version or the original is used instead.
-    shrunk = await shrinkPdf(buf, file.name, sizes, preset, (done, count) =>
-      onProgress?.(Math.round(40 + (done / count) * 25), t('Compressing picture {n} of {total}...', { n: done, total: count }))
-    ).catch(() => null);
-
-    // Turning pages into pictures loses the text, links and forms, so only the strongest level tries that with them.
-    if (!hasText || level === 'compact' || !shrunk) {
-      rasterBlob = await buildPicturePdf(pdfJsDoc, preset, (i) => onProgress?.(Math.round(65 + ((i - 1) / total) * 30), pageMessage(i)));
-    }
   } finally {
+    // Closed in between, so that a big file is not in memory twice.
     await closePdfJsDocument(pdfJsDoc);
+  }
+
+  // A locked file cannot be changed; the picture version or the original is used instead.
+  const shrunk = await shrinkPdf(file, sizes, preset, (done, count) =>
+    onProgress?.(Math.round(40 + (done / count) * 25), t('Compressing picture {n} of {total}...', { n: done, total: count }))
+  ).catch(() => null);
+
+  // Turning pages into pictures loses the text, links and forms, so only the strongest level tries that with them.
+  if (!hasText || level === 'compact' || !shrunk) {
+    const sizeToBeat = Math.min(originalSize, shrunk?.blob.size ?? Infinity);
+    pdfJsDoc = await loadPdfJsDocument(file);
+    try {
+      rasterBlob = await buildPicturePdf(pdfJsDoc, preset, sizeToBeat, (i) => onProgress?.(Math.round(65 + ((i - 1) / total) * 30), pageMessage(i)));
+    } finally {
+      await closePdfJsDocument(pdfJsDoc);
+    }
   }
 
   const decision = chooseBestCompressedCandidate({
     originalSize,
     rasterSize: rasterBlob?.size ?? Infinity,
-    repackedSize: shrunk?.bytes.length ?? Infinity,
+    repackedSize: shrunk?.blob.size ?? Infinity,
     hasText,
   });
   const note =
@@ -464,7 +475,7 @@ export async function compressPdfFile(
     decision.kind === 'raster' && rasterBlob
       ? rasterBlob
       : decision.kind === 'repacked' && shrunk
-        ? new Blob([shrunk.bytes.buffer as ArrayBuffer], { type: 'application/pdf' })
+        ? shrunk.blob
         : file.slice(0, originalSize, 'application/pdf');
 
   onProgress?.(100, t('Done'));
@@ -482,13 +493,15 @@ export async function compressPdfFile(
   };
 }
 
-/** The same pages as one picture each. */
+/** The same pages as one picture each, or nothing as soon as that turns out no smaller than `sizeToBeat`. */
 async function buildPicturePdf(
   pdfJsDoc: pdfjsLib.PDFDocumentProxy,
   preset: CompressionPreset,
+  sizeToBeat: number,
   onPage: (page: number) => void
-): Promise<Blob> {
+): Promise<Blob | null> {
   const outDoc = await PDFDocument.create();
+  let size = 0;
   for (let i = 1; i <= pdfJsDoc.numPages; i++) {
     onPage(i);
     const page = await pdfJsDoc.getPage(i);
@@ -504,6 +517,8 @@ async function buildPicturePdf(
       ctx.fillRect(0, 0, canvas.width, canvas.height);
       await page.render({ canvas, canvasContext: ctx, viewport }).promise;
       const picture = await canvasToBlob(canvas, 'image/jpeg', preset.jpegQuality);
+      size += picture.size;
+      if (size >= sizeToBeat) return null;
       const embedded = await outDoc.embedJpg(await picture.arrayBuffer());
       outDoc.addPage([width, height]).drawImage(embedded, { x: 0, y: 0, width, height });
     } finally {
@@ -512,7 +527,7 @@ async function buildPicturePdf(
     }
     await yieldToMain();
   }
-  return new Blob([(await outDoc.save({ useObjectStreams: true })).buffer as ArrayBuffer], { type: 'application/pdf' });
+  return savePdf(outDoc);
 }
 
 interface PageMargins {
@@ -528,9 +543,7 @@ async function extractPdfStructuredPages(
   /** Word files also get the fonts, colours and pictures; Markdown only what it can say. */
   target: 'docx' | 'md' | 'txt' = 'txt'
 ): Promise<{ pages: PdfTextLine[][]; missingPictures: number; pageSize?: [number, number]; margins?: PageMargins }> {
-  let buf: ArrayBuffer | null = await file.arrayBuffer();
-  const pdfDoc = await loadPdfJsDocument(buf, file.name, target !== 'txt');
-  buf = null;
+  const pdfDoc = await loadPdfJsDocument(file, target !== 'txt');
   const total = pdfDoc.numPages;
   const pagesLines: PdfTextLine[][] = [];
   let totalCharCount = 0;
@@ -623,9 +636,7 @@ async function extractPdfTableRows(
   onProgress?: (pct: number, msg: string) => void,
   profile: DocumentTierProfile = getDocumentTierProfile('standard')
 ): Promise<{ rows: (string | number)[][]; pageCount: number; note?: string }> {
-  let buf: ArrayBuffer | null = await file.arrayBuffer();
-  const pdfDoc = await loadPdfJsDocument(buf, file.name);
-  buf = null;
+  const pdfDoc = await loadPdfJsDocument(file);
   const total = pdfDoc.numPages;
   const allRows: (string | number)[][] = [];
   let emptyPages = 0;
@@ -1183,12 +1194,26 @@ function unreadableOfficeFile(fileName: string): Error {
 }
 
 /** Word and PowerPoint files are ZIP archives inside; locked, damaged and older files are not. */
+/** A small Office file can be made to unpack to gigabytes, which freezes or crashes the page. */
+function refuseIfHuge(zip: JSZip): void {
+  const parts = Object.values(zip.files) as unknown as { _data?: { uncompressedSize?: number } }[];
+  const unpacked = parts.reduce((sum, { _data }) => sum + (_data?.uncompressedSize ?? 0), 0);
+  if (unpacked > 1_000_000_000) throw new Error(outOfMemoryText());
+}
+
 async function openOfficeFile(data: ArrayBuffer, fileName: string): Promise<JSZip> {
-  try {
-    return await JSZip.loadAsync(data);
-  } catch {
+  const zip = await JSZip.loadAsync(data).catch(() => {
     throw unreadableOfficeFile(fileName);
-  }
+  });
+  refuseIfHuge(zip);
+  return zip;
+}
+
+/** Finishes a picture right away. pdf-lib otherwise keeps every PNG unpacked in memory until the PDF is saved. */
+async function embedNow(picture: Promise<PDFImage>): Promise<PDFImage> {
+  const image = await picture;
+  await image.embed();
+  return image;
 }
 
 /** Adds a picture stored in an Office file to the PDF, or gives null when the browser cannot read it. */
@@ -1199,7 +1224,7 @@ async function embedOfficePicture(
   profile: DocumentTierProfile
 ): Promise<PDFImage | null> {
   try {
-    if (bytes[0] === 0x89 && bytes[1] === 0x50) return await pdfDoc.embedPng(bytes);
+    if (bytes[0] === 0x89 && bytes[1] === 0x50) return await embedNow(pdfDoc.embedPng(bytes));
     if (bytes[0] === 0xff && bytes[1] === 0xd8) return await pdfDoc.embedJpg(bytes);
   } catch {
     // Fall through and let the browser decode it instead
@@ -1210,7 +1235,7 @@ async function embedOfficePicture(
     const decoded = await imageFileToCompatibleBytes(file, profile);
     return decoded.type === 'jpg'
       ? await pdfDoc.embedJpg(decoded.bytes)
-      : await pdfDoc.embedPng(decoded.bytes);
+      : await embedNow(pdfDoc.embedPng(decoded.bytes));
   } catch {
     return null;
   }
@@ -1661,7 +1686,7 @@ export async function convertFiles(
       const embedded =
         decoded.type === 'jpg'
           ? await pdfDoc.embedJpg(decoded.bytes)
-          : await pdfDoc.embedPng(decoded.bytes);
+          : await embedNow(pdfDoc.embedPng(decoded.bytes));
 
       if (pageSizeMode === 'fit') {
         const page = pdfDoc.addPage([decoded.width, decoded.height]);
@@ -1694,10 +1719,10 @@ export async function convertFiles(
     }
 
     onProgress?.(95, t('Saving PDF...'));
-    const pdfBytes = await pdfDoc.save({ useObjectStreams: docProfile.useObjectStreams });
+    const blob = await savePdf(pdfDoc);
     onProgress?.(100, t('Done'));
     return {
-      blob: new Blob([pdfBytes.buffer as ArrayBuffer], { type: 'application/pdf' }),
+      blob,
       fileName: files.length > 1 ? `${baseName}-images.pdf` : `${baseName}.pdf`,
       mimeType: 'application/pdf',
       pageCount: files.length,
@@ -1804,7 +1829,7 @@ export async function convertFiles(
       };
     }
 
-    const zip = new JSZip();
+    const zippedFiles: { fileName: string; blob: Blob }[] = [];
     for (let i = 0; i < files.length; i++) {
       const file = files[i];
       onProgress?.(
@@ -1812,28 +1837,26 @@ export async function convertFiles(
         t('Converting image {n} of {total}...', { n: i + 1, total: files.length })
       );
       const outBlob = await convertSingleImageViaCanvas(file);
-      const outName = formatConvertedImageFileName(file.name, ext, usedNames);
-      zip.file(outName, outBlob);
+      zippedFiles.push({ fileName: formatConvertedImageFileName(file.name, ext, usedNames), blob: outBlob });
       await yieldToMain();
     }
 
     onProgress?.(94, t('Packaging ZIP archive...'));
-    const zipBlob = await zip.generateAsync({ type: 'blob' });
+    const zipBlob = await zipFiles(zippedFiles);
     onProgress?.(100, t('Done'));
     return {
       blob: zipBlob,
       fileName: `${baseName}-${ext}-images.zip`,
       mimeType: 'application/zip',
       isZip: true,
+      zippedFiles,
       pageCount: files.length,
     };
   }
 
   // 2. PDF -> PNG / JPG
   if (sourceFormat === 'pdf' && (targetFormat === 'png' || targetFormat === 'jpg')) {
-    let buf: ArrayBuffer | null = await primary.arrayBuffer();
-    const pdfDoc = await loadPdfJsDocument(buf, primary.name);
-    buf = null;
+    const pdfDoc = await loadPdfJsDocument(primary);
     const total = pdfDoc.numPages;
     const mime = targetFormat === 'png' ? 'image/png' : 'image/jpeg';
     const ext = targetFormat;
@@ -1913,7 +1936,7 @@ export async function convertFiles(
         };
       }
 
-      const zip = new JSZip();
+      const zippedFiles: { fileName: string; blob: Blob }[] = [];
 
       for (let i = 1; i <= total; i++) {
         onProgress?.(
@@ -1931,7 +1954,7 @@ export async function convertFiles(
         ctx.fillRect(0, 0, canvas.width, canvas.height);
         await page.render({ canvas, canvasContext: ctx, viewport }).promise;
         const blob = await canvasToBlob(canvas, mime, quality);
-        zip.file(formatPageImageFileName(baseName, i, total, ext), blob);
+        zippedFiles.push({ fileName: formatPageImageFileName(baseName, i, total, ext), blob });
         releaseCanvas(canvas);
         page.cleanup();
         if (docProfile.aggressiveCleanup) {
@@ -1941,13 +1964,14 @@ export async function convertFiles(
       }
 
       onProgress?.(94, t('Packaging ZIP archive...'));
-      const zipBlob = await zip.generateAsync({ type: 'blob' });
+      const zipBlob = await zipFiles(zippedFiles);
       onProgress?.(100, t('Done'));
       return {
         blob: zipBlob,
         fileName: `${baseName}-${ext}-pages.zip`,
         mimeType: 'application/zip',
         isZip: true,
+        zippedFiles,
         pageCount: total,
       };
     } finally {
@@ -2318,6 +2342,9 @@ ${rendered}
       workbook = readCsvForDisplay(await readTextFile(primary));
     } else {
       rawBuf = await primary.arrayBuffer();
+      // Old .xls files are no ZIP, also when they are called .xlsx.
+      const zip = await JSZip.loadAsync(rawBuf).catch(() => null);
+      if (zip) refuseIfHuge(zip);
       try {
         workbook = readWorkbookForDisplay(rawBuf);
       } catch {

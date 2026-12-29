@@ -1,20 +1,22 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { PDFDocument, PDFName } from 'pdf-lib';
-import { loadPdfForEditing } from './loadPdf';
+import { PDFDocument, PDFName, PDFRawStream } from 'pdf-lib';
+import { isSigned, loadPdfForEditing, savePdf } from './loadPdf';
+
+const asFile = (data: Uint8Array | string, name: string) => new File([data as BlobPart], name);
 
 test('loadPdfForEditing opens normal files and refuses locked and damaged ones in plain words', async () => {
   const doc = await PDFDocument.create();
   doc.addPage();
-  const normal = await loadPdfForEditing(await doc.save(), 'ok.pdf');
+  const normal = await loadPdfForEditing(asFile(await doc.save(), 'ok.pdf'));
   assert.equal(normal.getPageCount(), 1);
 
   doc.context.trailerInfo.Encrypt = doc.context.register(doc.context.obj({ Filter: 'Standard' }));
   const locked = await doc.save({ useObjectStreams: false });
-  await assert.rejects(loadPdfForEditing(locked, 'locked.pdf'), /"locked\.pdf" is locked/);
+  await assert.rejects(loadPdfForEditing(asFile(locked, 'locked.pdf')), /"locked\.pdf" is locked/);
 
   await assert.rejects(
-    loadPdfForEditing(new TextEncoder().encode('not a pdf'), 'bad.pdf'),
+    loadPdfForEditing(asFile('not a pdf', 'bad.pdf')),
     /"bad\.pdf" could not be read/
   );
 });
@@ -22,6 +24,24 @@ test('loadPdfForEditing opens normal files and refuses locked and damaged ones i
 test('loadPdfForEditing gives a page without a size the size viewers use', async () => {
   const doc = await PDFDocument.create();
   doc.addPage().node.delete(PDFName.MediaBox);
-  const opened = await loadPdfForEditing(await doc.save(), 'no-size.pdf');
+  const opened = await loadPdfForEditing(asFile(await doc.save(), 'no-size.pdf'));
   assert.deepEqual(opened.getPage(0).getSize(), { width: 612, height: 792 });
+});
+
+test('a file that changed after it was chosen is not called damaged', async () => {
+  const gone = asFile('', 'gone.pdf');
+  gone.arrayBuffer = () => Promise.reject(new DOMException('The requested file could not be read', 'NotReadableError'));
+  await assert.rejects(loadPdfForEditing(gone), /"gone\.pdf": This file could not be opened\. It was changed or moved/);
+});
+
+test('savePdf writes the same file as pdf-lib, also when it is longer than one piece', async () => {
+  const doc = await PDFDocument.create({ updateMetadata: false });
+  doc.addPage().drawText('Hello');
+  const big = Uint8Array.from({ length: 9_000_000 }, (_, i) => (i * i) % 251);
+  for (let i = 0; i < 2; i++) doc.context.register(PDFRawStream.of(doc.context.obj({ Kind: i }), big));
+  doc.context.register(doc.context.obj({ ByteRange: [0, 1, 2, 3] }));
+  const blob = await savePdf(doc);
+  assert.equal(blob.type, 'application/pdf');
+  assert.ok(Buffer.from(await blob.arrayBuffer()).equals(await doc.save()));
+  assert.equal(isSigned(await loadPdfForEditing(asFile(await doc.save(), 'signed.pdf'))), true);
 });
