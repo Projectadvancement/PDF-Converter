@@ -19,7 +19,7 @@ import {
   TextRun,
 } from 'docx';
 import JSZip from 'jszip';
-import { PDFDocument, type PDFPage, rgb, StandardFonts } from 'pdf-lib';
+import { PDFDocument, PDFName, type PDFPage, rgb, StandardFonts } from 'pdf-lib';
 import type { ConvertOptions } from './pdfEngine';
 import type { SourceFormat, TargetFormat } from './formatters';
 
@@ -44,7 +44,7 @@ registerHooks({
 });
 // Node has no DOMParser of its own.
 Object.assign(globalThis, { DOMParser: (await import('@xmldom/xmldom')).DOMParser });
-const { convertFiles } = await import('./pdfEngine');
+const { compressPdfFile, convertFiles } = await import('./pdfEngine');
 const { getDocument, OPS } = await import('pdfjs-dist/legacy/build/pdf.mjs');
 const { default: mammoth } = await import('mammoth');
 
@@ -528,4 +528,31 @@ test('Word conversion says when equations, headers or footers were left out', as
     );
     assert.equal((await convert(await make(false), 'docx', target)).note, undefined);
   }
+});
+
+test('Compress drops double and unused data but keeps text, form answers, title and bookmarks', async () => {
+  const doc = await PDFDocument.create();
+  doc.setTitle('My report');
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+  for (const text of ['First page', 'Second page']) {
+    const page = doc.addPage([400, 400]);
+    page.drawText(text, { x: 40, y: 300, size: 14, font });
+    // The same big data on both pages, and once more where nothing uses it.
+    const same = Array.from({ length: 3000 }, (_, i) => `${i % 400} ${(i * 7) % 400} m`).join('\n');
+    page.node.set(PDFName.of('Extra'), doc.context.register(doc.context.stream(same)));
+    doc.context.register(doc.context.stream(same));
+  }
+  doc.getForm().createTextField('name').addToPage(doc.getPage(0), { x: 40, y: 200 });
+  doc.getForm().getTextField('name').setText('Mary Example');
+  doc.catalog.set(PDFName.of('Outlines'), doc.context.register(doc.context.obj({ Type: 'Outlines', Count: 0 })));
+  const file = new File([(await doc.save()).slice()], 'report.pdf');
+
+  const result = await compressPdfFile(file, 'balanced');
+  assert.ok(result.compressedSize < file.size * 0.4, `${file.size} -> ${result.compressedSize}`);
+  const small = await PDFDocument.load(await result.blob.arrayBuffer(), { updateMetadata: false });
+  assert.equal(small.getTitle(), 'My report');
+  assert.equal(small.getForm().getTextField('name').getText(), 'Mary Example');
+  assert.ok(small.catalog.has(PDFName.of('Outlines')));
+  const { texts } = await readPdf(await result.blob.arrayBuffer());
+  assert.deepEqual(texts.map(({ str }) => str).filter((str) => str.includes('page')), ['First page', 'Second page']);
 });

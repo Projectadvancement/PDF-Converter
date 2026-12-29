@@ -600,8 +600,7 @@ export const VIETNAMESE = {
   'Adding page {page}...': 'Đang thêm trang {page}...',
   'Saving PDF...': 'Đang lưu tệp PDF...',
   'Compressing page {page} of {total} (~{dpi} DPI)...': 'Đang nén trang {page} / {total} (~{dpi} DPI)...',
-  'Writing compressed PDF...': 'Đang ghi tệp PDF đã nén...',
-  'Applying lossless size safeguard...': 'Đang so sánh với cách nén giữ nguyên chất lượng...',
+  'Compressing picture {n} of {total}...': 'Đang nén hình ảnh {n} / {total}...',
   'Extracting text from page {page} of {total}...': 'Đang lấy chữ từ trang {page} / {total}...',
   'Extracting table data from page {page} of {total}...': 'Đang lấy bảng từ trang {page} / {total}...',
   'Paginating PDF...': 'Đang chia trang...',
@@ -675,8 +674,13 @@ export const VIETNAMESE = {
   'Some symbols could not be drawn and show as "?".': 'Một số ký hiệu không vẽ được nên hiện thành "?".',
   'Pages were saved as pictures to make the file smaller, so text can no longer be selected or searched. Keep your original if you need that.':
     'Các trang được lưu thành hình ảnh để tệp nhỏ hơn, nên không còn chọn hay tìm chữ được nữa. Hãy giữ lại tệp gốc nếu bạn cần.',
-  'Preserved original crisp text and vector graphics with lossless re-packing (saving pages as pictures would have made a larger file).':
-    'Chữ và hình được giữ nguyên chất lượng, chỉ sắp xếp lại dữ liệu cho gọn (nếu lưu trang thành hình ảnh thì tệp còn lớn hơn).',
+  'Only the pictures were compressed. The text stays sharp, and you can still select and search it.':
+    'Chỉ hình ảnh được nén. Chữ vẫn sắc nét, vẫn chọn và tìm được như cũ.',
+  'Nothing was lost in quality. No picture in this PDF could be made smaller, so its data was only packed tighter.':
+    'Chất lượng được giữ nguyên. Không có hình ảnh nào trong tệp nén nhỏ hơn được, nên dữ liệu chỉ được sắp xếp lại cho gọn.',
+  'The digital signature in this PDF is no longer valid in the smaller file, so keep the original too.':
+    'Chữ ký số trong tệp này không còn hiệu lực ở bản đã nén, nên hãy giữ cả tệp gốc.',
+  'If you need a smaller file, try Compact.': 'Nếu cần tệp nhỏ hơn, hãy thử mức Tối đa.',
   'Preserved your original PDF size — this file is already tightly packed and cannot be made smaller without inflating size.':
     'Giữ nguyên dung lượng gốc, vì tệp này vốn đã gọn và không nén nhỏ hơn được nữa.',
   '{n} of {total} pages has no selectable text (scanned or blank), so nothing from it is in this file.':

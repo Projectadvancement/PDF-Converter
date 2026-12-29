@@ -67,9 +67,11 @@ import {
 } from './formatters';
 import {
   type CompressionLevel,
+  type CompressionPreset,
   chooseBestCompressedCandidate,
   getCompressionPreset,
 } from './compressionPresets';
+import { type ShownSizes, measurePictures, shrinkPdf } from './pdfShrink';
 import { copyPagesInto } from './copyPages';
 import { readWordDocument } from './docxRead';
 import { renderWordToPdf } from './docxToPdf';
@@ -387,106 +389,82 @@ export async function splitOrModifyPdf(
   };
 }
 
-async function buildLosslessRepackedPdfBlob(buf: ArrayBuffer, fileName: string): Promise<Blob> {
-  const src = await loadPdfForEditing(buf, fileName);
-  src.setTitle('');
-  src.setAuthor('');
-  src.setSubject('');
-  src.setKeywords([]);
-  src.setProducer('PDF Converter');
-  src.setCreator('PDF Converter');
-  const outDoc = await PDFDocument.create();
-  const copied = await copyPagesInto(outDoc, src);
-  for (const p of copied) outDoc.addPage(p);
-  const outBytes = await outDoc.save({
-    useObjectStreams: true,
-    addDefaultPage: false,
-  });
-  return new Blob([outBytes.buffer as ArrayBuffer], { type: 'application/pdf' });
-}
-
 export async function compressPdfFile(
   file: File,
   level: CompressionLevel,
   onProgress?: (pct: number, msg: string) => void
 ): Promise<CompressionOutput> {
   const originalSize = file.size;
-  let buf: ArrayBuffer | null = await file.arrayBuffer();
+  const buf = await file.arrayBuffer();
   const baseName = stripExtension(file.name);
   const preset = getCompressionPreset(level);
 
   const pdfJsDoc = await loadPdfJsDocument(buf, file.name);
   const total = pdfJsDoc.numPages;
-  const outDoc = await PDFDocument.create();
+  const pageMessage = (i: number) =>
+    t('Compressing page {page} of {total} (~{dpi} DPI)...', { page: i, total, dpi: preset.dpi });
   let hasText = false;
+  let shrunk: Awaited<ReturnType<typeof shrinkPdf>> | null = null;
+  let rasterBlob: Blob | null = null;
 
   try {
+    const sizes: ShownSizes = new Map();
     for (let i = 1; i <= total; i++) {
-      onProgress?.(
-        Math.round(10 + ((i - 1) / total) * 78),
-        t('Compressing page {page} of {total} (~{dpi} DPI)...', { page: i, total, dpi: preset.dpi })
-      );
+      onProgress?.(Math.round(5 + ((i - 1) / total) * 35), pageMessage(i));
       const page = await pdfJsDoc.getPage(i);
-      const canvas = document.createElement('canvas');
-      try {
-        const origViewport = page.getViewport({ scale: 1 });
-        const renderViewport = page.getViewport({ scale: fitRenderScale(page, preset.scale) });
-
-        canvas.width = Math.max(1, Math.round(renderViewport.width));
-        canvas.height = Math.max(1, Math.round(renderViewport.height));
-        const ctx = canvas.getContext('2d', { alpha: false });
-        if (!ctx) throw new Error(t('Canvas 2D context unavailable.'));
-
-        ctx.fillStyle = '#FFFFFF';
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-        await page.render({ canvas, canvasContext: ctx, viewport: renderViewport }).promise;
-        const jpgBlob = await canvasToBlob(canvas, 'image/jpeg', preset.jpegQuality);
-        const jpgBytes = await jpgBlob.arrayBuffer();
-
-        hasText ||= (await page.getTextContent()).items.some(
-          (item) => 'str' in item && item.str.trim() !== ''
-        );
-
-        const embedded = await outDoc.embedJpg(jpgBytes);
-        const outPage = outDoc.addPage([origViewport.width, origViewport.height]);
-        outPage.drawImage(embedded, {
-          x: 0,
-          y: 0,
-          width: origViewport.width,
-          height: origViewport.height,
-        });
-      } finally {
-        releaseCanvas(canvas);
-        page.cleanup();
-      }
+      hasText ||= (await page.getAnnotations()).length > 0 || (await page.getTextContent()).items.some(
+        (item) => 'str' in item && item.str.trim() !== ''
+      );
+      await measurePictures(page, pdfjsLib.OPS as Record<string, number>, sizes);
+      page.cleanup();
       await yieldToMain();
+    }
+
+    // A locked file cannot be changed; the picture version or the original is used instead.
+    shrunk = await shrinkPdf(buf, file.name, sizes, preset, (done, count) =>
+      onProgress?.(Math.round(40 + (done / count) * 25), t('Compressing picture {n} of {total}...', { n: done, total: count }))
+    ).catch(() => null);
+
+    // Turning pages into pictures loses the text, links and forms, so only the strongest level tries that with them.
+    if (!hasText || level === 'compact' || !shrunk) {
+      rasterBlob = await buildPicturePdf(pdfJsDoc, preset, (i) => onProgress?.(Math.round(65 + ((i - 1) / total) * 30), pageMessage(i)));
     }
   } finally {
     await closePdfJsDocument(pdfJsDoc);
   }
 
-  onProgress?.(91, t('Writing compressed PDF...'));
-  const outBytes = await outDoc.save({ useObjectStreams: true });
-  const rasterBlob = new Blob([outBytes.buffer as ArrayBuffer], {
-    type: 'application/pdf',
-  });
-
-  onProgress?.(96, t('Applying lossless size safeguard...'));
-  // A locked file cannot be re-packed; the picture version or the original is used instead.
-  const repacked = await buildLosslessRepackedPdfBlob(buf, file.name).catch(() => null);
-  buf = null;
-
   const decision = chooseBestCompressedCandidate({
     originalSize,
-    rasterSize: rasterBlob.size,
-    repackedSize: repacked?.size ?? Infinity,
+    rasterSize: rasterBlob?.size ?? Infinity,
+    repackedSize: shrunk?.bytes.length ?? Infinity,
+    hasText,
   });
-  const finalBlob =
+  const note =
     decision.kind === 'raster'
+      ? hasText
+        ? t('Pages were saved as pictures to make the file smaller, so text can no longer be selected or searched. Keep your original if you need that.')
+        : undefined
+      : decision.savedBytes > 0
+        ? shrunk?.changedPictures
+          ? hasText
+            ? t('Only the pictures were compressed. The text stays sharp, and you can still select and search it.')
+            : undefined
+          : t('Nothing was lost in quality. No picture in this PDF could be made smaller, so its data was only packed tighter.')
+        : t('Preserved your original PDF size — this file is already tightly packed and cannot be made smaller without inflating size.');
+  // Many full fonts or detailed drawings: only pages as pictures can be much smaller.
+  const hint =
+    hasText && level !== 'compact' && shrunk && decision.savedPercent < 10
+      ? t('If you need a smaller file, try Compact.')
+      : undefined;
+  const signatureNote =
+    decision.kind !== 'original' && shrunk?.isSigned
+      ? t('The digital signature in this PDF is no longer valid in the smaller file, so keep the original too.')
+      : undefined;
+  const finalBlob =
+    decision.kind === 'raster' && rasterBlob
       ? rasterBlob
-      : decision.kind === 'repacked' && repacked
-        ? repacked
+      : decision.kind === 'repacked' && shrunk
+        ? new Blob([shrunk.bytes.buffer as ArrayBuffer], { type: 'application/pdf' })
         : file.slice(0, originalSize, 'application/pdf');
 
   onProgress?.(100, t('Done'));
@@ -500,15 +478,41 @@ export async function compressPdfFile(
     compressedSize: finalBlob.size,
     savedBytes: decision.savedBytes,
     savedPercent: decision.savedPercent,
-    note:
-      decision.kind === 'raster'
-        ? hasText
-          ? t('Pages were saved as pictures to make the file smaller, so text can no longer be selected or searched. Keep your original if you need that.')
-          : undefined
-        : decision.savedBytes > 0
-          ? t('Preserved original crisp text and vector graphics with lossless re-packing (saving pages as pictures would have made a larger file).')
-          : t('Preserved your original PDF size — this file is already tightly packed and cannot be made smaller without inflating size.'),
+    note: [note, hint, signatureNote].filter(Boolean).join(' ') || undefined,
   };
+}
+
+/** The same pages as one picture each. */
+async function buildPicturePdf(
+  pdfJsDoc: pdfjsLib.PDFDocumentProxy,
+  preset: CompressionPreset,
+  onPage: (page: number) => void
+): Promise<Blob> {
+  const outDoc = await PDFDocument.create();
+  for (let i = 1; i <= pdfJsDoc.numPages; i++) {
+    onPage(i);
+    const page = await pdfJsDoc.getPage(i);
+    const canvas = document.createElement('canvas');
+    try {
+      const { width, height } = page.getViewport({ scale: 1 });
+      const viewport = page.getViewport({ scale: fitRenderScale(page, preset.scale) });
+      canvas.width = Math.max(1, Math.round(viewport.width));
+      canvas.height = Math.max(1, Math.round(viewport.height));
+      const ctx = canvas.getContext('2d', { alpha: false });
+      if (!ctx) throw new Error(t('Canvas 2D context unavailable.'));
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      await page.render({ canvas, canvasContext: ctx, viewport }).promise;
+      const picture = await canvasToBlob(canvas, 'image/jpeg', preset.jpegQuality);
+      const embedded = await outDoc.embedJpg(await picture.arrayBuffer());
+      outDoc.addPage([width, height]).drawImage(embedded, { x: 0, y: 0, width, height });
+    } finally {
+      releaseCanvas(canvas);
+      page.cleanup();
+    }
+    await yieldToMain();
+  }
+  return new Blob([(await outDoc.save({ useObjectStreams: true })).buffer as ArrayBuffer], { type: 'application/pdf' });
 }
 
 interface PageMargins {

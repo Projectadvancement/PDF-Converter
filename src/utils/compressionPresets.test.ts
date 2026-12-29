@@ -82,6 +82,13 @@ test('chooseBestCompressedCandidate keeps real text when that is also the smalle
   assert.equal(decision.savedPercent, 91);
 });
 
+test('chooseBestCompressedCandidate gives up real text only for less than half the size', () => {
+  const pick = (rasterSize: number) =>
+    chooseBestCompressedCandidate({ originalSize: 1_000_000, rasterSize, repackedSize: 900_000, hasText: true }).kind;
+  assert.equal(pick(600_000), 'repacked');
+  assert.equal(pick(400_000), 'raster');
+});
+
 test('chooseBestCompressedCandidate falls back to lossless repacked PDF when raster is >= original', () => {
   const equalCase = chooseBestCompressedCandidate({
     originalSize: 50_000,
