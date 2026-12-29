@@ -16,6 +16,7 @@ import {
   hasServerVersionChanged,
   resolveUpdateCheckOutcome,
 } from '../utils/pwaUpdate';
+import { t } from '../utils/i18n';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -392,7 +393,7 @@ export function useOfflineStatus() {
     if (!onlineNow) {
       showTransientNotice({
         type: 'offline',
-        message: OFFLINE_UPDATE_MESSAGE,
+        message: t(OFFLINE_UPDATE_MESSAGE),
       });
       return;
     }
@@ -418,7 +419,7 @@ export function useOfflineStatus() {
           if (typeof navigator !== 'undefined' && !navigator.onLine) {
             showTransientNotice({
               type: 'offline',
-              message: OFFLINE_UPDATE_MESSAGE,
+              message: t(OFFLINE_UPDATE_MESSAGE),
             });
             return;
           }
@@ -468,7 +469,7 @@ export function useOfflineStatus() {
         if (typeof navigator !== 'undefined' && !navigator.onLine) {
           showTransientNotice({
             type: 'offline',
-            message: OFFLINE_UPDATE_MESSAGE,
+            message: t(OFFLINE_UPDATE_MESSAGE),
           });
           return;
         }
@@ -485,7 +486,7 @@ export function useOfflineStatus() {
       if (outcome === 'offline') {
         showTransientNotice({
           type: 'offline',
-          message: OFFLINE_UPDATE_MESSAGE,
+          message: t(OFFLINE_UPDATE_MESSAGE),
         });
       } else if (outcome === 'update-ready') {
         setUpdateAvailable(true);
@@ -494,7 +495,7 @@ export function useOfflineStatus() {
         setUpdateAvailable(false);
         showTransientNotice({
           type: 'up-to-date',
-          message: UP_TO_DATE_MESSAGE,
+          message: t(UP_TO_DATE_MESSAGE),
         });
       }
     } finally {
@@ -535,7 +536,7 @@ export function useOfflineStatus() {
       userAgreedRef.current = false;
       setIsUpdating(false);
       setShowConfirmModal(false);
-      showTransientNotice({ type: 'failed', message: UPDATE_FAILED_MESSAGE });
+      showTransientNotice({ type: 'failed', message: t(UPDATE_FAILED_MESSAGE) });
       return;
     }
 
