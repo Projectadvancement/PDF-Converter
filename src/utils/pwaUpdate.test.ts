@@ -192,3 +192,12 @@ test('resolveUpdateCheckOutcome prioritizes offline, then serverUpdateDetected/w
   );
   assert.equal(UP_TO_DATE_MESSAGE, 'You are already on the latest version.');
 });
+
+test('an unreachable website is never reported as being on the latest version', () => {
+  const unreachable = { isOnline: true, needRefreshSignal: false, serverUpdateDetected: null };
+  assert.equal(resolveUpdateCheckOutcome({ ...unreachable, registration: { waiting: null } }), 'check-failed');
+  assert.equal(
+    resolveUpdateCheckOutcome({ ...unreachable, registration: { waiting: { state: 'installed' } } }),
+    'update-ready'
+  );
+});

@@ -4,13 +4,16 @@ export const OFFLINE_UPDATE_MESSAGE =
 export const UPDATE_FAILED_MESSAGE =
   'The new version could not be downloaded completely, so you still have the version you had. Check your connection and press Update again.';
 
+export const UPDATE_CHECK_FAILED_MESSAGE =
+  'Could not check for a new version. The app still works as before. Check your connection, or try again later.';
+
 export const UP_TO_DATE_MESSAGE = 'You are already on the latest version.';
 
 export const PINNED_CACHE_NAME = 'pinned-app-cache';
 export const WEBSITE_CACHE_NAME = 'website-live-cache';
 export const UPDATE_CHECK_HEADER = 'x-sw-update-check';
 
-export type UpdateCheckOutcome = 'offline' | 'up-to-date' | 'update-ready';
+export type UpdateCheckOutcome = 'offline' | 'check-failed' | 'up-to-date' | 'update-ready';
 
 export interface StandaloneEnvLike {
   matchMedia?: (query: string) => { matches: boolean };
@@ -165,7 +168,8 @@ export function resolveUpdateCheckOutcome(params: {
   isOnline: boolean;
   registration: ServiceWorkerRegistrationLike | null | undefined;
   needRefreshSignal: boolean;
-  serverUpdateDetected?: boolean;
+  /** Null when the website could not be reached. */
+  serverUpdateDetected?: boolean | null;
 }): UpdateCheckOutcome {
   if (!params.isOnline) {
     return 'offline';
@@ -177,6 +181,10 @@ export function resolveUpdateCheckOutcome(params: {
     Boolean(params.registration?.waiting)
   ) {
     return 'update-ready';
+  }
+
+  if (params.serverUpdateDetected === null) {
+    return 'check-failed';
   }
 
   return 'up-to-date';

@@ -88,6 +88,8 @@ export const VIETNAMESE = {
   'You are offline — running on your saved local version.': 'Bạn đang không có mạng. Ứng dụng vẫn chạy bằng bản đã lưu trên máy.',
   'The new version could not be downloaded completely, so you still have the version you had. Check your connection and press Update again.':
     'Chưa tải được trọn vẹn phiên bản mới nên bạn vẫn đang dùng phiên bản cũ. Hãy kiểm tra kết nối mạng rồi bấm Cập nhật lần nữa.',
+  'Could not check for a new version. The app still works as before. Check your connection, or try again later.':
+    'Chưa kiểm tra được phiên bản mới. Ứng dụng vẫn dùng được như trước. Hãy kiểm tra kết nối mạng hoặc thử lại sau.',
   'You are already on the latest version.': 'Bạn đang dùng phiên bản mới nhất.',
 
   // ---- Home page
