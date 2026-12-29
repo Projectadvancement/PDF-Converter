@@ -317,6 +317,7 @@ export const MergeTool: React.FC<MergeToolProps> = ({ onBack }) => {
           error={error}
           result={result}
           onReset={handleReset}
+          enableRichPreview
         />
       </div>
     </section>
