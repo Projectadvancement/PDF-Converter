@@ -36,7 +36,7 @@
     "react-dom": "^19.0.1",
     "vite": "^8.3.0",
     "vite-plugin-pwa": "^2.0.0",
-    "xlsx": "^0.18.5"
+    "xlsx": "npm:@e965/xlsx@0.20.3"
   },
   "devDependencies": {
     "@types/node": "^22.14.0",
