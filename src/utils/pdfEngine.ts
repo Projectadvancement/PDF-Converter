@@ -123,7 +123,7 @@ export interface ConversionOutput {
   fileName: string;
   mimeType: string;
   isZip?: boolean;
-  /** The pictures inside the ZIP, so that a preview does not have to unpack them again. */
+  /** The pictures or PDFs inside the ZIP, so that a preview does not have to unpack them again. */
   zippedFiles?: { fileName: string; blob: Blob }[];
   pageCount?: number;
   note?: string;
@@ -357,6 +357,7 @@ export async function splitOrModifyPdf(
       fileName: `${baseName}-split-pages.zip`,
       mimeType: 'application/zip',
       isZip: true,
+      zippedFiles: zipped,
       pageCount: validPages.length,
       note,
     };

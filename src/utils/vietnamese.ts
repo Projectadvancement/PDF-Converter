@@ -49,7 +49,7 @@ export const VIETNAMESE = {
   'Downloading the new version. On a slow connection this can take a few minutes. The app reloads by itself when it is done.':
     'Đang tải phiên bản mới. Nếu mạng chậm, việc này có thể mất vài phút. Tải xong, ứng dụng sẽ tự mở lại.',
   '**Files open in this window will be closed.** Download anything you still need before you press Agree.':
-    '**Các tệp đang mở trong cửa sổ này sẽ bị đóng.** Hãy tải về những gì bạn còn cần trước khi bấm Đồng ý.',
+    '**Các tệp đang mở trong cửa sổ này sẽ bị đóng.** Hãy tải về các tệp bạn cần giữ lại trước khi bấm **Đồng ý**.',
   'Do you want to update to the new version now? Choosing **Agree** will apply the update and reload the app. Choosing **Ignore** keeps you on your current installed version.':
     'Bạn có muốn cập nhật ngay không? Chọn **Đồng ý** để cập nhật và mở lại ứng dụng. Chọn **Bỏ qua** để tiếp tục dùng phiên bản hiện tại.',
   Ignore: 'Bỏ qua',
