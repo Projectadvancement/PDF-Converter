@@ -4,6 +4,7 @@ import {
   WEBSITE_CACHE_NAME,
   extractAppShellAssetsFromHtml,
   isInstalledAppRequest,
+  urlHasAppParam,
 } from './utils/pwaUpdate';
 
 interface WBManifestEntry {
@@ -36,6 +37,7 @@ interface SWGlobalScope {
   readonly clients: {
     claim(): Promise<void>;
     get(id: string): Promise<SWClient | undefined>;
+    matchAll(options: { type: 'window'; includeUncontrolled: boolean }): Promise<readonly SWClient[]>;
   };
   readonly __WB_MANIFEST: Array<WBManifestEntry | string>;
   skipWaiting(): Promise<void>;
@@ -136,6 +138,11 @@ async function fetchSnapshotAssets(urls: string[]): Promise<SnapshotEntry[]> {
   const indexBody = await indexResp.arrayBuffer();
   const indexHtml = new TextDecoder().decode(indexBody);
   const discoveredFromHtml = extractAppShellAssetsFromHtml(indexHtml, indexUrl);
+  // The page of a version published a moment ago needs files that this worker's list does not have.
+  const ownUrls = getManifestAssetUrls();
+  if (discoveredFromHtml.some((url) => url.includes('/assets/') && !ownUrls.includes(url))) {
+    throw new Error('A newer version was just published');
+  }
   const queue = Array.from(new Set([...urls, ...discoveredFromHtml])).filter(
     (u) => u !== indexUrl
   );
@@ -169,7 +176,8 @@ async function fetchSnapshotAssets(urls: string[]): Promise<SnapshotEntry[]> {
 
 async function writeSnapshotToCache(
   cache: Cache,
-  fetchedEntries: SnapshotEntry[]
+  fetchedEntries: SnapshotEntry[],
+  keepOldFiles = false
 ): Promise<void> {
   // index.html goes in after the files it needs, and old files go last, so that being cut off
   // halfway leaves the old version working.
@@ -177,6 +185,7 @@ async function writeSnapshotToCache(
   await Promise.all(assets.map((entry) => cache.put(entry.url, buildSnapshotResponse(entry))));
   await cache.put(index.url, buildSnapshotResponse(index));
 
+  if (keepOldFiles) return;
   const nextUrlSet = new Set(fetchedEntries.map((e) => e.url));
   const existing = await cache.keys();
   await Promise.all(
@@ -186,9 +195,10 @@ async function writeSnapshotToCache(
   );
 }
 
-async function snapshotUrlsIntoCache(cache: Cache, urls: string[]): Promise<void> {
-  const fetchedEntries = await fetchSnapshotAssets(urls);
-  await writeSnapshotToCache(cache, fetchedEntries);
+/** Whether another app window is open. It keeps running the old version, so it still needs the old files. */
+async function hasOtherAppWindow(): Promise<boolean> {
+  const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+  return windows.filter((client) => urlHasAppParam(client.url)).length > 1;
 }
 
 self.addEventListener('install', (event) => {
@@ -298,12 +308,12 @@ self.addEventListener('fetch', (event) => {
   const reqUrl = new URL(request.url);
   if (reqUrl.origin !== self.location.origin) return;
 
-  // Explicit manual update check bypasses caches strictly against 'self'
+  // An update check goes to the website itself. Left to the browser, because an answer that never
+  // comes would keep this worker busy and stop a new version from taking over.
   if (
     request.headers.get(UPDATE_CHECK_HEADER) === '1' ||
     reqUrl.searchParams.has('__sw_check')
   ) {
-    event.respondWith(fetch(request));
     return;
   }
 
@@ -343,7 +353,9 @@ self.addEventListener('message', (event) => {
           const extra = Array.isArray(payload.extraUrls) ? payload.extraUrls : [];
           const urls = getManifestAssetUrls(extra);
           const pinnedCache = await caches.open(PINNED_CACHE_NAME);
-          await snapshotUrlsIntoCache(pinnedCache, urls);
+          const fetchedEntries = await fetchSnapshotAssets(urls);
+          // Old files that stay behind are removed by the next update.
+          await writeSnapshotToCache(pinnedCache, fetchedEntries, await hasOtherAppWindow());
           replyPort?.postMessage({ ok: true });
         } catch (err) {
           replyPort?.postMessage({
