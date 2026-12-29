@@ -200,6 +200,7 @@ export const CompressTool: React.FC<CompressToolProps> = ({ onBack }) => {
           error={error}
           result={result}
           onReset={handleReset}
+          enableRichPreview
         />
       </div>
     </section>

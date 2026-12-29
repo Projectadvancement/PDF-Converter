@@ -243,9 +243,42 @@ export const ResultCard: React.FC<ResultCardProps> = ({
         </div>
       </div>
 
-      {enableRichPreview && !isCompression && (
-        <ConvertResultPreview result={result} />
+      {isCompression && (
+        <div className="mt-5 grid grid-cols-3 gap-4 border-t border-slate-100 pt-4 dark:border-slate-800">
+          <div>
+            <div className="text-xs text-slate-500 dark:text-slate-400">{t('Original Size')}</div>
+            <div className="mt-0.5 font-mono text-base font-semibold tabular-nums text-slate-900 dark:text-white">
+              {formatFileSize(result.originalSize)}
+            </div>
+          </div>
+          <div>
+            <div className="text-xs text-slate-500 dark:text-slate-400">{t('New Size')}</div>
+            <div className="mt-0.5 font-mono text-base font-semibold tabular-nums text-slate-900 dark:text-white">
+              {formatFileSize(result.compressedSize)}
+            </div>
+          </div>
+          <div>
+            <div className="text-xs text-slate-500 dark:text-slate-400">{t('Space Saved')}</div>
+            <div
+              className={`mt-0.5 font-mono text-base font-bold tabular-nums ${
+                result.savedPercent > 0
+                  ? 'text-emerald-600 dark:text-emerald-400'
+                  : 'text-amber-600 dark:text-amber-400'
+              }`}
+            >
+              {result.savedPercent > 0
+                ? `${result.savedPercent}% (${formatFileSize(result.savedBytes)})`
+                : t('0% (Already minimal)')}
+            </div>
+          </div>
+        </div>
       )}
+
+      {result.note && (
+        <p className="mt-3 text-xs text-amber-700 dark:text-amber-300">{result.note}</p>
+      )}
+
+      {enableRichPreview && <ConvertResultPreview result={result} />}
 
       {hasMultipleDirectFiles && (
         <div className="mt-5 border-t border-slate-100 pt-4 dark:border-slate-800">
@@ -296,41 +329,6 @@ export const ResultCard: React.FC<ResultCardProps> = ({
             })}
           </div>
         </div>
-      )}
-
-      {isCompression && (
-        <div className="mt-5 grid grid-cols-3 gap-4 border-t border-slate-100 pt-4 dark:border-slate-800">
-          <div>
-            <div className="text-xs text-slate-500 dark:text-slate-400">{t('Original Size')}</div>
-            <div className="mt-0.5 font-mono text-base font-semibold tabular-nums text-slate-900 dark:text-white">
-              {formatFileSize(result.originalSize)}
-            </div>
-          </div>
-          <div>
-            <div className="text-xs text-slate-500 dark:text-slate-400">{t('New Size')}</div>
-            <div className="mt-0.5 font-mono text-base font-semibold tabular-nums text-slate-900 dark:text-white">
-              {formatFileSize(result.compressedSize)}
-            </div>
-          </div>
-          <div>
-            <div className="text-xs text-slate-500 dark:text-slate-400">{t('Space Saved')}</div>
-            <div
-              className={`mt-0.5 font-mono text-base font-bold tabular-nums ${
-                result.savedPercent > 0
-                  ? 'text-emerald-600 dark:text-emerald-400'
-                  : 'text-amber-600 dark:text-amber-400'
-              }`}
-            >
-              {result.savedPercent > 0
-                ? `${result.savedPercent}% (${formatFileSize(result.savedBytes)})`
-                : t('0% (Already minimal)')}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {result.note && (
-        <p className="mt-3 text-xs text-amber-700 dark:text-amber-300">{result.note}</p>
       )}
 
       {!enableRichPreview && result.previewText && (

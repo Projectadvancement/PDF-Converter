@@ -34,7 +34,7 @@ function detectPreviewKind(result: ConversionOutput): PreviewKind {
   const lower = result.fileName.toLowerCase();
   const mime = (result.mimeType || '').toLowerCase();
 
-  if (mime === 'application/pdf' || lower.endsWith('.pdf')) {
+  if (mime === 'application/pdf' || lower.endsWith('.pdf') || result.zippedFiles?.[0]?.fileName.endsWith('.pdf')) {
     return 'pdf';
   }
   if (
@@ -77,9 +77,11 @@ function getOrientationLabel(w: number, h: number): string {
 
 export const ConvertResultPreview: React.FC<ConvertResultPreviewProps> = ({ result }) => {
   const kind = detectPreviewKind(result);
+  // Split's ZIP holds one PDF per page: the viewer opens only the one on show.
+  const pdfFiles = kind === 'pdf' ? result.zippedFiles : undefined;
   // Showing a big PDF needs its whole size in memory again, so that waits until someone asks for it.
   const startsOpen =
-    !(kind === 'pdf' && result.blob.size > PROTECT_PREVIEW_MAX_BYTES) &&
+    !(kind === 'pdf' && (pdfFiles?.[0] ?? result).blob.size > PROTECT_PREVIEW_MAX_BYTES) &&
     getDefaultPreviewOpen(
       result.mimeType,
       result.fileName,
@@ -91,6 +93,7 @@ export const ConvertResultPreview: React.FC<ConvertResultPreviewProps> = ({ resu
   // Reset open/page state cleanly whenever conversion result changes
   useEffect(() => {
     setIsOpen(startsOpen);
+    setPdfPageNum(1);
   }, [result, startsOpen]);
 
   // ---------------- PDF Preview State ----------------
@@ -103,6 +106,8 @@ export const ConvertResultPreview: React.FC<ConvertResultPreviewProps> = ({ resu
   const [pdfPageMeta, setPdfPageMeta] = useState<{ w: number; h: number } | null>(null);
   const [pdfError, setPdfError] = useState<string | null>(null);
   const [pdfDocReadyTick, setPdfDocReadyTick] = useState<number>(0);
+  const pdfFile = pdfFiles?.[pdfPageNum - 1];
+  const pdfBlob = pdfFile?.blob ?? result.blob;
 
   useEffect(() => {
     if (kind !== 'pdf' || !isOpen) {
@@ -117,18 +122,18 @@ export const ConvertResultPreview: React.FC<ConvertResultPreviewProps> = ({ resu
         canvasRef.current.height = 0;
       }
       setPdfPageMeta(null);
+      setPdfPageNum(1);
       return;
     }
 
     let cancelled = false;
     setPdfLoading(true);
     setPdfError(null);
-    setPdfPageNum(1);
     setPdfTotalPages(result.pageCount ?? 1);
 
     const loadDoc = async () => {
       try {
-        const buf = await result.blob.arrayBuffer();
+        const buf = await pdfBlob.arrayBuffer();
         if (cancelled) return;
         const task = openPdf(new Uint8Array(buf));
         const doc = await task.promise;
@@ -138,7 +143,7 @@ export const ConvertResultPreview: React.FC<ConvertResultPreviewProps> = ({ resu
           return;
         }
         pdfDocRef.current = doc;
-        setPdfTotalPages(doc.numPages);
+        setPdfTotalPages(pdfFiles?.length ?? doc.numPages);
         setPdfLoading(false);
         setPdfDocReadyTick((t) => t + 1);
       } catch (err) {
@@ -159,12 +164,19 @@ export const ConvertResultPreview: React.FC<ConvertResultPreviewProps> = ({ resu
         void existing.cleanup().catch(() => {});
         void existing.loadingTask.destroy().catch(() => {});
       }
+    };
+  }, [kind, isOpen, result, pdfFiles, pdfBlob]);
+
+  // Apart from the above, so that the old page stays up while the next PDF of a ZIP opens.
+  useEffect(
+    () => () => {
       if (canvasRef.current) {
         canvasRef.current.width = 0;
         canvasRef.current.height = 0;
       }
-    };
-  }, [kind, isOpen, result]);
+    },
+    [kind, isOpen, result]
+  );
 
   useEffect(() => {
     if (kind !== 'pdf' || !isOpen) return;
@@ -505,7 +517,7 @@ export const ConvertResultPreview: React.FC<ConvertResultPreviewProps> = ({ resu
                 <button
                   type="button"
                   onClick={() => setPdfPageNum((p) => Math.max(1, p - 1))}
-                  disabled={pdfLoading || pdfPageNum <= 1}
+                  disabled={pdfPageNum <= 1}
                   className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-45 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                 >
                   <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
@@ -513,11 +525,12 @@ export const ConvertResultPreview: React.FC<ConvertResultPreviewProps> = ({ resu
                 </button>
                 <span className="text-xs font-medium text-slate-600 dark:text-slate-300 tabular-nums">
                   {t('Page {page} of {total}', { page: pdfPageNum, total: pdfTotalPages })}
+                  {pdfFile ? ` · ${pdfFile.fileName}` : ''}
                 </span>
                 <button
                   type="button"
                   onClick={() => setPdfPageNum((p) => Math.min(pdfTotalPages, p + 1))}
-                  disabled={pdfLoading || pdfPageNum >= pdfTotalPages}
+                  disabled={pdfPageNum >= pdfTotalPages}
                   className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-45 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                 >
                   {t('Next')}

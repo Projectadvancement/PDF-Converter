@@ -439,6 +439,7 @@ export const SplitTool: React.FC<SplitToolProps> = ({ onBack }) => {
           error={error}
           result={result}
           onReset={handleReset}
+          enableRichPreview
         />
       </div>
     </section>
