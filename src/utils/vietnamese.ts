@@ -90,7 +90,7 @@ export const VIETNAMESE = {
     'Chưa tải được trọn vẹn phiên bản mới nên bạn vẫn đang dùng phiên bản cũ. Hãy kiểm tra kết nối mạng rồi bấm Cập nhật lần nữa.',
   'Could not check for a new version. The app still works as before. Check your connection, or try again later.':
     'Chưa kiểm tra được phiên bản mới. Ứng dụng vẫn dùng được như trước. Hãy kiểm tra kết nối mạng hoặc thử lại sau.',
-  'You are already on the latest version.': 'Bạn đang dùng phiên bản mới nhất.',
+  'You are on the latest version.': 'Bạn đang dùng phiên bản mới nhất.',
 
   // ---- Home page
   'Merge PDF': 'Gộp PDF',

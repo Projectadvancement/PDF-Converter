@@ -7,7 +7,7 @@ export const UPDATE_FAILED_MESSAGE =
 export const UPDATE_CHECK_FAILED_MESSAGE =
   'Could not check for a new version. The app still works as before. Check your connection, or try again later.';
 
-export const UP_TO_DATE_MESSAGE = 'You are already on the latest version.';
+export const UP_TO_DATE_MESSAGE = 'You are on the latest version.';
 
 export const PINNED_CACHE_NAME = 'pinned-app-cache';
 export const WEBSITE_CACHE_NAME = 'website-live-cache';

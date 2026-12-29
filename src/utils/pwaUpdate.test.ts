@@ -190,7 +190,7 @@ test('resolveUpdateCheckOutcome prioritizes offline, then serverUpdateDetected/w
     }),
     'up-to-date'
   );
-  assert.equal(UP_TO_DATE_MESSAGE, 'You are already on the latest version.');
+  assert.equal(UP_TO_DATE_MESSAGE, 'You are on the latest version.');
 });
 
 test('an unreachable website is never reported as being on the latest version', () => {
