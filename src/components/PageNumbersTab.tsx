@@ -13,6 +13,7 @@ import {
 import { createSamplePdf } from '../utils/sampleGenerator';
 import { DropZone } from './DropZone';
 import { ProtectPreviewCard } from './ProtectPreviewCard';
+import { errorText } from '../utils/errorText';
 import { t } from '../utils/i18n';
 
 interface PageNumbersTabProps {
@@ -92,7 +93,7 @@ export const PageNumbersTab: React.FC<PageNumbersTabProps> = ({ onStepChange }) 
       );
       setResult(output);
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('Failed to stamp page numbers on PDF.'));
+      setError(errorText(err, t('Failed to stamp page numbers on PDF.')));
     } finally {
       setProcessing(false);
     }

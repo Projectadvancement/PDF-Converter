@@ -1,12 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type * as pdfjsLib from 'pdfjs-dist';
-import JSZip from 'jszip';
 import mammoth from 'mammoth';
 import * as XLSX from 'xlsx';
 import { ChevronLeft, ChevronRight, Eye, EyeOff, Loader2 } from 'lucide-react';
 import { getDefaultPreviewOpen, normalizePreviewText } from '../utils/formatters';
 import { openPdf } from '../utils/openPdf';
 import type { ConversionOutput } from '../utils/pdfEngine';
+import { PROTECT_PREVIEW_MAX_BYTES } from '../utils/protectPdf';
+import { errorText } from '../utils/errorText';
 import { t } from '../utils/i18n';
 
 interface ConvertResultPreviewProps {
@@ -76,26 +77,21 @@ function getOrientationLabel(w: number, h: number): string {
 
 export const ConvertResultPreview: React.FC<ConvertResultPreviewProps> = ({ result }) => {
   const kind = detectPreviewKind(result);
-  const [isOpen, setIsOpen] = useState<boolean>(() =>
+  // Showing a big PDF needs its whole size in memory again, so that waits until someone asks for it.
+  const startsOpen =
+    !(kind === 'pdf' && result.blob.size > PROTECT_PREVIEW_MAX_BYTES) &&
     getDefaultPreviewOpen(
       result.mimeType,
       result.fileName,
       Boolean(result.isZip),
       Boolean(result.individualFiles && result.individualFiles.length > 1)
-    )
-  );
+    );
+  const [isOpen, setIsOpen] = useState<boolean>(startsOpen);
 
   // Reset open/page state cleanly whenever conversion result changes
   useEffect(() => {
-    setIsOpen(
-      getDefaultPreviewOpen(
-        result.mimeType,
-        result.fileName,
-        Boolean(result.isZip),
-        Boolean(result.individualFiles && result.individualFiles.length > 1)
-      )
-    );
-  }, [result]);
+    setIsOpen(startsOpen);
+  }, [result, startsOpen]);
 
   // ---------------- PDF Preview State ----------------
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -147,7 +143,7 @@ export const ConvertResultPreview: React.FC<ConvertResultPreviewProps> = ({ resu
         setPdfDocReadyTick((t) => t + 1);
       } catch (err) {
         if (!cancelled) {
-          setPdfError(err instanceof Error ? err.message : t('Unable to preview PDF.'));
+          setPdfError(errorText(err, t('Unable to preview PDF.')));
           setPdfLoading(false);
         }
       }
@@ -262,28 +258,11 @@ export const ConvertResultPreview: React.FC<ConvertResultPreviewProps> = ({ resu
 
     const resolveSources = async () => {
       try {
-        if (result.individualFiles && result.individualFiles.length > 1) {
-          const list: ImageEntrySource[] = result.individualFiles.map((item) => ({
+        const files = result.zippedFiles ?? result.individualFiles;
+        if (files?.length) {
+          const list: ImageEntrySource[] = files.map((item) => ({
             name: item.fileName,
             getBlob: async () => item.blob,
-          }));
-          if (!cancelled) {
-            setImageSources(list);
-            setImageLoading(false);
-          }
-          return;
-        }
-
-        if (result.isZip) {
-          const zip = await JSZip.loadAsync(result.blob);
-          const entries = Object.values(zip.files)
-            .filter((entry) => !entry.dir && /\.(png|jpe?g|webp)$/i.test(entry.name))
-            .sort((a, b) =>
-              a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' })
-            );
-          const list: ImageEntrySource[] = entries.map((entry) => ({
-            name: entry.name.split('/').pop() || entry.name,
-            getBlob: () => entry.async('blob'),
           }));
           if (!cancelled) {
             setImageSources(list);
@@ -460,7 +439,7 @@ export const ConvertResultPreview: React.FC<ConvertResultPreviewProps> = ({ resu
         setDocLoading(false);
       } catch (err) {
         if (!cancelled) {
-          setDocError(err instanceof Error ? err.message : t('Unable to generate preview.'));
+          setDocError(errorText(err, t('Unable to generate preview.')));
           setDocLoading(false);
         }
       }

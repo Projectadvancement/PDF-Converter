@@ -281,6 +281,8 @@ export const ProtectPreviewCard: React.FC<ProtectPreviewCardProps> = ({
         </div>
       </div>
 
+      {result.note && <p className="mt-3 text-xs text-amber-700 dark:text-amber-300">{result.note}</p>}
+
       {/* Result Preview with 25 MB / 50 Pages Lag-Protection Limit */}
       <div className="mt-5 border-t border-slate-100 pt-4 dark:border-slate-800">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">

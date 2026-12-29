@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import { Check, RotateCw, Scissors, Trash2 } from 'lucide-react';
 import { formatFileSize, parsePageRanges } from '../utils/formatters';
 import {
@@ -11,11 +11,76 @@ import { createSamplePdf } from '../utils/sampleGenerator';
 import { DropZone } from './DropZone';
 import { ResultCard } from './ResultCard';
 import { StepHeader } from './StepHeader';
+import { errorText } from '../utils/errorText';
 import { t } from '../utils/i18n';
 
 interface SplitToolProps {
   onBack: () => void;
 }
+
+interface PageCardProps {
+  thumb: PageThumbnail;
+  isSelected: boolean;
+  rotation: number;
+  onToggle: (page: number) => void;
+  onRotate: (page: number) => void;
+}
+
+/** Drawn again only when something about this page changes: a long PDF has thousands of them. */
+const PageCard = React.memo<PageCardProps>(({ thumb, isSelected, rotation, onToggle, onRotate }) => (
+  <div
+    className={`rounded-xl border p-2.5 transition-colors ${
+      isSelected
+        ? 'border-rose-500 bg-rose-50/40 dark:border-rose-500 dark:bg-rose-950/20'
+        : 'border-slate-200 bg-slate-50/60 opacity-65 dark:border-slate-800 dark:bg-slate-900/50'
+    }`}
+  >
+    <button
+      type="button"
+      onClick={() => onToggle(thumb.pageNumber)}
+      aria-pressed={isSelected}
+      aria-label={t(
+        isSelected ? 'Page {page}: Included. Click to toggle.' : 'Page {page}: Excluded. Click to toggle.',
+        { page: thumb.pageNumber }
+      )}
+      className="relative flex h-44 w-full items-center justify-center overflow-hidden rounded-lg bg-white p-2 dark:bg-slate-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
+    >
+      <img
+        src={thumb.dataUrl}
+        alt={t('Page {page} preview', { page: thumb.pageNumber })}
+        style={{ transform: `rotate(${rotation}deg)` }}
+        className="max-h-full max-w-full object-contain shadow-xs transition-transform duration-150"
+      />
+      <span
+        className={`absolute top-2 right-2 flex h-6 w-6 items-center justify-center rounded-full text-xs font-bold ${
+          isSelected
+            ? 'bg-rose-600 text-white'
+            : 'bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-400'
+        }`}
+      >
+        {isSelected ? <Check className="h-3.5 w-3.5" /> : <Trash2 className="h-3 w-3" />}
+      </span>
+    </button>
+
+    <div className="mt-2 flex items-center justify-between px-1">
+      <span className="text-xs font-semibold tabular-nums text-slate-700 dark:text-slate-200">
+        {t('Page {page}', { page: thumb.pageNumber })}
+        {rotation > 0 ? ` (${rotation}°)` : ''}
+      </span>
+
+      <button
+        type="button"
+        onClick={() => onRotate(thumb.pageNumber)}
+        aria-label={t('Rotate page {page} 90 degrees', { page: thumb.pageNumber })}
+        title={t('Rotate 90° clockwise')}
+        className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-slate-600 hover:bg-slate-200/70 dark:text-slate-300 dark:hover:bg-slate-800"
+      >
+        <RotateCw className="h-3.5 w-3.5" aria-hidden="true" />
+        {t('Rotate')}
+      </button>
+    </div>
+  </div>
+));
 
 export const SplitTool: React.FC<SplitToolProps> = ({ onBack }) => {
   const [file, setFile] = useState<File | null>(null);
@@ -57,12 +122,25 @@ export const SplitTool: React.FC<SplitToolProps> = ({ onBack }) => {
     setLoadingThumbs(true);
     setThumbProgress(0);
 
+    // Shown in groups: redrawing the list after each page of a long PDF would take longer than reading it.
+    let waiting: PageThumbnail[] = [];
+    let lastShown = 0;
+    const showWaiting = () => {
+      const group = waiting;
+      waiting = [];
+      lastShown = Date.now();
+      setThumbnails((prev) => [...prev, ...group]);
+    };
+
     try {
       await renderPdfThumbnails(picked, (pct, thumb, total) => {
         // Another file was opened meanwhile: stop, so its pages do not mix with these.
         if (loadId !== loadIdRef.current) throw new Error('Replaced by another file.');
-        setThumbProgress(pct);
-        setThumbnails((prev) => [...prev, thumb]);
+        waiting.push(thumb);
+        if (Date.now() - lastShown > 500) {
+          setThumbProgress(pct);
+          showWaiting();
+        }
         if (thumb.pageNumber === 1) {
           setTotalPages(total);
           setSelectedPages(Array.from({ length: total }, (_, i) => i + 1));
@@ -71,9 +149,12 @@ export const SplitTool: React.FC<SplitToolProps> = ({ onBack }) => {
       });
     } catch (err) {
       if (loadId !== loadIdRef.current) return;
-      setError(err instanceof Error ? err.message : t('Failed to read PDF pages.'));
+      setError(errorText(err, t('Failed to read PDF pages.')));
     } finally {
-      if (loadId === loadIdRef.current) setLoadingThumbs(false);
+      if (loadId === loadIdRef.current) {
+        showWaiting();
+        setLoadingThumbs(false);
+      }
     }
   };
 
@@ -82,7 +163,7 @@ export const SplitTool: React.FC<SplitToolProps> = ({ onBack }) => {
     await loadPdf([sample]);
   };
 
-  const togglePage = (pageNum: number) => {
+  const togglePage = useCallback((pageNum: number) => {
     setRangeError(null);
     setResult(null);
     setSelectedPages((prev) => {
@@ -91,15 +172,15 @@ export const SplitTool: React.FC<SplitToolProps> = ({ onBack }) => {
       setRangeInput(next.join(', '));
       return next;
     });
-  };
+  }, []);
 
-  const rotatePage = (pageNum: number) => {
+  const rotatePage = useCallback((pageNum: number) => {
     setResult(null);
     setRotations((prev) => ({
       ...prev,
       [pageNum]: ((prev[pageNum] ?? 0) + 90) % 360,
     }));
-  };
+  }, []);
 
   const applyRange = (): number[] | null => {
     if (totalPages === 0) return null;
@@ -140,7 +221,7 @@ export const SplitTool: React.FC<SplitToolProps> = ({ onBack }) => {
       );
       setResult(out);
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('Failed to split PDF.'));
+      setError(errorText(err, t('Failed to split PDF.')));
     } finally {
       setProcessing(false);
     }
@@ -162,6 +243,7 @@ export const SplitTool: React.FC<SplitToolProps> = ({ onBack }) => {
     setStatusMsg('');
   };
 
+  const included = new Set(selectedPages);
   const currentStep: 1 | 2 | 3 = result ? 3 : file ? 2 : 1;
 
   return (
@@ -290,68 +372,16 @@ export const SplitTool: React.FC<SplitToolProps> = ({ onBack }) => {
 
             {/* Visual Page Thumbnails Grid */}
             <div className="mt-5 grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4">
-              {thumbnails.map((thumb) => {
-                const isSelected = selectedPages.includes(thumb.pageNumber);
-                const rotation = rotations[thumb.pageNumber] ?? 0;
-
-                return (
-                  <div
-                    key={thumb.pageNumber}
-                    className={`rounded-xl border p-2.5 transition-colors ${
-                      isSelected
-                        ? 'border-rose-500 bg-rose-50/40 dark:border-rose-500 dark:bg-rose-950/20'
-                        : 'border-slate-200 bg-slate-50/60 opacity-65 dark:border-slate-800 dark:bg-slate-900/50'
-                    }`}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => togglePage(thumb.pageNumber)}
-                      aria-pressed={isSelected}
-                      aria-label={t(
-                          isSelected
-                            ? 'Page {page}: Included. Click to toggle.'
-                            : 'Page {page}: Excluded. Click to toggle.',
-                          { page: thumb.pageNumber }
-                        )}
-                      className="relative flex h-44 w-full items-center justify-center overflow-hidden rounded-lg bg-white p-2 dark:bg-slate-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
-                    >
-                      <img
-                        src={thumb.dataUrl}
-                        alt={t('Page {page} preview', { page: thumb.pageNumber })}
-                        style={{ transform: `rotate(${rotation}deg)` }}
-                        className="max-h-full max-w-full object-contain shadow-xs transition-transform duration-150"
-                      />
-                      <span
-                        className={`absolute top-2 right-2 flex h-6 w-6 items-center justify-center rounded-full text-xs font-bold ${
-                          isSelected
-                            ? 'bg-rose-600 text-white'
-                            : 'bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-400'
-                        }`}
-                      >
-                        {isSelected ? <Check className="h-3.5 w-3.5" /> : <Trash2 className="h-3 w-3" />}
-                      </span>
-                    </button>
-
-                    <div className="mt-2 flex items-center justify-between px-1">
-                      <span className="text-xs font-semibold tabular-nums text-slate-700 dark:text-slate-200">
-                        {t('Page {page}', { page: thumb.pageNumber })}
-                        {rotation > 0 ? ` (${rotation}°)` : ''}
-                      </span>
-
-                      <button
-                        type="button"
-                        onClick={() => rotatePage(thumb.pageNumber)}
-                        aria-label={t('Rotate page {page} 90 degrees', { page: thumb.pageNumber })}
-                        title={t('Rotate 90° clockwise')}
-                        className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-slate-600 hover:bg-slate-200/70 dark:text-slate-300 dark:hover:bg-slate-800"
-                      >
-                        <RotateCw className="h-3.5 w-3.5" aria-hidden="true" />
-                        {t('Rotate')}
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
+              {thumbnails.map((thumb) => (
+                <PageCard
+                  key={thumb.pageNumber}
+                  thumb={thumb}
+                  isSelected={included.has(thumb.pageNumber)}
+                  rotation={rotations[thumb.pageNumber] ?? 0}
+                  onToggle={togglePage}
+                  onRotate={rotatePage}
+                />
+              ))}
             </div>
 
             {/* Output Options & Export Action */}

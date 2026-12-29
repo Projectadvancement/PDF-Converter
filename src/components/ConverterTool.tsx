@@ -36,6 +36,7 @@ import {
 import { DropZone } from './DropZone';
 import { ResultCard } from './ResultCard';
 import { StepHeader } from './StepHeader';
+import { errorText } from '../utils/errorText';
 import { t } from '../utils/i18n';
 
 interface ConverterToolProps {
@@ -165,7 +166,7 @@ export const ConverterTool: React.FC<ConverterToolProps> = ({
       );
       setResult(out);
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('Conversion failed.'));
+      setError(errorText(err, t('Conversion failed.')));
     } finally {
       setProcessing(false);
     }

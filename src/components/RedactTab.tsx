@@ -38,6 +38,7 @@ import {
 } from '../utils/protectRedact';
 import { DropZone } from './DropZone';
 import { ProtectPreviewCard } from './ProtectPreviewCard';
+import { errorText } from '../utils/errorText';
 import { type Phrase, t } from '../utils/i18n';
 
 interface RedactTabProps {
@@ -568,7 +569,7 @@ export const RedactTab: React.FC<RedactTabProps> = ({ onStepChange }) => {
       );
       setResult(output);
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('Failed to apply permanent redaction.'));
+      setError(errorText(err, t('Failed to apply permanent redaction.')));
     } finally {
       setProcessing(false);
     }

@@ -46,6 +46,7 @@ import { PageNumbersTab } from './PageNumbersTab';
 import { RedactTab } from './RedactTab';
 import { StepHeader } from './StepHeader';
 import { WatermarkTab } from './WatermarkTab';
+import { errorText } from '../utils/errorText';
 import { t } from '../utils/i18n';
 
 interface ProtectToolProps {
@@ -160,6 +161,7 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ onBack }) => {
     blob: Blob;
     fileName: string;
     pageCount: number;
+    note?: string;
   } | null>(null);
 
   // Result Preview State (with lag protection)
@@ -820,7 +822,7 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ onBack }) => {
       });
       setProtectedResult(output);
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('Failed to apply stamps to PDF.'));
+      setError(errorText(err, t('Failed to apply stamps to PDF.')));
     } finally {
       setProcessing(false);
     }
@@ -1012,6 +1014,10 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ onBack }) => {
               </button>
             </div>
           </div>
+
+          {protectedResult.note && (
+            <p className="mt-3 text-xs text-amber-700 dark:text-amber-300">{protectedResult.note}</p>
+          )}
 
           {/* Result Preview with 25 MB / 50 Pages Lag-Protection Limit */}
           <div className="mt-5 border-t border-slate-100 pt-4 dark:border-slate-800">

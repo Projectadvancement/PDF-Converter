@@ -387,6 +387,15 @@ export const Header: React.FC<HeaderProps> = ({
               </p>
             )}
 
+            {!isUpdating && activeTool !== 'home' && (
+              <p
+                data-testid="update-open-files-warning"
+                className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-900/70 dark:bg-amber-950 dark:text-amber-200"
+              >
+                <RichText text={t('**Files open in this window will be closed.** Download anything you still need before you press Agree.')} />
+              </p>
+            )}
+
             <div className="mt-6 flex items-center justify-end gap-2.5">
               <button
                 type="button"

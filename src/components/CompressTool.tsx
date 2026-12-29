@@ -15,6 +15,7 @@ import { createSampleScannedPdf } from '../utils/sampleGenerator';
 import { DropZone } from './DropZone';
 import { ResultCard } from './ResultCard';
 import { StepHeader } from './StepHeader';
+import { errorText } from '../utils/errorText';
 import { t } from '../utils/i18n';
 
 interface CompressToolProps {
@@ -70,7 +71,7 @@ export const CompressTool: React.FC<CompressToolProps> = ({ onBack }) => {
       });
       setResult(out);
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('Failed to compress PDF.'));
+      setError(errorText(err, t('Failed to compress PDF.')));
     } finally {
       setProcessing(false);
     }

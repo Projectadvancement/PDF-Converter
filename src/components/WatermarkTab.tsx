@@ -10,6 +10,7 @@ import {
 import { createSamplePdf } from '../utils/sampleGenerator';
 import { DropZone } from './DropZone';
 import { ProtectPreviewCard } from './ProtectPreviewCard';
+import { errorText } from '../utils/errorText';
 import { t } from '../utils/i18n';
 
 interface WatermarkTabProps {
@@ -90,7 +91,7 @@ export const WatermarkTab: React.FC<WatermarkTabProps> = ({ onStepChange }) => {
       );
       setResult(output);
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('Failed to apply watermark to PDF.'));
+      setError(errorText(err, t('Failed to apply watermark to PDF.')));
     } finally {
       setProcessing(false);
     }

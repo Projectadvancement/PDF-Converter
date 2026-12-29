@@ -5,6 +5,7 @@ import { cleanPdf, type CleanResult } from '../utils/protectClean';
 import { createSamplePdf } from '../utils/sampleGenerator';
 import { DropZone } from './DropZone';
 import { ProtectPreviewCard } from './ProtectPreviewCard';
+import { errorText } from '../utils/errorText';
 import { t } from '../utils/i18n';
 
 interface CleanTabProps {
@@ -76,7 +77,7 @@ export const CleanTab: React.FC<CleanTabProps> = ({ onStepChange }) => {
       });
       setResult(output);
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('Failed to clean this PDF.'));
+      setError(errorText(err, t('Failed to clean this PDF.')));
     } finally {
       setProcessing(false);
     }

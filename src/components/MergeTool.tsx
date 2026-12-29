@@ -6,6 +6,7 @@ import { createSamplePdf, createSecondSamplePdf } from '../utils/sampleGenerator
 import { DropZone } from './DropZone';
 import { ResultCard } from './ResultCard';
 import { StepHeader } from './StepHeader';
+import { errorText } from '../utils/errorText';
 import { t } from '../utils/i18n';
 
 interface QueuedPdf {
@@ -117,7 +118,7 @@ export const MergeTool: React.FC<MergeToolProps> = ({ onBack }) => {
       );
       setResult(output);
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('Failed to merge PDF files.'));
+      setError(errorText(err, t('Failed to merge PDF files.')));
     } finally {
       setProcessing(false);
     }
