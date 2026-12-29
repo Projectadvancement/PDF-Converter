@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { deflateSync } from 'node:zlib';
 import {
   PDFDict,
   PDFDocument,
@@ -215,4 +216,47 @@ test('a font that happens to be called like a hidden thing stays, so its words s
   const { clean, report } = await cleanAndRead(doc);
   assert.ok(clean.getPage(0).node.Resources()!.lookup(PDFName.of('Font'), PDFDict).has(PDFName.of('AA')));
   assert.equal(report.some((line) => line.startsWith('Scripts')), false);
+});
+
+test('photos lose their hidden place and camera data, and nothing of the picture itself', async () => {
+  const note = (marker: number, text: string) => {
+    const body = Buffer.from(text, 'latin1');
+    return Buffer.concat([Buffer.from([0xff, marker, 0, body.length + 2]), body]);
+  };
+  const start = Buffer.from([0xff, 0xd8]);
+  const size = note(0xe0, 'JFIF\0 size');
+  const colours = Buffer.concat([note(0xe2, 'ICC_PROFILE\0 colours'), note(0xee, 'Adobe colours')]);
+  // Inside a picture, FF 00 and FF D0 are ordinary data, not the start of a note.
+  const picture = Buffer.concat([note(0xda, 'scan'), Buffer.from([1, 0xff, 0, 2, 0xff, 0xd0, 3, 0xff, 0xd9])]);
+  const jpeg = Buffer.concat([
+    start, size, note(0xe1, 'Exif\0\0TOPSECRET'), colours, note(0xed, 'TOPSECRET'), note(0xfe, 'TOPSECRET'),
+    Buffer.from('loose end, TOPSECRET'),
+    picture, Buffer.from('TOPSECRET video '.repeat(8)),
+  ]);
+  const box = (kind: string, text: string) => {
+    const head = Buffer.alloc(4);
+    head.writeUInt32BE(text.length + 8);
+    return Buffer.concat([head, Buffer.from(kind + text, 'latin1')]);
+  };
+  const jpeg2000 = Buffer.concat([box('jP  ', 'sign'), box('uuid', 'TOPSECRET'), box('jp2c', 'Kept dots')]);
+
+  const doc = await PDFDocument.create();
+  const page = doc.addPage([300, 300]);
+  const { context } = doc;
+  const add = (bytes: Uint8Array, Filter: string | string[]) =>
+    context.register(PDFRawStream.of(context.obj({ Type: 'XObject', Subtype: 'Image', Filter }) as PDFDict, bytes));
+  const photos = [add(jpeg, 'DCTDecode'), add(deflateSync(jpeg), ['FlateDecode', 'DCTDecode']), add(jpeg2000, 'JPXDecode')];
+  // Not in the page's list of pictures, because pictures no page draws are left out there.
+  page.node.set(PDFName.of('Group'), context.obj({ Photos: photos }));
+
+  const { clean, report, everything } = await cleanAndRead(doc);
+  assert.equal(everything.includes('TOPSECRET'), false);
+  assert.ok(report.includes('Hidden photo data removed from 3 pictures'));
+  const kept = clean.context.enumerateIndirectObjects().flatMap(([, obj]) =>
+    obj instanceof PDFRawStream && obj.dict.get(PDFName.of('Subtype')) === PDFName.of('Image') ? [Buffer.from(obj.contents)] : []
+  );
+  const wanted = Buffer.concat([start, size, colours, picture]);
+  assert.deepEqual(kept.map((bytes) => bytes.equals(wanted)), [true, true, false]);
+  assert.equal(kept[2].length, jpeg2000.length);
+  assert.ok(kept[2].includes('Kept dots'));
 });

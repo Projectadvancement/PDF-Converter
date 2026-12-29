@@ -541,8 +541,8 @@ export const VIETNAMESE = {
 
   // ---- Protect: clean
   'Hidden details': 'Thông tin ẩn',
-  'Author, title, software name, dates and the names of people who left comments':
-    'Tác giả, tiêu đề, tên phần mềm, ngày tháng và tên những người đã nhận xét',
+  'Author, title, software name, dates, names of people who left comments, and camera or location data in photos':
+    'Tác giả, tiêu đề, tên phần mềm, ngày tháng, tên những người đã nhận xét, thông tin máy ảnh và nơi chụp trong ảnh',
   'Hidden content': 'Nội dung ẩn',
   'Attached files, scripts, auto-run actions and page thumbnails': 'Tệp đính kèm, mã lệnh, thao tác tự chạy và hình thu nhỏ của trang',
   'Preparing to clean...': 'Đang chuẩn bị...',
@@ -558,13 +558,15 @@ export const VIETNAMESE = {
   'Pages, text, images, links and form fields stay exactly as they are.': 'Trang, chữ, hình ảnh, đường dẫn và ô điền thông tin đều giữ nguyên.',
   'Old pages and unused data left behind by earlier edits are always cleared.':
     'Trang cũ và dữ liệu thừa còn sót lại từ những lần sửa trước luôn được xóa.',
-  'Not removed: what comments say, switched-off layers, cropped-away parts, signature details, and camera or location data inside photos.':
-    'Không xóa: nội dung nhận xét, lớp đang tắt, phần đã cắt khỏi trang, thông tin chữ ký số và thông tin máy ảnh hoặc nơi chụp trong ảnh.',
+  'Not removed: what comments say, switched-off layers, cropped-away parts, and signature details.':
+    'Không xóa: nội dung nhận xét, lớp đang tắt, phần đã cắt khỏi trang và thông tin chữ ký số.',
   'What to Remove': 'Chọn thứ cần xóa',
   'Clean a PDF before sharing it, so these hidden things do not travel with it.':
     'Xóa trước khi gửi, để những dữ liệu ẩn này không đi theo tệp.',
   'Clean PDF': 'Xóa dữ liệu ẩn',
   'Hidden details removed (author, title, software, dates)': 'Đã xóa thông tin ẩn (tác giả, tiêu đề, phần mềm, ngày tháng)',
+  'Hidden photo data removed from {n} picture': 'Đã xóa dữ liệu ẩn trong {n} ảnh',
+  'Hidden photo data removed from {n} pictures': 'Đã xóa dữ liệu ẩn trong {n} ảnh',
   'Leftover data from earlier edits removed': 'Đã xóa dữ liệu thừa từ những lần sửa trước',
   '{n} attached file removed': 'Đã xóa {n} tệp đính kèm',
   '{n} attached files removed': 'Đã xóa {n} tệp đính kèm',

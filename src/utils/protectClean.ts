@@ -6,16 +6,18 @@ import {
   type PDFObject,
   PDFPageLeaf,
   PDFPageTree,
+  PDFRawStream,
   PDFRef,
   PDFStream,
 } from 'pdf-lib';
 import { withoutUnusedPictures } from './copyPages';
 import { loadPdfForEditing } from './loadPdf';
+import { withoutPhotoData } from './photoData';
 import type { ProtectOutputResult } from './protectExtras';
 import { type Phrase, t } from './i18n';
 
 export interface CleanOptions {
-  removeDetails: boolean; // author, title, software, dates, comment authors
+  removeDetails: boolean; // author, title, software, dates, comment authors, photo camera and place
   removeHiddenContent: boolean; // attached files, scripts, thumbnails
 }
 
@@ -199,6 +201,7 @@ export function cleanPdfDocument(pdfDoc: PDFDocument, options: CleanOptions): st
   let attachedFiles = 0;
   let hiddenPages = 0;
   let leftovers = false;
+  let photos = 0;
 
   if (options.removeDetails) {
     if (context.trailerInfo.Info) details++;
@@ -289,9 +292,19 @@ export function cleanPdfDocument(pdfDoc: PDFDocument, options: CleanOptions): st
     context.delete(ref);
   }
 
+  if (options.removeDetails) {
+    for (const [ref, obj] of context.enumerateIndirectObjects()) {
+      const cleaned = obj instanceof PDFRawStream && withoutPhotoData(obj);
+      if (!cleaned) continue;
+      context.assign(ref, cleaned);
+      photos++;
+    }
+  }
+
   const report: string[] = [];
   const count = (n: number, one: Phrase, many: Phrase) => report.push(t(n === 1 ? one : many, { n }));
   if (details) report.push(t('Hidden details removed (author, title, software, dates)'));
+  if (photos) count(photos, 'Hidden photo data removed from {n} picture', 'Hidden photo data removed from {n} pictures');
   if (attachedFiles) count(attachedFiles, '{n} attached file removed', '{n} attached files removed');
   if (scripts) report.push(t('Scripts and auto-run actions removed'));
   if (thumbnails) count(thumbnails, '{n} page thumbnail removed', '{n} page thumbnails removed');
