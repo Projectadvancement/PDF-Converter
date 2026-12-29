@@ -15,7 +15,7 @@ const CHOICES = [
   {
     key: 'removeDetails',
     title: t('Hidden details'),
-    desc: t('Author, title, software name, dates and the names of people who left comments'),
+    desc: t('Author, title, software name, dates, names of people who left comments, and camera or location data in photos'),
   },
   {
     key: 'removeHiddenContent',
@@ -191,7 +191,7 @@ export const CleanTab: React.FC<CleanTabProps> = ({ onStepChange }) => {
             <li>{t('Pages, text, images, links and form fields stay exactly as they are.')}</li>
             <li>{t('Old pages and unused data left behind by earlier edits are always cleared.')}</li>
             <li>
-              {t('Not removed: what comments say, switched-off layers, cropped-away parts, signature details, and camera or location data inside photos.')}
+              {t('Not removed: what comments say, switched-off layers, cropped-away parts, and signature details.')}
             </li>
           </ul>
         </div>
