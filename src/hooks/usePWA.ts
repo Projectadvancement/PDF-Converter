@@ -8,6 +8,7 @@ import {
 import {
   OFFLINE_UPDATE_MESSAGE,
   PINNED_CACHE_NAME,
+  UPDATE_CHECK_FAILED_MESSAGE,
   UPDATE_CHECK_HEADER,
   UPDATE_FAILED_MESSAGE,
   UP_TO_DATE_MESSAGE,
@@ -118,6 +119,60 @@ async function requestSwRefreshPinnedCache(
   });
 }
 
+/** Compares the installed app's saved copy with the website. Null when the website cannot be reached. */
+async function checkServerVersion(
+  scope = new URL(import.meta.env.BASE_URL || '/', window.location.origin).href
+): Promise<{ changed: boolean; liveAssetUrls: string[] } | null> {
+  const indexUrl = new URL('index.html', scope).href;
+  try {
+    const liveResp = await fetch(indexUrl, {
+      cache: 'no-store',
+      headers: { [UPDATE_CHECK_HEADER]: '1' },
+    });
+    if (!liveResp.ok) return null;
+    const liveHtml = await liveResp.text();
+    const liveAssetUrls = extractAppShellAssetsFromHtml(liveHtml, indexUrl);
+    if (typeof caches === 'undefined' || !(await caches.has(PINNED_CACHE_NAME))) {
+      return { changed: false, liveAssetUrls };
+    }
+
+    const pinnedCache = await caches.open(PINNED_CACHE_NAME);
+    const pinnedIndexResp = await pinnedCache.match(indexUrl);
+    const pinnedKeys = await pinnedCache.keys();
+    const changed = hasServerVersionChanged({
+      pinnedHtml: pinnedIndexResp ? await pinnedIndexResp.text() : null,
+      liveHtml,
+      pinnedAssetUrls: pinnedKeys.map((req) => req.url),
+      liveAssetUrls,
+    });
+    return { changed, liveAssetUrls };
+  } catch {
+    return null;
+  }
+}
+
+/** Puts the newest version in the installed app's saved copy. False when it could not be downloaded completely. */
+async function saveNewestVersion(
+  reg: ServiceWorkerRegistration | null | undefined,
+  extraUrls: string[]
+): Promise<boolean> {
+  // The new version may still be downloading, or may have failed to: this starts it again.
+  try {
+    await reg?.update();
+    const installing = reg?.installing;
+    await waitForInstallingWorker(installing, UPDATE_TIMEOUT_MS);
+    if (installing?.state === 'installing' || installing?.state === 'redundant') return false;
+  } catch {
+    return false;
+  }
+
+  const targetWorker =
+    reg?.waiting ??
+    reg?.active ??
+    ('serviceWorker' in navigator ? navigator.serviceWorker.controller : null);
+  return requestSwRefreshPinnedCache(targetWorker, extraUrls);
+}
+
 export function usePWAInstall(): PWAInstallState {
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [isStandalone, setIsStandalone] = useState<boolean>(() => detectStandaloneMode());
@@ -172,6 +227,11 @@ export function usePWAInstall(): PWAInstallState {
       setIsInstalled(true);
       setInstallIntent(false);
       setDeferredPrompt(null);
+      // The saved copy is from the first visit to the website, which can be many versions ago.
+      void navigator.serviceWorker?.ready.then(async (reg) => {
+        // Left waiting, it would show the red dot although the app is already up to date.
+        if (await saveNewestVersion(reg, [])) reg.waiting?.postMessage({ type: 'SKIP_WAITING' });
+      });
     };
 
     standaloneQuery?.addEventListener?.('change', handleDisplayModeChange);
@@ -372,6 +432,13 @@ export function useOfflineStatus() {
       // Ignore if SW registration is unavailable
     }
 
+    // A new version found earlier is no longer "waiting" once the app was closed, so look again.
+    if (detectStandaloneMode()) {
+      void checkServerVersion().then((live) => {
+        if (active && live?.changed) setUpdateAvailable(true);
+      });
+    }
+
     return () => {
       active = false;
       if (noticeTimerRef.current !== null) {
@@ -432,55 +499,14 @@ export function useOfflineStatus() {
         needRefreshRef.current = Boolean(reg.waiting);
       }
 
-      // Fetch live index.html and asset list from 'self' (bypassing pinned cache)
-      let serverUpdateDetected = false;
-      liveAssetUrlsRef.current = [];
-      const scopeBase =
-        reg?.scope ??
-        new URL(import.meta.env.BASE_URL || '/', window.location.origin).href;
-      const indexUrl = new URL('index.html', scopeBase).href;
+      const live = await checkServerVersion(reg?.scope);
+      liveAssetUrlsRef.current = live?.liveAssetUrls ?? [];
 
-      try {
-        const liveResp = await fetch(indexUrl, {
-          cache: 'no-store',
-          headers: { [UPDATE_CHECK_HEADER]: '1' },
-        });
-        if (liveResp.ok) {
-          const liveHtml = await liveResp.text();
-          const liveAssetUrls = extractAppShellAssetsFromHtml(liveHtml, indexUrl);
-          liveAssetUrlsRef.current = liveAssetUrls;
-
-          if (typeof caches !== 'undefined' && (await caches.has(PINNED_CACHE_NAME))) {
-            const pinnedCache = await caches.open(PINNED_CACHE_NAME);
-            const pinnedIndexResp = await pinnedCache.match(indexUrl);
-            const pinnedHtml = pinnedIndexResp ? await pinnedIndexResp.text() : null;
-            const pinnedKeys = await pinnedCache.keys();
-            const pinnedAssetUrls = pinnedKeys.map((req) => req.url);
-
-            serverUpdateDetected = hasServerVersionChanged({
-              pinnedHtml,
-              liveHtml,
-              pinnedAssetUrls,
-              liveAssetUrls,
-            });
-          }
-        }
-      } catch {
-        if (typeof navigator !== 'undefined' && !navigator.onLine) {
-          showTransientNotice({
-            type: 'offline',
-            message: t(OFFLINE_UPDATE_MESSAGE),
-          });
-          return;
-        }
-      }
-
-      const stillOnline = typeof navigator !== 'undefined' ? navigator.onLine : true;
       const outcome = resolveUpdateCheckOutcome({
-        isOnline: stillOnline,
+        isOnline: typeof navigator !== 'undefined' ? navigator.onLine : true,
         registration: reg,
         needRefreshSignal: needRefreshRef.current,
-        serverUpdateDetected,
+        serverUpdateDetected: live && live.changed,
       });
 
       if (outcome === 'offline') {
@@ -491,6 +517,8 @@ export function useOfflineStatus() {
       } else if (outcome === 'update-ready') {
         setUpdateAvailable(true);
         setShowConfirmModal(true);
+      } else if (outcome === 'check-failed') {
+        showTransientNotice({ type: 'failed', message: t(UPDATE_CHECK_FAILED_MESSAGE) });
       } else {
         setUpdateAvailable(false);
         showTransientNotice({
@@ -516,23 +544,8 @@ export function useOfflineStatus() {
       reg = (await navigator.serviceWorker.getRegistration().catch(() => undefined)) ?? null;
     }
 
-    // The new version may still be downloading, or may have failed to: this starts it again.
-    let isReady = true;
-    try {
-      await reg?.update();
-      const installing = reg?.installing;
-      await waitForInstallingWorker(installing, UPDATE_TIMEOUT_MS);
-      isReady = installing?.state !== 'installing' && installing?.state !== 'redundant';
-    } catch {
-      isReady = false;
-    }
-
     // Download new app assets into pinned-app-cache ONLY after explicit Agree
-    const targetWorker =
-      reg?.waiting ??
-      reg?.active ??
-      ('serviceWorker' in navigator ? navigator.serviceWorker.controller : null);
-    if (!isReady || !(await requestSwRefreshPinnedCache(targetWorker, liveAssetUrlsRef.current))) {
+    if (!(await saveNewestVersion(reg, liveAssetUrlsRef.current))) {
       userAgreedRef.current = false;
       setIsUpdating(false);
       setShowConfirmModal(false);
