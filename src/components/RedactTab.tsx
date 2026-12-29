@@ -38,6 +38,7 @@ import {
 } from '../utils/protectRedact';
 import { DropZone } from './DropZone';
 import { ProtectPreviewCard } from './ProtectPreviewCard';
+import { type Phrase, t } from '../utils/i18n';
 
 interface RedactTabProps {
   onStepChange: (step: 1 | 2 | 3) => void;
@@ -193,7 +194,7 @@ export const RedactTab: React.FC<RedactTabProps> = ({ onStepChange }) => {
         canvas.width = Math.max(1, Math.round(viewport.width));
         canvas.height = Math.max(1, Math.round(viewport.height));
         const ctx = canvas.getContext('2d', { alpha: false });
-        if (!ctx) throw new Error('Canvas unavailable.');
+        if (!ctx) throw new Error(t('Canvas unavailable.'));
 
         ctx.fillStyle = '#FFFFFF';
         ctx.fillRect(0, 0, canvas.width, canvas.height);
@@ -209,7 +210,7 @@ export const RedactTab: React.FC<RedactTabProps> = ({ onStepChange }) => {
         if (cancelled) return;
         const msg = err instanceof Error ? err.message : String(err);
         if (!/cancelled/i.test(msg)) {
-          setError('Unable to render this PDF page.');
+          setError(t('Unable to render this PDF page.'));
         }
         setPageRendering(false);
       }
@@ -254,7 +255,7 @@ export const RedactTab: React.FC<RedactTabProps> = ({ onStepChange }) => {
     const file = picked[0];
     if (!file) return;
     if (!file.name.toLowerCase().endsWith('.pdf') && file.type !== 'application/pdf') {
-      setError('Please choose a valid PDF (.pdf) file.');
+      setError(t('Please choose a valid PDF (.pdf) file.'));
       return;
     }
     setResult(null);
@@ -281,7 +282,7 @@ export const RedactTab: React.FC<RedactTabProps> = ({ onStepChange }) => {
       setExtractedPages(lines);
       return lines;
     } catch {
-      setError('Could not inspect text content on this PDF.');
+      setError(t('Could not inspect text content on this PDF.'));
       return null;
     } finally {
       setExtractingText(false);
@@ -304,7 +305,7 @@ export const RedactTab: React.FC<RedactTabProps> = ({ onStepChange }) => {
         pdfjsLib.OPS
       );
     } catch {
-      setError('Could not inspect text content on this PDF.');
+      setError(t('Could not inspect text content on this PDF.'));
       return null;
     } finally {
       setExtractingText(false);
@@ -323,7 +324,7 @@ export const RedactTab: React.FC<RedactTabProps> = ({ onStepChange }) => {
     if (e) e.preventDefault();
     const query = searchQuery.trim();
     if (!query) {
-      setSearchStatusMsg('Enter a word or phrase to search.');
+      setSearchStatusMsg(t('Enter a word or phrase to search.'));
       return;
     }
     setError(null);
@@ -331,21 +332,26 @@ export const RedactTab: React.FC<RedactTabProps> = ({ onStepChange }) => {
     if (!found) return;
     const { hits, textlessNote } = found;
     if (hits.length === 0) {
-      setSearchStatusMsg(`No matches found for "${query}".${textlessNote}`);
+      setSearchStatusMsg(t('No matches found for "{query}".', { query }) + textlessNote);
       return;
     }
 
     const { addedCount, firstHitPage } = mergeUniqueBoxes(hits);
     if (addedCount > 0) {
       setSearchStatusMsg(
-        `Added ${addedCount} ${addedCount === 1 ? 'match' : 'matches'} for "${query}".${textlessNote}`
+        t(addedCount === 1 ? 'Added {n} match for "{query}".' : 'Added {n} matches for "{query}".', {
+          n: addedCount,
+          query,
+        }) + textlessNote
       );
       if (firstHitPage && firstHitPage !== currentPage) {
         setCurrentPage(firstHitPage);
       }
     } else {
       setSearchStatusMsg(
-        `Found ${hits.length} ${hits.length === 1 ? 'match' : 'matches'} (already queued).${textlessNote}`
+        t(hits.length === 1 ? 'Found {n} match (already queued).' : 'Found {n} matches (already queued).', {
+          n: hits.length,
+        }) + textlessNote
       );
     }
   };
@@ -355,26 +361,42 @@ export const RedactTab: React.FC<RedactTabProps> = ({ onStepChange }) => {
     const found = await findBoxes((pages) => detectSmartPatternsInDocumentLines(pages, kind));
     if (!found) return;
     const { hits, textlessNote } = found;
-    const labelMap: Record<RedactPatternKind, string> = {
-      email: 'email',
-      phone: 'phone number',
-      'id-card': 'ID / card number',
+    const wording: Record<RedactPatternKind, { none: Phrase; one: Phrase; many: Phrase; listed: Phrase }> = {
+      email: {
+        none: 'No emails detected.',
+        one: 'Detected {n} email — review below.',
+        many: 'Detected {n} emails — review below.',
+        listed: 'All detected emails are already listed.',
+      },
+      phone: {
+        none: 'No phone numbers detected.',
+        one: 'Detected {n} phone number — review below.',
+        many: 'Detected {n} phone numbers — review below.',
+        listed: 'All detected phone numbers are already listed.',
+      },
+      'id-card': {
+        none: 'No ID / card numbers detected.',
+        one: 'Detected {n} ID / card number — review below.',
+        many: 'Detected {n} ID / card numbers — review below.',
+        listed: 'All detected ID / card numbers are already listed.',
+      },
     };
+    const { none, one, many, listed } = wording[kind];
     if (hits.length === 0) {
-      setDetectStatusMsg(`No ${labelMap[kind]}s detected.${textlessNote}`);
+      setDetectStatusMsg(t(none) + textlessNote);
       return;
     }
 
     const { addedCount, firstHitPage } = mergeUniqueBoxes(hits);
     if (addedCount > 0) {
       setDetectStatusMsg(
-        `Detected ${addedCount} ${labelMap[kind]}${addedCount === 1 ? '' : 's'} — review below.${textlessNote}`
+        t(addedCount === 1 ? one : many, { n: addedCount }) + textlessNote
       );
       if (firstHitPage && firstHitPage !== currentPage) {
         setCurrentPage(firstHitPage);
       }
     } else {
-      setDetectStatusMsg(`All detected ${labelMap[kind]}s are already listed.${textlessNote}`);
+      setDetectStatusMsg(t(listed) + textlessNote);
     }
   };
 
@@ -441,7 +463,7 @@ export const RedactTab: React.FC<RedactTabProps> = ({ onStepChange }) => {
         pageNumber: currentPage,
         ...clamped,
         source: 'draw',
-        label: 'Drawn redaction box',
+        label: t('Drawn redaction box'),
         enabled: true,
       };
       setBoxes((prev) => [...prev, next]);
@@ -524,13 +546,13 @@ export const RedactTab: React.FC<RedactTabProps> = ({ onStepChange }) => {
     if (!sourceFile) return;
     const enabledCount = boxes.filter((b) => b.enabled).length;
     if (enabledCount === 0) {
-      setError('Draw, search, or auto-detect at least one active redaction box first.');
+      setError(t('Draw, search, or auto-detect at least one active redaction box first.'));
       return;
     }
 
     setProcessing(true);
     setProgress(5);
-    setStatusMsg('Preparing permanent pixel redaction...');
+    setStatusMsg(t('Preparing permanent pixel redaction...'));
     setError(null);
     setResult(null);
 
@@ -546,7 +568,7 @@ export const RedactTab: React.FC<RedactTabProps> = ({ onStepChange }) => {
       );
       setResult(output);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to apply permanent redaction.');
+      setError(err instanceof Error ? err.message : t('Failed to apply permanent redaction.'));
     } finally {
       setProcessing(false);
     }
@@ -558,9 +580,9 @@ export const RedactTab: React.FC<RedactTabProps> = ({ onStepChange }) => {
         <DropZone
           accept=".pdf,application/pdf"
           multiple={false}
-          title="Drop your PDF file to permanently redact"
-          subtitle="Draw black boxes, search phrases, or auto-detect emails, phones, and IDs locally in RAM"
-          sampleLabel="Try with Sample PDF"
+          title={t('Drop your PDF file to permanently redact')}
+          subtitle={t('Draw black boxes, search phrases, or auto-detect emails, phones, and IDs locally in RAM')}
+          sampleLabel={t('Try with Sample PDF')}
           onUseSample={async () => handleFileSelected([await createSampleRedactPdf()])}
           onFilesSelected={handleFileSelected}
         />
@@ -580,9 +602,9 @@ export const RedactTab: React.FC<RedactTabProps> = ({ onStepChange }) => {
     return (
       <ProtectPreviewCard
         result={result}
-        readyTitle="Redacted PDF Ready"
-        downloadLabel="Download Redacted PDF"
-        clearLabel="Clear / Redact Another File"
+        readyTitle={t('Redacted PDF Ready')}
+        downloadLabel={t('Download Redacted PDF')}
+        clearLabel={t('Clear / Redact Another File')}
         testId="protect-redact-result"
         onAdjustSettings={() => setResult(null)}
         onReset={handleResetAll}
@@ -605,8 +627,12 @@ export const RedactTab: React.FC<RedactTabProps> = ({ onStepChange }) => {
             </div>
             <div className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
               {formatFileSize(sourceFile.size)} ·{' '}
-              {currentPageBoxes.filter((b) => b.enabled).length} redaction
-              {currentPageBoxes.filter((b) => b.enabled).length === 1 ? '' : 's'} on this page
+              {t(
+                currentPageBoxes.filter((b) => b.enabled).length === 1
+                  ? '{n} redaction on this page'
+                  : '{n} redactions on this page',
+                { n: currentPageBoxes.filter((b) => b.enabled).length }
+              )}
             </div>
           </div>
 
@@ -615,7 +641,7 @@ export const RedactTab: React.FC<RedactTabProps> = ({ onStepChange }) => {
             <div className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5 dark:border-slate-700 dark:bg-slate-800">
               <button
                 type="button"
-                aria-label="Zoom out"
+                aria-label={t('Zoom out')}
                 onClick={() => setZoomScale((z) => Math.max(0.75, Math.round((z - 0.25) * 100) / 100))}
                 disabled={zoomScale <= 0.75}
                 className="rounded-md p-1.5 text-slate-600 hover:bg-white disabled:opacity-40 dark:text-slate-300 dark:hover:bg-slate-700"
@@ -624,15 +650,15 @@ export const RedactTab: React.FC<RedactTabProps> = ({ onStepChange }) => {
               </button>
               <button
                 type="button"
-                aria-label="Reset zoom to fit width"
+                aria-label={t('Reset zoom to fit width')}
                 onClick={() => setZoomScale(1)}
                 className="px-2 text-[11px] font-semibold text-slate-700 hover:text-rose-600 dark:text-slate-200 tabular-nums"
               >
-                {zoomScale === 1 ? 'Fit' : `${Math.round(zoomScale * 100)}%`}
+                {zoomScale === 1 ? t('Fit') : `${Math.round(zoomScale * 100)}%`}
               </button>
               <button
                 type="button"
-                aria-label="Zoom in"
+                aria-label={t('Zoom in')}
                 onClick={() => setZoomScale((z) => Math.min(2, Math.round((z + 0.25) * 100) / 100))}
                 disabled={zoomScale >= 2}
                 className="rounded-md p-1.5 text-slate-600 hover:bg-white disabled:opacity-40 dark:text-slate-300 dark:hover:bg-slate-700"
@@ -649,10 +675,10 @@ export const RedactTab: React.FC<RedactTabProps> = ({ onStepChange }) => {
               className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-45 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
             >
               <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
-              Prev
+              {t('Prev')}
             </button>
             <span className="px-1 text-xs font-semibold text-slate-600 dark:text-slate-300 tabular-nums">
-              {pageLoading || totalPages === 0 ? 'Loading...' : `Page ${currentPage} of ${totalPages}`}
+              {pageLoading || totalPages === 0 ? t('Loading...') : t('Page {page} of {total}', { page: currentPage, total: totalPages })}
             </span>
             <button
               type="button"
@@ -660,7 +686,7 @@ export const RedactTab: React.FC<RedactTabProps> = ({ onStepChange }) => {
               disabled={pageLoading || currentPage >= totalPages}
               className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-45 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
             >
-              Next
+              {t('Next')}
               <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
             <button
@@ -669,7 +695,7 @@ export const RedactTab: React.FC<RedactTabProps> = ({ onStepChange }) => {
               disabled={processing}
               className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
             >
-              Change PDF
+              {t('Change PDF')}
             </button>
           </div>
         </div>
@@ -688,7 +714,7 @@ export const RedactTab: React.FC<RedactTabProps> = ({ onStepChange }) => {
               }`}
             >
               <Square className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
-              Draw Redact Box
+              {t('Draw Redact Box')}
             </button>
             <button
               type="button"
@@ -701,14 +727,14 @@ export const RedactTab: React.FC<RedactTabProps> = ({ onStepChange }) => {
               }`}
             >
               <MousePointer2 className="h-3.5 w-3.5" aria-hidden="true" />
-              Select / Edit Boxes
+              {t('Select / Edit Boxes')}
             </button>
           </div>
 
           <span className="text-[11px] text-slate-500 dark:text-slate-400">
             {drawMode
-              ? 'Click and drag on page to draw black redaction rectangles'
-              : 'Click any redaction box to move, resize, or delete it'}
+              ? t('Click and drag on page to draw black redaction rectangles')
+              : t('Click any redaction box to move, resize, or delete it')}
           </span>
         </div>
 
@@ -718,7 +744,7 @@ export const RedactTab: React.FC<RedactTabProps> = ({ onStepChange }) => {
             <div className="absolute inset-0 z-20 flex items-center justify-center bg-white/60 dark:bg-slate-950/60">
               <span className="inline-flex items-center gap-1.5 rounded-md bg-white px-3 py-1.5 text-xs font-medium text-slate-600 shadow-xs dark:bg-slate-800 dark:text-slate-300">
                 <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                Rendering Page {currentPage}...
+                {t('Rendering Page {page}...', { page: currentPage })}
               </span>
             </div>
           )}
@@ -788,7 +814,7 @@ export const RedactTab: React.FC<RedactTabProps> = ({ onStepChange }) => {
                 >
                   <button
                     type="button"
-                    aria-label={`Delete redaction ${box.label}`}
+                    aria-label={t('Delete redaction {name}', { name: box.label })}
                     onPointerDown={(e) => e.stopPropagation()}
                     onClick={(e) => {
                       e.stopPropagation();
@@ -801,7 +827,7 @@ export const RedactTab: React.FC<RedactTabProps> = ({ onStepChange }) => {
 
                   <button
                     type="button"
-                    aria-label={`Resize redaction ${box.label}`}
+                    aria-label={t('Resize redaction {name}', { name: box.label })}
                     onPointerDown={(e) => handleBoxPointerDown(e, box, 'resize')}
                     onPointerMove={handleBoxPointerMove}
                     onPointerUp={handleBoxPointerUp}
@@ -820,19 +846,19 @@ export const RedactTab: React.FC<RedactTabProps> = ({ onStepChange }) => {
         {/* Search Text */}
         <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-[#131A26]">
           <h2 className="text-sm font-bold text-slate-900 dark:text-white">
-            Search &amp; Redact Text
+            {t('Search & Redact Text')}
           </h2>
           <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-            Find any word or phrase across all pages in 1 click.
+            {t('Find any word or phrase across all pages in 1 click.')}
           </p>
 
           <form onSubmit={(e) => void handleSearchAndAdd(e)} className="mt-3 flex gap-2">
             <input
               type="text"
-              aria-label="Search text to redact"
+              aria-label={t('Search text to redact')}
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="e.g. CONFIDENTIAL or name"
+              placeholder={t('e.g. CONFIDENTIAL or name')}
               className="h-9 min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-900 focus:border-rose-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
             />
             <button
@@ -841,7 +867,7 @@ export const RedactTab: React.FC<RedactTabProps> = ({ onStepChange }) => {
               className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-slate-900 px-3 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50 dark:bg-white dark:text-slate-900 dark:hover:bg-slate-200 shrink-0"
             >
               <Search className="h-3.5 w-3.5" aria-hidden="true" />
-              Find &amp; Mark
+              {t('Find & Mark')}
             </button>
           </form>
 
@@ -859,14 +885,14 @@ export const RedactTab: React.FC<RedactTabProps> = ({ onStepChange }) => {
         <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-[#131A26]">
           <div className="flex items-center justify-between gap-2">
             <h2 className="text-sm font-bold text-slate-900 dark:text-white">
-              Quick Smart Detect
+              {t('Quick Smart Detect')}
             </h2>
             <span className="text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
-              Offline Regex
+              {t('Offline Regex')}
             </span>
           </div>
           <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-            Auto-detect sensitive patterns to review before flattening.
+            {t('Auto-detect sensitive patterns to review before flattening.')}
           </p>
 
           <div className="mt-3 grid grid-cols-3 gap-2">
@@ -877,7 +903,7 @@ export const RedactTab: React.FC<RedactTabProps> = ({ onStepChange }) => {
               className="flex flex-col items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-2.5 text-[11px] font-semibold text-slate-700 hover:border-rose-300 hover:bg-rose-50/60 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-rose-700"
             >
               <Mail className="h-4 w-4 text-rose-600 dark:text-rose-400" aria-hidden="true" />
-              Emails
+              {t('Emails')}
             </button>
             <button
               type="button"
@@ -886,7 +912,7 @@ export const RedactTab: React.FC<RedactTabProps> = ({ onStepChange }) => {
               className="flex flex-col items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-2.5 text-[11px] font-semibold text-slate-700 hover:border-rose-300 hover:bg-rose-50/60 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-rose-700"
             >
               <Phone className="h-4 w-4 text-rose-600 dark:text-rose-400" aria-hidden="true" />
-              Phones
+              {t('Phones')}
             </button>
             <button
               type="button"
@@ -895,7 +921,7 @@ export const RedactTab: React.FC<RedactTabProps> = ({ onStepChange }) => {
               className="flex flex-col items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-2.5 text-[11px] font-semibold text-slate-700 hover:border-rose-300 hover:bg-rose-50/60 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-rose-700"
             >
               <CreditCard className="h-4 w-4 text-rose-600 dark:text-rose-400" aria-hidden="true" />
-              IDs / Cards
+              {t('IDs / Cards')}
             </button>
           </div>
 
@@ -913,7 +939,7 @@ export const RedactTab: React.FC<RedactTabProps> = ({ onStepChange }) => {
         <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-[#131A26]">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-bold text-slate-800 dark:text-slate-200 tabular-nums">
-              Queued Redactions ({enabledCount} active)
+              {t('Queued Redactions ({n} active)', { n: enabledCount })}
             </span>
             {boxes.length > 0 && (
               <button
@@ -927,14 +953,14 @@ export const RedactTab: React.FC<RedactTabProps> = ({ onStepChange }) => {
                 className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 hover:text-rose-600 dark:text-slate-400 dark:hover:text-rose-400"
               >
                 <Eraser className="h-3 w-3" aria-hidden="true" />
-                Clear All
+                {t('Clear All')}
               </button>
             )}
           </div>
 
           {boxes.length === 0 ? (
             <p className="mt-2 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-              Draw a black box directly on the page or use Search / Smart Detect above. Uncheck any false positive before applying.
+              {t('Draw a black box directly on the page or use Search / Smart Detect above. Uncheck any false positive before applying.')}
             </p>
           ) : (
             <ul
@@ -954,7 +980,7 @@ export const RedactTab: React.FC<RedactTabProps> = ({ onStepChange }) => {
                     <input
                       type="checkbox"
                       checked={box.enabled}
-                      aria-label={`Include redaction ${box.label}`}
+                      aria-label={t('Include redaction {name}', { name: box.label })}
                       onChange={() => handleToggleBoxEnabled(box.id)}
                       className="h-3.5 w-3.5 rounded accent-rose-600"
                     />
@@ -968,14 +994,14 @@ export const RedactTab: React.FC<RedactTabProps> = ({ onStepChange }) => {
                     className="min-w-0 flex-1 truncate text-left font-medium text-slate-700 dark:text-slate-200"
                   >
                     <span className="font-mono text-[11px] text-slate-400">
-                      P{box.pageNumber}
+                      {t('P{page}', { page: box.pageNumber })}
                     </span>{' '}
                     {box.label}
                   </button>
                   <button
                     type="button"
                     onClick={() => handleDeleteBox(box.id)}
-                    aria-label={`Remove redaction ${box.label}`}
+                    aria-label={t('Remove redaction {name}', { name: box.label })}
                     className="rounded p-1 text-slate-400 hover:bg-rose-100 hover:text-rose-600 dark:hover:bg-rose-950/60 dark:hover:text-rose-400"
                   >
                     <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
@@ -1018,11 +1044,11 @@ export const RedactTab: React.FC<RedactTabProps> = ({ onStepChange }) => {
             className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-lg bg-rose-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-rose-700 disabled:opacity-50 transition-colors shadow-xs"
           >
             <ShieldAlert className="h-4 w-4" aria-hidden="true" />
-            Apply Redaction
+            {t('Apply Redaction')}
           </button>
 
           <p className="mt-2 text-[11px] leading-snug text-slate-500 dark:text-slate-400">
-            Redacted pages are burned into 2.0× pixel images with #000000 boxes—no selectable text or Ctrl+F data remains underneath. Untouched pages stay crisp vectors.
+            {t('Redacted pages are burned into 2.0× pixel images with #000000 boxes—no selectable text or Ctrl+F data remains underneath. Untouched pages stay crisp vectors.')}
           </p>
         </div>
       </div>

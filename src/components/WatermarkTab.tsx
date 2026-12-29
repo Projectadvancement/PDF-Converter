@@ -10,6 +10,7 @@ import {
 import { createSamplePdf } from '../utils/sampleGenerator';
 import { DropZone } from './DropZone';
 import { ProtectPreviewCard } from './ProtectPreviewCard';
+import { t } from '../utils/i18n';
 
 interface WatermarkTabProps {
   onStepChange: (step: 1 | 2 | 3) => void;
@@ -50,7 +51,7 @@ export const WatermarkTab: React.FC<WatermarkTabProps> = ({ onStepChange }) => {
     const file = picked[0];
     if (!file) return;
     if (!file.name.toLowerCase().endsWith('.pdf') && file.type !== 'application/pdf') {
-      setError('Please choose a valid PDF (.pdf) file.');
+      setError(t('Please choose a valid PDF (.pdf) file.'));
       return;
     }
     setResult(null);
@@ -61,13 +62,13 @@ export const WatermarkTab: React.FC<WatermarkTabProps> = ({ onStepChange }) => {
   const handleApply = async () => {
     if (!sourceFile) return;
     if (!text.trim()) {
-      setError('Enter watermark text before applying.');
+      setError(t('Enter watermark text before applying.'));
       return;
     }
 
     setProcessing(true);
     setProgress(8);
-    setStatusMsg('Preparing watermark...');
+    setStatusMsg(t('Preparing watermark...'));
     setError(null);
     setResult(null);
 
@@ -89,7 +90,7 @@ export const WatermarkTab: React.FC<WatermarkTabProps> = ({ onStepChange }) => {
       );
       setResult(output);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to apply watermark to PDF.');
+      setError(err instanceof Error ? err.message : t('Failed to apply watermark to PDF.'));
     } finally {
       setProcessing(false);
     }
@@ -101,9 +102,9 @@ export const WatermarkTab: React.FC<WatermarkTabProps> = ({ onStepChange }) => {
         <DropZone
           accept=".pdf,application/pdf"
           multiple={false}
-          title="Drop your PDF file to add a watermark"
-          subtitle="Stamp diagonal or tiled text watermarks cleanly across your document in RAM"
-          sampleLabel="Try with Sample PDF"
+          title={t('Drop your PDF file to add a watermark')}
+          subtitle={t('Stamp diagonal or tiled text watermarks cleanly across your document in RAM')}
+          sampleLabel={t('Try with Sample PDF')}
           onUseSample={async () => handleFileSelected([await createSamplePdf('Confidential Brief', 3)])}
           onFilesSelected={handleFileSelected}
         />
@@ -123,8 +124,8 @@ export const WatermarkTab: React.FC<WatermarkTabProps> = ({ onStepChange }) => {
     return (
       <ProtectPreviewCard
         result={result}
-        readyTitle="Watermarked PDF Ready"
-        downloadLabel="Download Watermarked PDF"
+        readyTitle={t('Watermarked PDF Ready')}
+        downloadLabel={t('Download Watermarked PDF')}
         testId="protect-watermark-result"
         onAdjustSettings={() => setResult(null)}
         onReset={handleReset}
@@ -163,17 +164,17 @@ export const WatermarkTab: React.FC<WatermarkTabProps> = ({ onStepChange }) => {
               disabled={processing}
               className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800 shrink-0"
             >
-              Change
+              {t('Change')}
             </button>
           </div>
         </div>
 
         <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-[#131A26]">
           <div className="mb-3 flex items-center justify-between text-xs font-semibold text-slate-600 dark:text-slate-300">
-            <span>Style Preview</span>
+            <span>{t('Style Preview')}</span>
             {skipCoverPage && (
               <span className="text-[11px] font-medium text-amber-600 dark:text-amber-400">
-                Cover (P1) skipped
+                {t('Cover (P1) skipped')}
               </span>
             )}
           </div>
@@ -239,10 +240,10 @@ export const WatermarkTab: React.FC<WatermarkTabProps> = ({ onStepChange }) => {
       {/* Right: Watermark Configuration Controls */}
       <div className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 dark:border-slate-800 dark:bg-[#131A26]">
         <h2 className="text-base font-bold text-slate-900 dark:text-white">
-          Watermark Settings
+          {t('Watermark Settings')}
         </h2>
         <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-          Text is stamped natively across pages and automatically adapts to rotated PDFs.
+          {t('Text is stamped natively across pages and automatically adapts to rotated PDFs.')}
         </p>
 
         <div className="mt-5 space-y-5">
@@ -252,14 +253,14 @@ export const WatermarkTab: React.FC<WatermarkTabProps> = ({ onStepChange }) => {
               htmlFor="watermark-text-input"
               className="block text-xs font-semibold text-slate-700 dark:text-slate-200"
             >
-              Watermark Text
+              {t('Watermark Text')}
             </label>
             <input
               id="watermark-text-input"
               type="text"
               value={text}
               onChange={(e) => setText(e.target.value)}
-              placeholder="e.g. CONFIDENTIAL or DRAFT"
+              placeholder={t('e.g. CONFIDENTIAL or DRAFT')}
               className="mt-1.5 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm font-medium text-slate-900 focus:border-rose-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
             />
             <div className="mt-2 flex flex-wrap gap-1.5">
@@ -283,7 +284,7 @@ export const WatermarkTab: React.FC<WatermarkTabProps> = ({ onStepChange }) => {
           {/* Style */}
           <div>
             <span className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
-              Watermark Style
+              {t('Watermark Style')}
             </span>
             <div className="mt-1.5 grid grid-cols-1 gap-3 sm:grid-cols-2">
               <button
@@ -301,10 +302,10 @@ export const WatermarkTab: React.FC<WatermarkTabProps> = ({ onStepChange }) => {
                 </div>
                 <div>
                   <div className="text-xs font-bold text-slate-900 dark:text-white">
-                    Diagonal Center 45°
+                    {t('Diagonal Center 45°')}
                   </div>
                   <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                    Single bold stamp across page center
+                    {t('Single bold stamp across page center')}
                   </div>
                 </div>
               </button>
@@ -324,10 +325,10 @@ export const WatermarkTab: React.FC<WatermarkTabProps> = ({ onStepChange }) => {
                 </div>
                 <div>
                   <div className="text-xs font-bold text-slate-900 dark:text-white">
-                    Tiled Grid
+                    {t('Tiled Grid')}
                   </div>
                   <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                    Repeating pattern across the full page
+                    {t('Repeating pattern across the full page')}
                   </div>
                 </div>
               </button>
@@ -338,7 +339,7 @@ export const WatermarkTab: React.FC<WatermarkTabProps> = ({ onStepChange }) => {
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
               <div className="flex items-center justify-between text-xs font-semibold text-slate-700 dark:text-slate-200">
-                <label htmlFor="watermark-opacity-slider">Opacity</label>
+                <label htmlFor="watermark-opacity-slider">{t('Opacity')}</label>
                 <span className="font-mono tabular-nums text-rose-600 dark:text-rose-400">
                   {opacityPct}%
                 </span>
@@ -361,7 +362,7 @@ export const WatermarkTab: React.FC<WatermarkTabProps> = ({ onStepChange }) => {
 
             <div>
               <div className="flex items-center justify-between text-xs font-semibold text-slate-700 dark:text-slate-200">
-                <label htmlFor="watermark-fontsize-slider">Font Size</label>
+                <label htmlFor="watermark-fontsize-slider">{t('Font Size')}</label>
                 <span className="font-mono tabular-nums text-rose-600 dark:text-rose-400">
                   {fontSize} pt
                 </span>
@@ -386,7 +387,7 @@ export const WatermarkTab: React.FC<WatermarkTabProps> = ({ onStepChange }) => {
           {/* Color */}
           <div>
             <span className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
-              Color
+              {t('Color')}
             </span>
             <div className="mt-1.5 flex flex-wrap gap-2">
               {WATERMARK_COLOR_CHOICES.map((c) => {
@@ -419,10 +420,10 @@ export const WatermarkTab: React.FC<WatermarkTabProps> = ({ onStepChange }) => {
           <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 dark:border-slate-700 dark:bg-slate-900">
             <div>
               <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">
-                Skip Cover Page (Page 1)
+                {t('Skip Cover Page (Page 1)')}
               </div>
               <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                Keep Page 1 clean and watermark pages 2 onward
+                {t('Keep Page 1 clean and watermark pages 2 onward')}
               </div>
             </div>
             <input
@@ -470,7 +471,7 @@ export const WatermarkTab: React.FC<WatermarkTabProps> = ({ onStepChange }) => {
             ) : (
               <ShieldCheck className="h-4 w-4" aria-hidden="true" />
             )}
-            Apply Watermark
+            {t('Apply Watermark')}
           </button>
         </div>
       </div>

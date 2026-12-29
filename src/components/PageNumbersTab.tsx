@@ -13,6 +13,7 @@ import {
 import { createSamplePdf } from '../utils/sampleGenerator';
 import { DropZone } from './DropZone';
 import { ProtectPreviewCard } from './ProtectPreviewCard';
+import { t } from '../utils/i18n';
 
 interface PageNumbersTabProps {
   onStepChange: (step: 1 | 2 | 3) => void;
@@ -57,7 +58,7 @@ export const PageNumbersTab: React.FC<PageNumbersTabProps> = ({ onStepChange }) 
     const file = picked[0];
     if (!file) return;
     if (!file.name.toLowerCase().endsWith('.pdf') && file.type !== 'application/pdf') {
-      setError('Please choose a valid PDF (.pdf) file.');
+      setError(t('Please choose a valid PDF (.pdf) file.'));
       return;
     }
     setResult(null);
@@ -70,7 +71,7 @@ export const PageNumbersTab: React.FC<PageNumbersTabProps> = ({ onStepChange }) 
 
     setProcessing(true);
     setProgress(8);
-    setStatusMsg('Preparing page numbers...');
+    setStatusMsg(t('Preparing page numbers...'));
     setError(null);
     setResult(null);
 
@@ -91,7 +92,7 @@ export const PageNumbersTab: React.FC<PageNumbersTabProps> = ({ onStepChange }) 
       );
       setResult(output);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to stamp page numbers on PDF.');
+      setError(err instanceof Error ? err.message : t('Failed to stamp page numbers on PDF.'));
     } finally {
       setProcessing(false);
     }
@@ -103,9 +104,9 @@ export const PageNumbersTab: React.FC<PageNumbersTabProps> = ({ onStepChange }) 
         <DropZone
           accept=".pdf,application/pdf"
           multiple={false}
-          title="Drop your PDF file to add page numbers"
-          subtitle="Stamp clean page numbers in any corner or margin cleanly in RAM"
-          sampleLabel="Try with Sample PDF"
+          title={t('Drop your PDF file to add page numbers')}
+          subtitle={t('Stamp clean page numbers in any corner or margin cleanly in RAM')}
+          sampleLabel={t('Try with Sample PDF')}
           onUseSample={async () => handleFileSelected([await createSamplePdf('Annual Report', 4)])}
           onFilesSelected={handleFileSelected}
         />
@@ -125,8 +126,8 @@ export const PageNumbersTab: React.FC<PageNumbersTabProps> = ({ onStepChange }) 
     return (
       <ProtectPreviewCard
         result={result}
-        readyTitle="Page Numbers Added"
-        downloadLabel="Download Numbered PDF"
+        readyTitle={t('Page Numbers Added')}
+        downloadLabel={t('Download Numbered PDF')}
         testId="protect-pagenums-result"
         onAdjustSettings={() => setResult(null)}
         onReset={handleReset}
@@ -174,17 +175,17 @@ export const PageNumbersTab: React.FC<PageNumbersTabProps> = ({ onStepChange }) 
               disabled={processing}
               className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800 shrink-0"
             >
-              Change
+              {t('Change')}
             </button>
           </div>
         </div>
 
         <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-[#131A26]">
           <div className="mb-3 flex items-center justify-between text-xs font-semibold text-slate-600 dark:text-slate-300">
-            <span>Margin Preview</span>
+            <span>{t('Margin Preview')}</span>
             {skipCoverPage && (
               <span className="text-[11px] font-medium text-amber-600 dark:text-amber-400">
-                Page 1 skipped
+                {t('Page 1 skipped')}
               </span>
             )}
           </div>
@@ -218,17 +219,17 @@ export const PageNumbersTab: React.FC<PageNumbersTabProps> = ({ onStepChange }) 
       {/* Right: Page Numbers Configuration Controls */}
       <div className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 dark:border-slate-800 dark:bg-[#131A26]">
         <h2 className="text-base font-bold text-slate-900 dark:text-white">
-          Page Number Settings
+          {t('Page Number Settings')}
         </h2>
         <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-          Numbers are stamped cleanly within safe page margins and adapt automatically to page rotation.
+          {t('Numbers are stamped cleanly within safe page margins and adapt automatically to page rotation.')}
         </p>
 
         <div className="mt-5 space-y-5">
           {/* 6-Position Selector */}
           <div>
             <span className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
-              Position
+              {t('Position')}
             </span>
             <div className="mt-1.5 grid grid-cols-3 gap-2">
               {PAGE_NUMBER_POSITIONS.map((pos) => {
@@ -255,7 +256,7 @@ export const PageNumbersTab: React.FC<PageNumbersTabProps> = ({ onStepChange }) 
           {/* Number Format */}
           <div>
             <span className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
-              Format
+              {t('Format')}
             </span>
             <div className="mt-1.5 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
               {FORMAT_OPTIONS.map((opt) => {
@@ -276,7 +277,7 @@ export const PageNumbersTab: React.FC<PageNumbersTabProps> = ({ onStepChange }) 
                       {opt.label}
                     </div>
                     <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                      e.g. {opt.example}
+                      {t('e.g. {example}', { example: opt.example })}
                     </div>
                   </button>
                 );
@@ -288,7 +289,7 @@ export const PageNumbersTab: React.FC<PageNumbersTabProps> = ({ onStepChange }) 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
               <div className="flex items-center justify-between text-xs font-semibold text-slate-700 dark:text-slate-200">
-                <label htmlFor="pagenum-fontsize-slider">Font Size</label>
+                <label htmlFor="pagenum-fontsize-slider">{t('Font Size')}</label>
                 <span className="font-mono tabular-nums text-rose-600 dark:text-rose-400">
                   {fontSize} pt
                 </span>
@@ -311,7 +312,7 @@ export const PageNumbersTab: React.FC<PageNumbersTabProps> = ({ onStepChange }) 
 
             <div>
               <span className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
-                Color
+                {t('Color')}
               </span>
               <div className="mt-1.5 flex gap-2">
                 {PAGE_NUMBER_COLOR_CHOICES.map((c) => {
@@ -345,10 +346,10 @@ export const PageNumbersTab: React.FC<PageNumbersTabProps> = ({ onStepChange }) 
           <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 dark:border-slate-700 dark:bg-slate-900">
             <div>
               <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">
-                Skip Page 1 (Cover)
+                {t('Skip Page 1 (Cover)')}
               </div>
               <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                Leave the cover page unnumbered and start stamping on Page 2
+                {t('Leave the cover page unnumbered and start stamping on Page 2')}
               </div>
             </div>
             <input
@@ -396,7 +397,7 @@ export const PageNumbersTab: React.FC<PageNumbersTabProps> = ({ onStepChange }) 
             ) : (
               <ShieldCheck className="h-4 w-4" aria-hidden="true" />
             )}
-            Add Page Numbers
+            {t('Add Page Numbers')}
           </button>
         </div>
       </div>

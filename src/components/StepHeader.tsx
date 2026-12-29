@@ -1,5 +1,6 @@
 import React from 'react';
 import { ArrowLeft } from 'lucide-react';
+import { t } from '../utils/i18n';
 
 interface StepHeaderProps {
   title: string;
@@ -17,9 +18,9 @@ export const StepHeader: React.FC<StepHeaderProps> = ({
   onBack,
 }) => {
   const steps = [
-    { num: 1, label: 'Drop or Choose File' },
+    { num: 1, label: t('Drop or Choose File') },
     { num: 2, label: step2Label },
-    { num: 3, label: 'Download Result' },
+    { num: 3, label: t('Download Result') },
   ];
 
   return (
@@ -30,7 +31,7 @@ export const StepHeader: React.FC<StepHeaderProps> = ({
         className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white transition-colors"
       >
         <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-        All Tools
+        {t('All Tools')}
       </button>
 
       <div className="mt-3 flex flex-col gap-4 md:flex-row md:items-end md:justify-between">

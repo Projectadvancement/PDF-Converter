@@ -1,5 +1,6 @@
 import React, { useId, useState } from 'react';
 import { FileUp, Sparkles } from 'lucide-react';
+import { t } from '../utils/i18n';
 
 interface DropZoneProps {
   accept: string;
@@ -72,7 +73,7 @@ export const DropZone: React.FC<DropZoneProps> = ({
           }`}
         >
           <FileUp className="h-4 w-4" aria-hidden="true" />
-          {multiple ? 'Select Files' : 'Select File'}
+          {multiple ? t('Select Files') : t('Select File')}
         </label>
         <input
           id={inputId}
@@ -98,7 +99,7 @@ export const DropZone: React.FC<DropZoneProps> = ({
       </div>
 
       <p className="mt-4 text-xs text-slate-400 dark:text-slate-500">
-        100% local processing — your files never leave your computer
+        {t('100% local processing — your files never leave your computer')}
       </p>
     </div>
   );

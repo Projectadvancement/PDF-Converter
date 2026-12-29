@@ -11,6 +11,7 @@ import { createSamplePdf } from '../utils/sampleGenerator';
 import { DropZone } from './DropZone';
 import { ResultCard } from './ResultCard';
 import { StepHeader } from './StepHeader';
+import { t } from '../utils/i18n';
 
 interface SplitToolProps {
   onBack: () => void;
@@ -39,7 +40,7 @@ export const SplitTool: React.FC<SplitToolProps> = ({ onBack }) => {
     const picked = files[0];
     if (!picked) return;
     if (picked.type !== 'application/pdf' && !picked.name.toLowerCase().endsWith('.pdf')) {
-      setError('Please choose a valid PDF (.pdf) file.');
+      setError(t('Please choose a valid PDF (.pdf) file.'));
       return;
     }
 
@@ -70,7 +71,7 @@ export const SplitTool: React.FC<SplitToolProps> = ({ onBack }) => {
       });
     } catch (err) {
       if (loadId !== loadIdRef.current) return;
-      setError(err instanceof Error ? err.message : 'Failed to read PDF pages.');
+      setError(err instanceof Error ? err.message : t('Failed to read PDF pages.'));
     } finally {
       if (loadId === loadIdRef.current) setLoadingThumbs(false);
     }
@@ -120,7 +121,7 @@ export const SplitTool: React.FC<SplitToolProps> = ({ onBack }) => {
     if (!pages) return;
     setProcessing(true);
     setProgress(10);
-    setStatusMsg('Preparing pages...');
+    setStatusMsg(t('Preparing pages...'));
     setError(null);
     setResult(null);
 
@@ -139,7 +140,7 @@ export const SplitTool: React.FC<SplitToolProps> = ({ onBack }) => {
       );
       setResult(out);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to split PDF.');
+      setError(err instanceof Error ? err.message : t('Failed to split PDF.'));
     } finally {
       setProcessing(false);
     }
@@ -166,10 +167,10 @@ export const SplitTool: React.FC<SplitToolProps> = ({ onBack }) => {
   return (
     <section className="mx-auto max-w-5xl px-4 py-8 sm:px-6">
       <StepHeader
-        title="Split, Rotate & Delete PDF Pages"
-        description="Click page thumbnails to keep or exclude them, rotate pages, or enter ranges like 1-3, 5."
+        title={t('Split, Rotate & Delete PDF Pages')}
+        description={t('Click page thumbnails to keep or exclude them, rotate pages, or enter ranges like 1-3, 5.')}
         currentStep={currentStep}
-        step2Label="Select & Rotate Pages"
+        step2Label={t('Select & Rotate Pages')}
         onBack={onBack}
       />
 
@@ -177,10 +178,10 @@ export const SplitTool: React.FC<SplitToolProps> = ({ onBack }) => {
         {!file ? (
           <DropZone
             accept=".pdf,application/pdf"
-            title="Drop a PDF to split or organize pages"
-            subtitle="Visual page thumbnails let you extract ranges, delete unwanted pages, or rotate pages"
+            title={t('Drop a PDF to split or organize pages')}
+            subtitle={t('Visual page thumbnails let you extract ranges, delete unwanted pages, or rotate pages')}
             onFilesSelected={loadPdf}
-            sampleLabel="Try with 4-Page Sample PDF"
+            sampleLabel={t('Try with 4-Page Sample PDF')}
             onUseSample={handleLoadSample}
           />
         ) : (
@@ -197,7 +198,7 @@ export const SplitTool: React.FC<SplitToolProps> = ({ onBack }) => {
                   <span className="mx-1.5" aria-hidden="true">
                     ·
                   </span>
-                  {selectedPages.length} of {totalPages} pages selected
+                  {t('{n} of {total} pages selected', { n: selectedPages.length, total: totalPages })}
                 </div>
               </div>
 
@@ -207,7 +208,7 @@ export const SplitTool: React.FC<SplitToolProps> = ({ onBack }) => {
                     htmlFor="page-range-input"
                     className="block text-xs font-semibold text-slate-600 dark:text-slate-300"
                   >
-                    Page Range (e.g. 1-3, 5)
+                    {t('Page Range (e.g. 1-3, 5)')}
                   </label>
                   <div className="mt-1 flex items-center gap-2">
                     <input
@@ -235,7 +236,7 @@ export const SplitTool: React.FC<SplitToolProps> = ({ onBack }) => {
                       onClick={applyRange}
                       className="h-9 rounded-lg border border-slate-200 bg-slate-50 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                     >
-                      Apply Range
+                      {t('Apply Range')}
                     </button>
                   </div>
                 </div>
@@ -250,7 +251,7 @@ export const SplitTool: React.FC<SplitToolProps> = ({ onBack }) => {
                   }}
                   className="h-9 rounded-lg px-2.5 text-xs font-medium text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
                 >
-                  Select All
+                  {t('Select All')}
                 </button>
                 <button
                   type="button"
@@ -262,14 +263,14 @@ export const SplitTool: React.FC<SplitToolProps> = ({ onBack }) => {
                   }}
                   className="h-9 rounded-lg px-2.5 text-xs font-medium text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
                 >
-                  Deselect All
+                  {t('Deselect All')}
                 </button>
                 <button
                   type="button"
                   onClick={handleReset}
                   className="h-9 rounded-lg px-2.5 text-xs font-medium text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/40"
                 >
-                  Change File
+                  {t('Change File')}
                 </button>
               </div>
             </div>
@@ -282,7 +283,7 @@ export const SplitTool: React.FC<SplitToolProps> = ({ onBack }) => {
 
             {loadingThumbs && (
               <div className="mt-4 flex items-center justify-between rounded-lg bg-slate-50 px-4 py-2.5 text-xs text-slate-600 dark:bg-slate-900 dark:text-slate-300">
-                <span>Rendering page thumbnails locally...</span>
+                <span>{t('Rendering page thumbnails locally...')}</span>
                 <span className="font-mono tabular-nums">{thumbProgress}%</span>
               </div>
             )}
@@ -306,12 +307,17 @@ export const SplitTool: React.FC<SplitToolProps> = ({ onBack }) => {
                       type="button"
                       onClick={() => togglePage(thumb.pageNumber)}
                       aria-pressed={isSelected}
-                      aria-label={`Page ${thumb.pageNumber}: ${isSelected ? 'Included' : 'Excluded'}. Click to toggle.`}
+                      aria-label={t(
+                          isSelected
+                            ? 'Page {page}: Included. Click to toggle.'
+                            : 'Page {page}: Excluded. Click to toggle.',
+                          { page: thumb.pageNumber }
+                        )}
                       className="relative flex h-44 w-full items-center justify-center overflow-hidden rounded-lg bg-white p-2 dark:bg-slate-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
                     >
                       <img
                         src={thumb.dataUrl}
-                        alt={`Page ${thumb.pageNumber} preview`}
+                        alt={t('Page {page} preview', { page: thumb.pageNumber })}
                         style={{ transform: `rotate(${rotation}deg)` }}
                         className="max-h-full max-w-full object-contain shadow-xs transition-transform duration-150"
                       />
@@ -328,19 +334,19 @@ export const SplitTool: React.FC<SplitToolProps> = ({ onBack }) => {
 
                     <div className="mt-2 flex items-center justify-between px-1">
                       <span className="text-xs font-semibold tabular-nums text-slate-700 dark:text-slate-200">
-                        Page {thumb.pageNumber}
+                        {t('Page {page}', { page: thumb.pageNumber })}
                         {rotation > 0 ? ` (${rotation}°)` : ''}
                       </span>
 
                       <button
                         type="button"
                         onClick={() => rotatePage(thumb.pageNumber)}
-                        aria-label={`Rotate page ${thumb.pageNumber} 90 degrees`}
-                        title="Rotate 90° clockwise"
+                        aria-label={t('Rotate page {page} 90 degrees', { page: thumb.pageNumber })}
+                        title={t('Rotate 90° clockwise')}
                         className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-slate-600 hover:bg-slate-200/70 dark:text-slate-300 dark:hover:bg-slate-800"
                       >
                         <RotateCw className="h-3.5 w-3.5" aria-hidden="true" />
-                        Rotate
+                        {t('Rotate')}
                       </button>
                     </div>
                   </div>
@@ -363,7 +369,7 @@ export const SplitTool: React.FC<SplitToolProps> = ({ onBack }) => {
                       : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
                   }`}
                 >
-                  Save as 1 PDF
+                  {t('Save as 1 PDF')}
                 </button>
                 <button
                   type="button"
@@ -377,7 +383,7 @@ export const SplitTool: React.FC<SplitToolProps> = ({ onBack }) => {
                       : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
                   }`}
                 >
-                  Separate PDFs (ZIP)
+                  {t('Separate PDFs (ZIP)')}
                 </button>
               </div>
 
@@ -389,8 +395,8 @@ export const SplitTool: React.FC<SplitToolProps> = ({ onBack }) => {
               >
                 <Scissors className="h-4 w-4" aria-hidden="true" />
                 {outputMode === 'split-zip' && selectedPages.length > 1
-                  ? `Split ${selectedPages.length} Pages (ZIP)`
-                  : `Extract ${selectedPages.length} Selected ${selectedPages.length === 1 ? 'Page' : 'Pages'}`}
+                  ? t('Split {n} Pages (ZIP)', { n: selectedPages.length })
+                  : t(selectedPages.length === 1 ? 'Extract {n} Selected Page' : 'Extract {n} Selected Pages', { n: selectedPages.length })}
               </button>
             </div>
           </fieldset>

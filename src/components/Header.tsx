@@ -14,6 +14,8 @@ import {
   X,
 } from 'lucide-react';
 import type { PWAInstallState, PWAUpdateState } from '../hooks/usePWA';
+import { RichText } from './RichText';
+import { t } from '../utils/i18n';
 
 export type ActiveTool = 'home' | 'merge' | 'split' | 'compress' | 'convert' | 'protect';
 
@@ -29,12 +31,12 @@ interface HeaderProps {
 }
 
 const NAV_ITEMS: Array<{ id: ActiveTool; label: string }> = [
-  { id: 'home', label: 'All Tools' },
-  { id: 'merge', label: 'Merge' },
-  { id: 'split', label: 'Split' },
-  { id: 'compress', label: 'Compress' },
-  { id: 'convert', label: 'Convert' },
-  { id: 'protect', label: 'Protect' },
+  { id: 'home', label: t('All Tools') },
+  { id: 'merge', label: t('Merge') },
+  { id: 'split', label: t('Split') },
+  { id: 'compress', label: t('Compress') },
+  { id: 'convert', label: t('Convert') },
+  { id: 'protect', label: t('Protect') },
 ];
 
 export const Header: React.FC<HeaderProps> = ({
@@ -103,8 +105,8 @@ export const Header: React.FC<HeaderProps> = ({
     if (!navigator.share) return;
     try {
       await navigator.share({
-        title: 'PDF Converter — 100% Offline Document Tool',
-        text: 'Convert, merge, split, and compress PDFs independently and locally in your browser.',
+        title: t('PDF Converter — 100% Offline Document Tool'),
+        text: t('Convert, merge, split, and compress PDFs independently and locally in your browser.'),
         url: sharedAppUrl,
       });
     } catch {
@@ -154,29 +156,29 @@ export const Header: React.FC<HeaderProps> = ({
               }`}
               title={
                 offlineReady
-                  ? 'All app assets and PDF workers are cached for offline use'
-                  : 'Caching app assets for offline use'
+                  ? t('All app assets and PDF workers are cached for offline use')
+                  : t('Caching app assets for offline use')
               }
             >
               {!isOnline ? (
                 <>
                   <WifiOff className="h-3.5 w-3.5" aria-hidden="true" />
-                  Offline Active
+                  {t('Offline Active')}
                 </>
               ) : offlineReady ? (
                 <>
                   <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
-                  Offline Ready
+                  {t('Offline Ready')}
                 </>
               ) : (
-                'Caching...'
+                t('Caching...')
               )}
             </span>
           </div>
 
           {/* Zone 2: Primary Tool Navigation */}
           <nav
-            aria-label="Primary tools"
+            aria-label={t('Primary tools')}
             className="hidden lg:flex items-center gap-4 xl:gap-6 text-sm font-medium"
           >
             {NAV_ITEMS.map((item) => {
@@ -206,7 +208,7 @@ export const Header: React.FC<HeaderProps> = ({
             <button
               type="button"
               onClick={handleShareClick}
-              aria-label="Share App HTTPS link"
+              aria-label={t('Share App HTTPS link')}
               className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 transition-colors whitespace-nowrap shrink-0"
             >
               {copied ? (
@@ -215,12 +217,12 @@ export const Header: React.FC<HeaderProps> = ({
                     className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400"
                     aria-hidden="true"
                   />
-                  <span className="sr-only sm:not-sr-only">Copied Link</span>
+                  <span className="sr-only sm:not-sr-only">{t('Copied Link')}</span>
                 </>
               ) : (
                 <>
                   <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span className="hidden sm:inline">Share App</span>
+                  <span className="hidden sm:inline">{t('Share App')}</span>
                 </>
               )}
             </button>
@@ -228,7 +230,7 @@ export const Header: React.FC<HeaderProps> = ({
             <button
               type="button"
               onClick={onToggleDarkMode}
-              aria-label={darkMode ? 'Switch to light mode' : 'Switch to dark mode'}
+              aria-label={darkMode ? t('Switch to light mode') : t('Switch to dark mode')}
               className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 transition-colors shrink-0"
             >
               {darkMode ? (
@@ -246,8 +248,8 @@ export const Header: React.FC<HeaderProps> = ({
                 disabled={swUpdate.isChecking}
                 aria-label={
                   swUpdate.updateAvailable
-                    ? 'Update app (new update available)'
-                    : 'Check for app updates'
+                    ? t('Update app (new update available)')
+                    : t('Check for app updates')
                 }
                 className="relative inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 sm:px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 transition-colors whitespace-nowrap shrink-0"
               >
@@ -255,7 +257,7 @@ export const Header: React.FC<HeaderProps> = ({
                   className={`h-3.5 w-3.5 ${swUpdate.isChecking ? 'animate-spin' : ''}`}
                   aria-hidden="true"
                 />
-                <span className="hidden sm:inline">Update</span>
+                <span className="hidden sm:inline">{t('Update')}</span>
                 {swUpdate.updateAvailable && (
                   <span
                     data-testid="update-indicator-dot"
@@ -268,16 +270,16 @@ export const Header: React.FC<HeaderProps> = ({
               <button
                 type="button"
                 onClick={handleInstallClick}
-                aria-label="Install App"
+                aria-label={t('Install App')}
                 className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-rose-600 px-3.5 text-xs font-semibold text-white hover:bg-rose-700 transition-colors whitespace-nowrap shrink-0 shadow-xs"
               >
                 <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                <span className="hidden sm:inline">Install App</span>
+                <span className="hidden sm:inline">{t('Install App')}</span>
               </button>
             ) : (
               <span className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 text-xs font-semibold text-emerald-700 dark:border-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-300 whitespace-nowrap shrink-0">
                 <Check className="h-3.5 w-3.5" aria-hidden="true" />
-                <span className="sr-only sm:not-sr-only">Installed</span>
+                <span className="sr-only sm:not-sr-only">{t('Installed')}</span>
               </span>
             )}
           </div>
@@ -285,7 +287,7 @@ export const Header: React.FC<HeaderProps> = ({
 
         {/* Compact mobile tool navigation */}
         <nav
-          aria-label="Mobile tools"
+          aria-label={t('Mobile tools')}
           className="flex lg:hidden items-center gap-1 overflow-x-auto border-t border-slate-100 px-3 py-1.5 dark:border-slate-800/80"
         >
           {NAV_ITEMS.map((item) => {
@@ -329,7 +331,7 @@ export const Header: React.FC<HeaderProps> = ({
           <button
             type="button"
             onClick={swUpdate.dismissNotice}
-            aria-label="Dismiss update status"
+            aria-label={t('Dismiss update status')}
             className="rounded p-1 opacity-70 hover:opacity-100"
           >
             <X className="h-3.5 w-3.5" />
@@ -357,10 +359,10 @@ export const Header: React.FC<HeaderProps> = ({
                     id="update-dialog-title"
                     className="text-base font-bold text-slate-900 dark:text-white"
                   >
-                    App Update Available
+                    {t('App Update Available')}
                   </h2>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    A newer version of PDF Converter is ready
+                    {t('A newer version of PDF Converter is ready')}
                   </p>
                 </div>
               </div>
@@ -368,7 +370,7 @@ export const Header: React.FC<HeaderProps> = ({
                 type="button"
                 onClick={swUpdate.ignoreUpdate}
                 disabled={isUpdating}
-                aria-label="Close update dialog"
+                aria-label={t('Close update dialog')}
                 className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600 disabled:opacity-40 dark:hover:bg-slate-800 dark:hover:text-slate-200"
               >
                 <X className="h-4 w-4" />
@@ -377,11 +379,11 @@ export const Header: React.FC<HeaderProps> = ({
 
             {isUpdating ? (
               <p role="status" className="mt-4 text-sm text-slate-600 dark:text-slate-300">
-                Downloading the new version. On a slow connection this can take a few minutes. The app reloads by itself when it is done.
+                {t('Downloading the new version. On a slow connection this can take a few minutes. The app reloads by itself when it is done.')}
               </p>
             ) : (
               <p className="mt-4 text-sm text-slate-600 dark:text-slate-300">
-                Do you want to update to the new version now? Choosing <strong>Agree</strong> will apply the update and reload the app. Choosing <strong>Ignore</strong> keeps you on your current installed version.
+                <RichText text={t('Do you want to update to the new version now? Choosing **Agree** will apply the update and reload the app. Choosing **Ignore** keeps you on your current installed version.')} />
               </p>
             )}
 
@@ -392,7 +394,7 @@ export const Header: React.FC<HeaderProps> = ({
                 disabled={isUpdating}
                 className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
               >
-                Ignore
+                {t('Ignore')}
               </button>
               <button
                 type="button"
@@ -400,7 +402,7 @@ export const Header: React.FC<HeaderProps> = ({
                 disabled={isUpdating}
                 className="rounded-lg bg-rose-600 px-4 py-2 text-sm font-semibold text-white hover:bg-rose-700 disabled:opacity-60 transition-colors shadow-xs"
               >
-                {isUpdating ? 'Updating...' : 'Agree'}
+                {isUpdating ? t('Updating...') : t('Agree')}
               </button>
             </div>
           </div>
@@ -426,19 +428,19 @@ export const Header: React.FC<HeaderProps> = ({
                     id="install-dialog-title"
                     className="text-base font-bold text-slate-900 dark:text-white"
                   >
-                    Install PDF Converter on Your Laptop
+                    {t('Install PDF Converter on Your Laptop')}
                   </h2>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
                     {isInIframe
-                      ? 'Open in a standalone HTTPS tab to trigger desktop install'
-                      : 'Save as an independent offline desktop or mobile app'}
+                      ? t('Open in a standalone HTTPS tab to trigger desktop install')
+                      : t('Save as an independent offline desktop or mobile app')}
                   </p>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => setShowInstallHelp(false)}
-                aria-label="Close install dialog"
+                aria-label={t('Close install dialog')}
                 className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-800 dark:hover:text-slate-200"
               >
                 <X className="h-4 w-4" />
@@ -448,7 +450,7 @@ export const Header: React.FC<HeaderProps> = ({
             {isInIframe ? (
               <div className="mt-4 space-y-4 text-sm text-slate-600 dark:text-slate-300">
                 <p>
-                  Browsers block the native <strong>Install App</strong> dialog inside an embedded preview frame. Open PDF Converter in its own standalone browser tab to install it directly on your laptop:
+                  <RichText text={t('Browsers block the native **Install App** dialog inside an embedded preview frame. Open PDF Converter in its own standalone browser tab to install it directly on your laptop:')} />
                 </p>
 
                 <a
@@ -459,7 +461,7 @@ export const Header: React.FC<HeaderProps> = ({
                   className="flex w-full items-center justify-center gap-2 rounded-lg bg-rose-600 px-4 py-3 text-sm font-semibold text-white hover:bg-rose-700 transition-colors shadow-xs"
                 >
                   <ExternalLink className="h-4 w-4" aria-hidden="true" />
-                  Open Standalone Tab to Install
+                  {t('Open Standalone Tab to Install')}
                 </a>
 
                 <div className="border-t border-slate-100 pt-3 dark:border-slate-800">
@@ -467,7 +469,7 @@ export const Header: React.FC<HeaderProps> = ({
                     htmlFor="install-share-url"
                     className="block text-xs font-semibold text-slate-500 dark:text-slate-400"
                   >
-                    Public HTTPS Link (Share or Open in Chrome / Edge)
+                    {t('Public HTTPS Link (Share or Open in Chrome / Edge)')}
                   </label>
                   <div className="mt-1.5 flex items-center gap-2">
                     <input
@@ -486,12 +488,12 @@ export const Header: React.FC<HeaderProps> = ({
                       {copied ? (
                         <>
                           <Check className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
-                          Copied
+                          {t('Copied')}
                         </>
                       ) : (
                         <>
                           <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                          Copy
+                          {t('Copy')}
                         </>
                       )}
                     </button>
@@ -503,25 +505,25 @@ export const Header: React.FC<HeaderProps> = ({
                 {isIOS ? (
                   <ol className="list-decimal space-y-2 pl-5">
                     <li>
-                      Tap the <strong>Share</strong> button in the Safari toolbar.
+                      <RichText text={t('Tap the **Share** button in the Safari toolbar.')} />
                     </li>
                     <li>
-                      Scroll down and select <strong>Add to Home Screen</strong>.
+                      <RichText text={t('Scroll down and select **Add to Home Screen**.')} />
                     </li>
                     <li>
-                      Open PDF Converter from your Home Screen anytime, even offline.
+                      {t('Open PDF Converter from your Home Screen anytime, even offline.')}
                     </li>
                   </ol>
                 ) : (
                   <ol className="list-decimal space-y-2 pl-5">
                     <li>
-                      Click the <strong>Install icon</strong> (monitor with a down arrow) on the right side of your browser&apos;s address bar.
+                      <RichText text={t("Click the **Install icon** (monitor with a down arrow) on the right side of your browser's address bar.")} />
                     </li>
                     <li>
-                      Or open the browser menu and select <strong>Save and share → Install PDF Converter</strong> (or <strong>Add to Apps</strong>).
+                      <RichText text={t('Or open the browser menu and select **Save and share → Install PDF Converter** (or **Add to Apps**).')} />
                     </li>
                     <li>
-                      Once installed, PDF Converter opens in its own app window and runs 100% locally without Wi-Fi.
+                      {t('Once installed, PDF Converter opens in its own app window and runs 100% locally without Wi-Fi.')}
                     </li>
                   </ol>
                 )}
@@ -534,7 +536,7 @@ export const Header: React.FC<HeaderProps> = ({
                 onClick={() => setShowInstallHelp(false)}
                 className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800 dark:bg-white dark:text-slate-900 dark:hover:bg-slate-200"
               >
-                Close
+                {t('Close')}
               </button>
             </div>
           </div>
@@ -560,17 +562,17 @@ export const Header: React.FC<HeaderProps> = ({
                     id="share-dialog-title"
                     className="text-base font-bold text-slate-900 dark:text-white"
                   >
-                    Share PDF Converter
+                    {t('Share PDF Converter')}
                   </h2>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Anyone with this HTTPS link can open and install the app offline
+                    {t('Anyone with this HTTPS link can open and install the app offline')}
                   </p>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => setShowShareModal(false)}
-                aria-label="Close share dialog"
+                aria-label={t('Close share dialog')}
                 className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-800 dark:hover:text-slate-200"
               >
                 <X className="h-4 w-4" />
@@ -582,7 +584,7 @@ export const Header: React.FC<HeaderProps> = ({
                 htmlFor="public-share-url"
                 className="block text-xs font-semibold text-slate-600 dark:text-slate-300"
               >
-                Public Shared HTTPS URL
+                {t('Public Shared HTTPS URL')}
               </label>
               <div className="mt-1.5 flex items-center gap-2">
                 <input
@@ -601,12 +603,12 @@ export const Header: React.FC<HeaderProps> = ({
                   {copied ? (
                     <>
                       <Check className="h-3.5 w-3.5" aria-hidden="true" />
-                      Copied
+                      {t('Copied')}
                     </>
                   ) : (
                     <>
                       <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                      Copy Link
+                      {t('Copy Link')}
                     </>
                   )}
                 </button>
@@ -621,7 +623,7 @@ export const Header: React.FC<HeaderProps> = ({
                 className="inline-flex items-center gap-1.5 text-xs font-semibold text-rose-600 hover:text-rose-700 dark:text-rose-400"
               >
                 <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-                Open Shared App URL
+                {t('Open Shared App URL')}
               </a>
 
               <div className="flex items-center gap-2">
@@ -631,7 +633,7 @@ export const Header: React.FC<HeaderProps> = ({
                     onClick={handleNativeShare}
                     className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                   >
-                    System Share
+                    {t('System Share')}
                   </button>
                 )}
                 <button
@@ -639,7 +641,7 @@ export const Header: React.FC<HeaderProps> = ({
                   onClick={() => setShowShareModal(false)}
                   className="rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-white dark:text-slate-900 dark:hover:bg-slate-200"
                 >
-                  Done
+                  {t('Done')}
                 </button>
               </div>
             </div>

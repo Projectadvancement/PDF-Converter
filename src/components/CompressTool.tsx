@@ -15,6 +15,7 @@ import { createSampleScannedPdf } from '../utils/sampleGenerator';
 import { DropZone } from './DropZone';
 import { ResultCard } from './ResultCard';
 import { StepHeader } from './StepHeader';
+import { t } from '../utils/i18n';
 
 interface CompressToolProps {
   onBack: () => void;
@@ -34,7 +35,7 @@ export const CompressTool: React.FC<CompressToolProps> = ({ onBack }) => {
     const picked = files[0];
     if (!picked) return;
     if (picked.type !== 'application/pdf' && !picked.name.toLowerCase().endsWith('.pdf')) {
-      setError('Please select a valid PDF (.pdf) file.');
+      setError(t('Please select a valid PDF (.pdf) file.'));
       return;
     }
     setFile(picked);
@@ -58,7 +59,7 @@ export const CompressTool: React.FC<CompressToolProps> = ({ onBack }) => {
     if (!file) return;
     setProcessing(true);
     setProgress(5);
-    setStatusMsg('Starting compression...');
+    setStatusMsg(t('Starting compression...'));
     setError(null);
     setResult(null);
 
@@ -69,7 +70,7 @@ export const CompressTool: React.FC<CompressToolProps> = ({ onBack }) => {
       });
       setResult(out);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to compress PDF.');
+      setError(err instanceof Error ? err.message : t('Failed to compress PDF.'));
     } finally {
       setProcessing(false);
     }
@@ -89,10 +90,10 @@ export const CompressTool: React.FC<CompressToolProps> = ({ onBack }) => {
   return (
     <section className="mx-auto max-w-4xl px-4 py-8 sm:px-6">
       <StepHeader
-        title="Compress PDF"
-        description="Reduce PDF file size locally on your device. See original vs. compressed size before downloading."
+        title={t('Compress PDF')}
+        description={t('Reduce PDF file size locally on your device. See original vs. compressed size before downloading.')}
         currentStep={currentStep}
-        step2Label="Pick Compression Level"
+        step2Label={t('Pick Compression Level')}
         onBack={onBack}
       />
 
@@ -100,10 +101,10 @@ export const CompressTool: React.FC<CompressToolProps> = ({ onBack }) => {
         {!file ? (
           <DropZone
             accept=".pdf,application/pdf"
-            title="Drop a PDF file to compress"
-            subtitle="Choose Gentle, Balanced, Strong, or Compact compression with instant size comparison"
+            title={t('Drop a PDF file to compress')}
+            subtitle={t('Choose Gentle, Balanced, Strong, or Compact compression with instant size comparison')}
             onFilesSelected={handleFile}
-            sampleLabel="Try with Sample Image PDF"
+            sampleLabel={t('Try with Sample Image PDF')}
             onUseSample={handleSample}
           />
         ) : (
@@ -121,13 +122,13 @@ export const CompressTool: React.FC<CompressToolProps> = ({ onBack }) => {
                     {file.name}
                   </div>
                   <div className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-                    Original size: {formatFileSize(file.size)}
+                    {t('Original size: {size}', { size: formatFileSize(file.size) })}
                     {pageCount !== null && (
                       <>
                         <span className="mx-1.5" aria-hidden="true">
                           ·
                         </span>
-                        {pageCount} {pageCount === 1 ? 'page' : 'pages'}
+                        {t(pageCount === 1 ? '{n} page' : '{n} pages', { n: pageCount })}
                       </>
                     )}
                   </div>
@@ -139,13 +140,13 @@ export const CompressTool: React.FC<CompressToolProps> = ({ onBack }) => {
                 onClick={handleReset}
                 className="rounded-lg px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
               >
-                Change File
+                {t('Change File')}
               </button>
             </div>
 
             <div className="mt-5">
               <h2 className="text-sm font-semibold text-slate-800 dark:text-slate-200">
-                Compression Level
+                {t('Compression Level')}
               </h2>
               <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                 {COMPRESSION_PRESETS.map((opt) => {
@@ -185,7 +186,7 @@ export const CompressTool: React.FC<CompressToolProps> = ({ onBack }) => {
                 className="inline-flex items-center gap-2 rounded-lg bg-rose-600 px-6 py-3 text-sm font-semibold text-white hover:bg-rose-700 disabled:opacity-50 transition-colors shadow-xs"
               >
                 <Minimize2 className="h-4 w-4" aria-hidden="true" />
-                Compress PDF
+                {t('Compress PDF')}
               </button>
             </div>
           </fieldset>

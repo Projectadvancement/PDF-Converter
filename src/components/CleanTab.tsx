@@ -5,6 +5,7 @@ import { cleanPdf, type CleanResult } from '../utils/protectClean';
 import { createSamplePdf } from '../utils/sampleGenerator';
 import { DropZone } from './DropZone';
 import { ProtectPreviewCard } from './ProtectPreviewCard';
+import { t } from '../utils/i18n';
 
 interface CleanTabProps {
   onStepChange: (step: 1 | 2 | 3) => void;
@@ -13,13 +14,13 @@ interface CleanTabProps {
 const CHOICES = [
   {
     key: 'removeDetails',
-    title: 'Hidden details',
-    desc: 'Author, title, software name, dates and the names of people who left comments',
+    title: t('Hidden details'),
+    desc: t('Author, title, software name, dates and the names of people who left comments'),
   },
   {
     key: 'removeHiddenContent',
-    title: 'Hidden content',
-    desc: 'Attached files, scripts, auto-run actions and page thumbnails',
+    title: t('Hidden content'),
+    desc: t('Attached files, scripts, auto-run actions and page thumbnails'),
   },
 ] as const;
 
@@ -51,7 +52,7 @@ export const CleanTab: React.FC<CleanTabProps> = ({ onStepChange }) => {
     const file = picked[0];
     if (!file) return;
     if (!file.name.toLowerCase().endsWith('.pdf') && file.type !== 'application/pdf') {
-      setError('Please choose a valid PDF (.pdf) file.');
+      setError(t('Please choose a valid PDF (.pdf) file.'));
       return;
     }
     setResult(null);
@@ -64,7 +65,7 @@ export const CleanTab: React.FC<CleanTabProps> = ({ onStepChange }) => {
 
     setProcessing(true);
     setProgress(8);
-    setStatusMsg('Preparing to clean...');
+    setStatusMsg(t('Preparing to clean...'));
     setError(null);
     setResult(null);
 
@@ -75,7 +76,7 @@ export const CleanTab: React.FC<CleanTabProps> = ({ onStepChange }) => {
       });
       setResult(output);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to clean this PDF.');
+      setError(err instanceof Error ? err.message : t('Failed to clean this PDF.'));
     } finally {
       setProcessing(false);
     }
@@ -87,9 +88,9 @@ export const CleanTab: React.FC<CleanTabProps> = ({ onStepChange }) => {
         <DropZone
           accept=".pdf,application/pdf"
           multiple={false}
-          title="Drop your PDF file to clean it"
-          subtitle="Remove hidden author details, attachments and scripts cleanly in RAM"
-          sampleLabel="Try with Sample PDF"
+          title={t('Drop your PDF file to clean it')}
+          subtitle={t('Remove hidden author details, attachments and scripts cleanly in RAM')}
+          sampleLabel={t('Try with Sample PDF')}
           onUseSample={async () => handleFileSelected([await createSamplePdf('Annual Report', 4)])}
           onFilesSelected={handleFileSelected}
         />
@@ -110,7 +111,7 @@ export const CleanTab: React.FC<CleanTabProps> = ({ onStepChange }) => {
       <div className="mx-auto max-w-5xl space-y-4">
         <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-[#131A26]">
           <div className="text-xs font-semibold text-slate-700 dark:text-slate-200">
-            What was found and removed
+            {t('What was found and removed')}
           </div>
           {result.report.length > 0 ? (
             <ul className="mt-2 space-y-1.5">
@@ -129,15 +130,15 @@ export const CleanTab: React.FC<CleanTabProps> = ({ onStepChange }) => {
             </ul>
           ) : (
             <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">
-              Nothing hidden was found. This file was already clean.
+              {t('Nothing hidden was found. This file was already clean.')}
             </p>
           )}
         </div>
         <ProtectPreviewCard
           result={result}
-          readyTitle="PDF Cleaned"
-          downloadLabel="Download Clean PDF"
-          clearLabel="Clear / Clean Another File"
+          readyTitle={t('PDF Cleaned')}
+          downloadLabel={t('Download Clean PDF')}
+          clearLabel={t('Clear / Clean Another File')}
           testId="protect-clean-result"
           onAdjustSettings={() => setResult(null)}
           onReset={handleReset}
@@ -176,7 +177,7 @@ export const CleanTab: React.FC<CleanTabProps> = ({ onStepChange }) => {
               disabled={processing}
               className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800 shrink-0"
             >
-              Change
+              {t('Change')}
             </button>
           </div>
         </div>
@@ -184,14 +185,13 @@ export const CleanTab: React.FC<CleanTabProps> = ({ onStepChange }) => {
         <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-[#131A26]">
           <div className="flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-200">
             <Info className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
-            Good to know
+            {t('Good to know')}
           </div>
           <ul className="mt-2 space-y-1.5 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
-            <li>Pages, text, images, links and form fields stay exactly as they are.</li>
-            <li>Old pages and unused data left behind by earlier edits are always cleared.</li>
+            <li>{t('Pages, text, images, links and form fields stay exactly as they are.')}</li>
+            <li>{t('Old pages and unused data left behind by earlier edits are always cleared.')}</li>
             <li>
-              Photos inside the PDF may carry their own hidden camera or location data. This tool
-              cannot clean those.
+              {t('Photos inside the PDF may carry their own hidden camera or location data. This tool cannot clean those.')}
             </li>
           </ul>
         </div>
@@ -199,9 +199,9 @@ export const CleanTab: React.FC<CleanTabProps> = ({ onStepChange }) => {
 
       {/* Right: What to remove */}
       <div className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 dark:border-slate-800 dark:bg-[#131A26]">
-        <h2 className="text-base font-bold text-slate-900 dark:text-white">What to Remove</h2>
+        <h2 className="text-base font-bold text-slate-900 dark:text-white">{t('What to Remove')}</h2>
         <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-          Clean a PDF before sharing it, so it carries only what people can see.
+          {t('Clean a PDF before sharing it, so it carries only what people can see.')}
         </p>
 
         <div className="mt-5 space-y-3">
@@ -258,7 +258,7 @@ export const CleanTab: React.FC<CleanTabProps> = ({ onStepChange }) => {
             className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-rose-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-rose-700 disabled:opacity-50 transition-colors shadow-xs"
           >
             <Sparkles className={`h-4 w-4 ${processing ? 'animate-pulse' : ''}`} aria-hidden="true" />
-            Clean PDF
+            {t('Clean PDF')}
           </button>
         </div>
       </div>

@@ -46,6 +46,7 @@ import { PageNumbersTab } from './PageNumbersTab';
 import { RedactTab } from './RedactTab';
 import { StepHeader } from './StepHeader';
 import { WatermarkTab } from './WatermarkTab';
+import { t } from '../utils/i18n';
 
 interface ProtectToolProps {
   onBack: () => void;
@@ -59,17 +60,17 @@ const PROTECT_SUB_TABS: Array<{
   label: string;
   icon: React.ComponentType<{ className?: string }>;
 }> = [
-  { id: 'sign-stamp', label: 'Sign & Stamp', icon: FileSignature },
-  { id: 'watermark', label: 'Watermark', icon: Droplets },
-  { id: 'page-numbers', label: 'Page Numbers', icon: Hash },
-  { id: 'redact', label: 'Redact', icon: ShieldAlert },
-  { id: 'clean', label: 'Clean', icon: Sparkles },
+  { id: 'sign-stamp', label: t('Sign & Stamp'), icon: FileSignature },
+  { id: 'watermark', label: t('Watermark'), icon: Droplets },
+  { id: 'page-numbers', label: t('Page Numbers'), icon: Hash },
+  { id: 'redact', label: t('Redact'), icon: ShieldAlert },
+  { id: 'clean', label: t('Clean'), icon: Sparkles },
 ];
 
 const INK_COLORS: Array<{ id: string; label: string; hex: string }> = [
-  { id: 'black', label: 'Black', hex: '#0F172A' },
-  { id: 'blue', label: 'Blue', hex: '#1D4ED8' },
-  { id: 'red', label: 'Red', hex: '#DC2626' },
+  { id: 'black', label: t('Black'), hex: '#0F172A' },
+  { id: 'blue', label: t('Blue'), hex: '#1D4ED8' },
+  { id: 'red', label: t('Red'), hex: '#DC2626' },
 ];
 
 function releaseCanvas(canvas: HTMLCanvasElement | null) {
@@ -296,7 +297,7 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ onBack }) => {
         canvas.width = Math.max(1, Math.round(viewport.width));
         canvas.height = Math.max(1, Math.round(viewport.height));
         const ctx = canvas.getContext('2d', { alpha: false });
-        if (!ctx) throw new Error('Canvas unavailable.');
+        if (!ctx) throw new Error(t('Canvas unavailable.'));
 
         ctx.fillStyle = '#FFFFFF';
         ctx.fillRect(0, 0, canvas.width, canvas.height);
@@ -316,7 +317,7 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ onBack }) => {
         if (cancelled) return;
         const msg = err instanceof Error ? err.message : String(err);
         if (!/cancelled/i.test(msg)) {
-          setError('Unable to render this PDF page.');
+          setError(t('Unable to render this PDF page.'));
         }
         setPageRendering(false);
       }
@@ -424,7 +425,7 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ onBack }) => {
         canvas.width = Math.max(1, Math.round(viewport.width));
         canvas.height = Math.max(1, Math.round(viewport.height));
         const ctx = canvas.getContext('2d', { alpha: false });
-        if (!ctx) throw new Error('Canvas unavailable.');
+        if (!ctx) throw new Error(t('Canvas unavailable.'));
         ctx.fillStyle = '#FFFFFF';
         ctx.fillRect(0, 0, canvas.width, canvas.height);
 
@@ -499,7 +500,7 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ onBack }) => {
     const file = picked[0];
     if (!file) return;
     if (!file.name.toLowerCase().endsWith('.pdf') && file.type !== 'application/pdf') {
-      setError('Please choose a valid PDF (.pdf) file.');
+      setError(t('Please choose a valid PDF (.pdf) file.'));
       return;
     }
     revokeStampUrls(stampsRef.current);
@@ -630,23 +631,23 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ onBack }) => {
     if (!canvas) return;
     const trimmed = await trimCanvasToTransparentPng(canvas, 10);
     if (!trimmed) {
-      setError('Draw a signature on the pad before placing it.');
+      setError(t('Draw a signature on the pad before placing it.'));
       return;
     }
-    placeImageStampOnPage(trimmed.pngBytes, trimmed.aspectRatio, 'Signature');
+    placeImageStampOnPage(trimmed.pngBytes, trimmed.aspectRatio, t('Signature'));
   };
 
   const handlePlaceTypedSignature = async () => {
     if (!typedName.trim()) {
-      setError('Type your name to generate a signature stamp.');
+      setError(t('Type your name to generate a signature stamp.'));
       return;
     }
     const rendered = await renderTypedSignatureToPng(typedName, inkHex);
     if (!rendered) {
-      setError('Could not render typed signature.');
+      setError(t('Could not render typed signature.'));
       return;
     }
-    placeImageStampOnPage(rendered.pngBytes, rendered.aspectRatio, `Signature (${typedName.trim()})`);
+    placeImageStampOnPage(rendered.pngBytes, rendered.aspectRatio, t('Signature ({name})', { name: typedName.trim() }));
   };
 
   const handleUploadSignaturePng = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -654,7 +655,7 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ onBack }) => {
     e.target.value = '';
     if (!file) return;
     if (!file.name.toLowerCase().endsWith('.png') && file.type !== 'image/png') {
-      setError('Please upload a PNG (.png) signature image.');
+      setError(t('Please upload a PNG (.png) signature image.'));
       return;
     }
     try {
@@ -674,13 +675,13 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ onBack }) => {
         previewUrl,
       });
     } catch {
-      setError('Could not read the uploaded PNG signature image.');
+      setError(t('Could not read the uploaded PNG signature image.'));
     }
   };
 
   const handlePlaceUploadedPng = () => {
     if (!uploadedSig) {
-      setError('Upload a PNG signature image first.');
+      setError(t('Upload a PNG signature image first.'));
       return;
     }
     placeImageStampOnPage(uploadedSig.pngBytes, uploadedSig.aspectRatio, uploadedSig.name);
@@ -689,7 +690,7 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ onBack }) => {
   const placeTextOrDateStamp = (kind: 'date' | 'text', text: string) => {
     const clean = text.trim();
     if (!clean) {
-      setError('Enter text for your stamp before placing it.');
+      setError(t('Enter text for your stamp before placing it.'));
       return;
     }
     setError(null);
@@ -705,7 +706,7 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ onBack }) => {
       id,
       pageNumber: currentPage,
       kind,
-      label: kind === 'date' ? `Date (${clean})` : clean,
+      label: kind === 'date' ? t('Date ({date})', { date: clean }) : clean,
       xPct: safeRect.xPct,
       yPct: safeRect.yPct,
       wPct: safeRect.wPct,
@@ -801,13 +802,13 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ onBack }) => {
   const handleApplyAndProtect = async () => {
     if (!sourceFile) return;
     if (stamps.length === 0) {
-      setError('Place at least one signature, date, or text stamp on a page first.');
+      setError(t('Place at least one signature, date, or text stamp on a page first.'));
       return;
     }
 
     setProcessing(true);
     setProgress(8);
-    setStatusMsg('Preparing protected PDF...');
+    setStatusMsg(t('Preparing protected PDF...'));
     setError(null);
     setProtectedResult(null);
     setManualPreviewUnlocked(false);
@@ -819,7 +820,7 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ onBack }) => {
       });
       setProtectedResult(output);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to apply stamps to PDF.');
+      setError(err instanceof Error ? err.message : t('Failed to apply stamps to PDF.'));
     } finally {
       setProcessing(false);
     }
@@ -843,30 +844,30 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ onBack }) => {
 
   const activeHeaderDesc =
     activeSubTab === 'watermark'
-      ? 'Apply diagonal or tiled text watermarks across pages with custom opacity, size, color, and cover-skip options in RAM.'
+      ? t('Apply diagonal or tiled text watermarks across pages with custom opacity, size, color, and cover-skip options in RAM.')
       : activeSubTab === 'page-numbers'
-        ? 'Stamp clean page numbers in any corner or margin with flexible formats and cover-skip options in RAM.'
+        ? t('Stamp clean page numbers in any corner or margin with flexible formats and cover-skip options in RAM.')
         : activeSubTab === 'redact'
-          ? 'Permanently black out sensitive regions, searched text, emails, phones, and IDs by flattening redacted pages cleanly in RAM.'
+          ? t('Permanently black out sensitive regions, searched text, emails, phones, and IDs by flattening redacted pages cleanly in RAM.')
           : activeSubTab === 'clean'
-            ? 'Strip hidden author details, attached files, scripts, and leftover data from a PDF before sharing it, cleanly in RAM.'
-            : 'Sign PDFs with drawn, typed, or uploaded PNG signatures and add date or text stamps cleanly in RAM.';
+            ? t('Strip hidden author details, attached files, scripts, and leftover data from a PDF before sharing it, cleanly in RAM.')
+            : t('Sign PDFs with drawn, typed, or uploaded PNG signatures and add date or text stamps cleanly in RAM.');
 
   const activeStep2Label =
     activeSubTab === 'watermark'
-      ? 'Configure Watermark'
+      ? t('Configure Watermark')
       : activeSubTab === 'page-numbers'
-        ? 'Configure Page Numbers'
+        ? t('Configure Page Numbers')
         : activeSubTab === 'redact'
-          ? 'Mark & Redact'
+          ? t('Mark & Redact')
           : activeSubTab === 'clean'
-            ? 'Choose What to Remove'
-            : 'Sign & Place Stamps';
+            ? t('Choose What to Remove')
+            : t('Sign & Place Stamps');
 
   return (
     <section className="mx-auto max-w-6xl px-4 py-8 sm:px-6">
       <StepHeader
-        title="Protect PDF"
+        title={t('Protect PDF')}
         description={activeHeaderDesc}
         currentStep={activeHeaderStep}
         step2Label={activeStep2Label}
@@ -875,7 +876,7 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ onBack }) => {
 
       {/* Protect Tool Sub-Tabs */}
       <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-2.5 dark:border-slate-800 dark:bg-[#131A26]">
-        <div role="tablist" aria-label="Protect tools" className="flex flex-wrap items-center gap-2">
+        <div role="tablist" aria-label={t('Protect tools')} className="flex flex-wrap items-center gap-2">
           {PROTECT_SUB_TABS.map((tab) => {
             const active = activeSubTab === tab.id;
             const TabIcon = tab.icon;
@@ -902,7 +903,7 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ onBack }) => {
 
         <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 dark:text-slate-400">
           <Lock className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
-          RAM-only · Files never saved
+          {t('RAM-only · Files never saved')}
         </span>
       </div>
 
@@ -930,9 +931,9 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ onBack }) => {
           <DropZone
             accept=".pdf,application/pdf"
             multiple={false}
-            title="Drop your PDF file to sign or stamp"
-            subtitle="Draw, type, or upload a PNG signature and place stamps directly onto any page"
-            sampleLabel="Try with Sample PDF"
+            title={t('Drop your PDF file to sign or stamp')}
+            subtitle={t('Draw, type, or upload a PNG signature and place stamps directly onto any page')}
+            sampleLabel={t('Try with Sample PDF')}
             onUseSample={async () => handleFileSelected([await createSamplePdf('Service Agreement', 3)])}
             onFilesSelected={handleFileSelected}
           />
@@ -958,7 +959,7 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ onBack }) => {
               </div>
               <div className="min-w-0">
                 <h2 className="text-base font-bold text-slate-900 dark:text-white">
-                  Protected PDF Ready
+                  {t('Protected PDF Ready')}
                 </h2>
                 <p className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-sm text-slate-600 dark:text-slate-300">
                   <span className="max-w-xs truncate font-mono font-medium sm:max-w-sm">
@@ -974,8 +975,7 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ onBack }) => {
                     ·
                   </span>
                   <span className="tabular-nums whitespace-nowrap">
-                    {protectedResult.pageCount}{' '}
-                    {protectedResult.pageCount === 1 ? 'page' : 'pages'}
+                    {t(protectedResult.pageCount === 1 ? '{n} page' : '{n} pages', { n: protectedResult.pageCount })}
                   </span>
                 </p>
               </div>
@@ -988,7 +988,7 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ onBack }) => {
                 className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700 transition-colors whitespace-nowrap shrink-0 shadow-xs"
               >
                 <Download className="h-4 w-4" aria-hidden="true" />
-                Download Protected PDF
+                {t('Download Protected PDF')}
               </button>
 
               <button
@@ -999,7 +999,7 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ onBack }) => {
                 }}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 transition-colors whitespace-nowrap shrink-0"
               >
-                Adjust Stamps
+                {t('Adjust Stamps')}
               </button>
 
               <button
@@ -1008,7 +1008,7 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ onBack }) => {
                 className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 transition-colors whitespace-nowrap shrink-0"
               >
                 <RotateCcw className="h-4 w-4" aria-hidden="true" />
-                Clear / Protect Another File
+                {t('Clear / Protect Another File')}
               </button>
             </div>
           </div>
@@ -1017,7 +1017,7 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ onBack }) => {
           <div className="mt-5 border-t border-slate-100 pt-4 dark:border-slate-800">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <div className="text-xs font-semibold text-slate-600 dark:text-slate-300">
-                Result Preview
+                {t('Result Preview')}
               </div>
               {shouldRenderResultPreview && (
                 <div className="flex items-center gap-2">
@@ -1028,10 +1028,10 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ onBack }) => {
                     className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-45 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
                   >
                     <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
-                    Prev
+                    {t('Prev')}
                   </button>
                   <span className="text-xs font-medium text-slate-600 dark:text-slate-300 tabular-nums">
-                    Page {previewPageNum} of {previewTotalPages}
+                    {t('Page {page} of {total}', { page: previewPageNum, total: previewTotalPages })}
                   </span>
                   <button
                     type="button"
@@ -1039,7 +1039,7 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ onBack }) => {
                     disabled={previewLoading || previewPageNum >= previewTotalPages}
                     className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-45 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
                   >
-                    Next
+                    {t('Next')}
                     <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
                   </button>
                 </div>
@@ -1053,9 +1053,10 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ onBack }) => {
               >
                 <ShieldCheck className="h-6 w-6 text-slate-400" aria-hidden="true" />
                 <div className="max-w-md text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-                  Auto-preview is paused for PDFs over{' '}
-                  {Math.round(PROTECT_PREVIEW_MAX_BYTES / (1024 * 1024))} MB or{' '}
-                  {PROTECT_PREVIEW_MAX_PAGES} pages to keep your browser responsive. Your protected PDF is ready to download immediately.
+                  {t(
+                'Auto-preview is paused for PDFs over {mb} MB or {pages} pages to keep your browser responsive. Your protected PDF is ready to download immediately.',
+                { mb: Math.round(PROTECT_PREVIEW_MAX_BYTES / (1024 * 1024)), pages: PROTECT_PREVIEW_MAX_PAGES }
+              )}
                 </div>
                 <button
                   type="button"
@@ -1064,7 +1065,7 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ onBack }) => {
                   className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 transition-colors"
                 >
                   <Eye className="h-3.5 w-3.5" aria-hidden="true" />
-                  Preview Page 1
+                  {t('Preview Page 1')}
                 </button>
               </div>
             ) : (
@@ -1073,7 +1074,7 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ onBack }) => {
                   <div className="absolute inset-0 z-10 flex items-center justify-center bg-white/60 dark:bg-slate-950/60">
                     <span className="inline-flex items-center gap-1.5 rounded-md bg-white px-3 py-1.5 text-xs font-medium text-slate-600 shadow-xs dark:bg-slate-800 dark:text-slate-300">
                       <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                      Rendering Page {previewPageNum}...
+                      {t('Rendering Page {page}...', { page: previewPageNum })}
                     </span>
                   </div>
                 )}
@@ -1093,13 +1094,13 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ onBack }) => {
           <div className="space-y-4">
             <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-[#131A26]">
               <h2 className="text-sm font-bold text-slate-900 dark:text-white">
-                Create Signature or Stamp
+                {t('Create Signature or Stamp')}
               </h2>
 
               {/* Creator Type Tabs */}
               <div
                 role="tablist"
-                aria-label="Signature and stamp types"
+                aria-label={t('Signature and stamp types')}
                 className="mt-3 grid grid-cols-4 gap-1 rounded-lg bg-slate-100 p-1 dark:bg-slate-900"
               >
                 <button
@@ -1114,7 +1115,7 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ onBack }) => {
                   }`}
                 >
                   <PenLine className="h-3.5 w-3.5" aria-hidden="true" />
-                  Draw
+                  {t('Draw')}
                 </button>
                 <button
                   type="button"
@@ -1128,7 +1129,7 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ onBack }) => {
                   }`}
                 >
                   <Type className="h-3.5 w-3.5" aria-hidden="true" />
-                  Type
+                  {t('Type')}
                 </button>
                 <button
                   type="button"
@@ -1142,7 +1143,7 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ onBack }) => {
                   }`}
                 >
                   <ImagePlus className="h-3.5 w-3.5" aria-hidden="true" />
-                  Upload PNG
+                  {t('Upload PNG')}
                 </button>
                 <button
                   type="button"
@@ -1156,7 +1157,7 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ onBack }) => {
                   }`}
                 >
                   <Calendar className="h-3.5 w-3.5" aria-hidden="true" />
-                  Date / Text
+                  {t('Date / Text')}
                 </button>
               </div>
 
@@ -1164,7 +1165,7 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ onBack }) => {
               {creatorTab !== 'upload' && (
                 <div className="mt-3 flex items-center justify-between gap-2">
                   <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                    Ink Color
+                    {t('Ink Color')}
                   </span>
                   <div className="flex items-center gap-1.5">
                     {INK_COLORS.map((c) => {
@@ -1173,7 +1174,7 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ onBack }) => {
                         <button
                           key={c.id}
                           type="button"
-                          aria-label={`${c.label} ink`}
+                          aria-label={t('{color} ink', { color: c.label })}
                           aria-pressed={active}
                           onClick={() => setInkHex(c.hex)}
                           className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs font-medium transition-colors ${
@@ -1218,7 +1219,7 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ onBack }) => {
                       className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                     >
                       <Eraser className="h-3.5 w-3.5" aria-hidden="true" />
-                      Clear
+                      {t('Clear')}
                     </button>
                     <button
                       type="button"
@@ -1226,12 +1227,12 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ onBack }) => {
                       className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-rose-600 px-3 py-2 text-xs font-semibold text-white hover:bg-rose-700 transition-colors"
                     >
                       <PenLine className="h-3.5 w-3.5" aria-hidden="true" />
-                      Place Signature on Page {currentPage}
+                      {t('Place Signature on Page {page}', { page: currentPage })}
                     </button>
                   </div>
                   {!hasDrawnInk && (
                     <p className="text-[11px] text-slate-400 dark:text-slate-500">
-                      Sign inside the white box above using your mouse, trackpad, or finger.
+                      {t('Sign inside the white box above using your mouse, trackpad, or finger.')}
                     </p>
                   )}
                 </div>
@@ -1245,14 +1246,14 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ onBack }) => {
                       htmlFor="typed-signature-input"
                       className="block text-xs font-semibold text-slate-600 dark:text-slate-300"
                     >
-                      Full Name or Initials
+                      {t('Full Name or Initials')}
                     </label>
                     <input
                       id="typed-signature-input"
                       type="text"
                       value={typedName}
                       onChange={(e) => setTypedName(e.target.value)}
-                      placeholder="e.g. Alex Morgan"
+                      placeholder={t('e.g. Alex Morgan')}
                       className="mt-1.5 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 focus:border-rose-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                     />
                   </div>
@@ -1266,7 +1267,7 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ onBack }) => {
                       }}
                       className="truncate text-3xl font-semibold select-none"
                     >
-                      {typedName.trim() || 'Signature Preview'}
+                      {typedName.trim() || t('Signature Preview')}
                     </span>
                   </div>
                   <button
@@ -1275,7 +1276,7 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ onBack }) => {
                     className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-rose-600 px-3 py-2.5 text-xs font-semibold text-white hover:bg-rose-700 transition-colors"
                   >
                     <Type className="h-3.5 w-3.5" aria-hidden="true" />
-                    Place Typed Signature on Page {currentPage}
+                    {t('Place Typed Signature on Page {page}', { page: currentPage })}
                   </button>
                 </div>
               )}
@@ -1286,10 +1287,10 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ onBack }) => {
                   <label className="flex cursor-pointer flex-col items-center justify-center rounded-lg border-2 border-dashed border-slate-300 bg-slate-50 px-3 py-5 text-center hover:border-rose-400 dark:border-slate-700 dark:bg-slate-900">
                     <ImagePlus className="h-6 w-6 text-rose-600 dark:text-rose-400" aria-hidden="true" />
                     <span className="mt-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200">
-                      {uploadedSig ? 'Replace Signature PNG' : 'Choose Transparent PNG'}
+                      {uploadedSig ? t('Replace Signature PNG') : t('Choose Transparent PNG')}
                     </span>
                     <span className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                      Kept in RAM only — never saved to disk
+                      {t('Kept in RAM only — never saved to disk')}
                     </span>
                     <input
                       type="file"
@@ -1311,7 +1312,7 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ onBack }) => {
                         onClick={handlePlaceUploadedPng}
                         className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-rose-600 px-3 py-2 text-xs font-semibold text-white hover:bg-rose-700 transition-colors"
                       >
-                        Place PNG on Page {currentPage}
+                        {t('Place PNG on Page {page}', { page: currentPage })}
                       </button>
                     </div>
                   )}
@@ -1327,7 +1328,7 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ onBack }) => {
                     className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2.5 text-xs font-semibold text-rose-700 hover:bg-rose-100 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-300 dark:hover:bg-rose-950/70 transition-colors"
                   >
                     <Calendar className="h-3.5 w-3.5" aria-hidden="true" />
-                    Add Today&apos;s Date ({todayFormatted})
+                    {t("Add Today's Date ({date})", { date: todayFormatted })}
                   </button>
 
                   <div className="border-t border-slate-100 pt-3 dark:border-slate-800">
@@ -1335,14 +1336,14 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ onBack }) => {
                       htmlFor="custom-text-stamp-input"
                       className="block text-xs font-semibold text-slate-600 dark:text-slate-300"
                     >
-                      Custom Text Stamp
+                      {t('Custom Text Stamp')}
                     </label>
                     <input
                       id="custom-text-stamp-input"
                       type="text"
                       value={customStampText}
                       onChange={(e) => setCustomStampText(e.target.value)}
-                      placeholder="e.g. Alex Morgan or APPROVED"
+                      placeholder={t('e.g. Alex Morgan or APPROVED')}
                       className="mt-1.5 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 focus:border-rose-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                     />
                     <button
@@ -1350,7 +1351,7 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ onBack }) => {
                       onClick={() => placeTextOrDateStamp('text', customStampText)}
                       className="mt-2.5 inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-rose-600 px-3 py-2 text-xs font-semibold text-white hover:bg-rose-700 transition-colors"
                     >
-                      Place Text Stamp on Page {currentPage}
+                      {t('Place Text Stamp on Page {page}', { page: currentPage })}
                     </button>
                   </div>
                 </div>
@@ -1361,7 +1362,7 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ onBack }) => {
             <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-[#131A26]">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-bold text-slate-800 dark:text-slate-200">
-                  Placed Stamps ({stamps.length})
+                  {t('Placed Stamps ({n})', { n: stamps.length })}
                 </span>
                 {stamps.length > 0 && (
                   <button
@@ -1369,14 +1370,14 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ onBack }) => {
                     onClick={handleClearAllStamps}
                     className="text-xs font-medium text-slate-500 hover:text-rose-600 dark:text-slate-400 dark:hover:text-rose-400"
                   >
-                    Remove All
+                    {t('Remove All')}
                   </button>
                 )}
               </div>
 
               {stamps.length === 0 ? (
                 <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
-                  No stamps placed yet. Create a signature, date, or text stamp above, then drag and resize it directly on the page.
+                  {t('No stamps placed yet. Create a signature, date, or text stamp above, then drag and resize it directly on the page.')}
                 </p>
               ) : (
                 <ul className="mt-2.5 max-h-40 space-y-1.5 overflow-y-auto">
@@ -1398,14 +1399,14 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ onBack }) => {
                         className="min-w-0 flex-1 truncate text-left font-medium text-slate-700 dark:text-slate-200"
                       >
                         <span className="font-mono text-[11px] text-slate-400">
-                          P{s.pageNumber}
+                          {t('P{page}', { page: s.pageNumber })}
                         </span>{' '}
                         {s.label}
                       </button>
                       <button
                         type="button"
                         onClick={() => handleDeleteStamp(s.id)}
-                        aria-label={`Remove ${s.label} on page ${s.pageNumber}`}
+                        aria-label={t('Remove {name} on page {page}', { name: s.label, page: s.pageNumber })}
                         className="rounded p-1 text-slate-400 hover:bg-rose-100 hover:text-rose-600 dark:hover:bg-rose-950/60 dark:hover:text-rose-400"
                       >
                         <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
@@ -1448,7 +1449,7 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ onBack }) => {
                 className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-lg bg-rose-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-rose-700 disabled:opacity-50 transition-colors shadow-xs"
               >
                 <ShieldCheck className="h-4 w-4" aria-hidden="true" />
-                Apply &amp; Protect PDF
+                {t('Apply & Protect PDF')}
               </button>
             </div>
           </div>
@@ -1462,8 +1463,9 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ onBack }) => {
                   {sourceFile.name}
                 </div>
                 <div className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-                  {formatFileSize(sourceFile.size)} · {currentPageStamps.length} stamp
-                  {currentPageStamps.length === 1 ? '' : 's'} on this page
+                  {formatFileSize(sourceFile.size)} · {t(currentPageStamps.length === 1 ? '{n} stamp on this page' : '{n} stamps on this page', {
+                      n: currentPageStamps.length,
+                    })}
                 </div>
               </div>
 
@@ -1475,10 +1477,10 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ onBack }) => {
                   className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-45 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
                 >
                   <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
-                  Prev
+                  {t('Prev')}
                 </button>
                 <span className="px-1 text-xs font-semibold text-slate-600 dark:text-slate-300 tabular-nums">
-                  Page {currentPage} of {Math.max(1, totalPages)}
+                  {t('Page {page} of {total}', { page: currentPage, total: Math.max(1, totalPages) })}
                 </span>
                 <button
                   type="button"
@@ -1486,7 +1488,7 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ onBack }) => {
                   disabled={pageLoading || currentPage >= totalPages}
                   className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-45 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
                 >
-                  Next
+                  {t('Next')}
                   <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
                 </button>
                 <button
@@ -1495,7 +1497,7 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ onBack }) => {
                   disabled={processing}
                   className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
                 >
-                  Change PDF
+                  {t('Change PDF')}
                 </button>
               </div>
             </div>
@@ -1506,7 +1508,7 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ onBack }) => {
                 <div className="absolute inset-0 z-20 flex items-center justify-center bg-white/60 dark:bg-slate-950/60">
                   <span className="inline-flex items-center gap-1.5 rounded-md bg-white px-3 py-1.5 text-xs font-medium text-slate-600 shadow-xs dark:bg-slate-800 dark:text-slate-300">
                     <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                    Rendering Page {currentPage}...
+                    {t('Rendering Page {page}...', { page: currentPage })}
                   </span>
                 </div>
               )}
@@ -1586,7 +1588,7 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ onBack }) => {
                         {/* Delete Button */}
                         <button
                           type="button"
-                          aria-label={`Delete ${stamp.label}`}
+                          aria-label={t('Delete {name}', { name: stamp.label })}
                           onPointerDown={(e) => e.stopPropagation()}
                           onClick={(e) => {
                             e.stopPropagation();
@@ -1600,7 +1602,7 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ onBack }) => {
                         {/* Resize Handle */}
                         <button
                           type="button"
-                          aria-label={`Resize ${stamp.label}`}
+                          aria-label={t('Resize {name}', { name: stamp.label })}
                           onPointerDown={(e) => handleStampPointerDown(e, stamp, 'resize')}
                           onPointerMove={handleStampPointerMove}
                           onPointerUp={handleStampPointerUp}

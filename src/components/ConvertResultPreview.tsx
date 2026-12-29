@@ -7,6 +7,7 @@ import { ChevronLeft, ChevronRight, Eye, EyeOff, Loader2 } from 'lucide-react';
 import { getDefaultPreviewOpen, normalizePreviewText } from '../utils/formatters';
 import { openPdf } from '../utils/openPdf';
 import type { ConversionOutput } from '../utils/pdfEngine';
+import { t } from '../utils/i18n';
 
 interface ConvertResultPreviewProps {
   result: ConversionOutput;
@@ -68,9 +69,9 @@ function detectPreviewKind(result: ConversionOutput): PreviewKind {
 }
 
 function getOrientationLabel(w: number, h: number): string {
-  if (w > h) return 'Landscape';
-  if (h > w) return 'Portrait';
-  return 'Square';
+  if (w > h) return t('Landscape');
+  if (h > w) return t('Portrait');
+  return t('Square');
 }
 
 export const ConvertResultPreview: React.FC<ConvertResultPreviewProps> = ({ result }) => {
@@ -146,7 +147,7 @@ export const ConvertResultPreview: React.FC<ConvertResultPreviewProps> = ({ resu
         setPdfDocReadyTick((t) => t + 1);
       } catch (err) {
         if (!cancelled) {
-          setPdfError(err instanceof Error ? err.message : 'Unable to preview PDF.');
+          setPdfError(err instanceof Error ? err.message : t('Unable to preview PDF.'));
           setPdfLoading(false);
         }
       }
@@ -197,7 +198,7 @@ export const ConvertResultPreview: React.FC<ConvertResultPreviewProps> = ({ resu
         canvas.width = Math.max(1, Math.round(viewport.width));
         canvas.height = Math.max(1, Math.round(viewport.height));
         const ctx = canvas.getContext('2d', { alpha: false });
-        if (!ctx) throw new Error('Canvas 2D context unavailable.');
+        if (!ctx) throw new Error(t('Canvas 2D context unavailable.'));
 
         ctx.fillStyle = '#FFFFFF';
         ctx.fillRect(0, 0, canvas.width, canvas.height);
@@ -217,7 +218,7 @@ export const ConvertResultPreview: React.FC<ConvertResultPreviewProps> = ({ resu
         if (cancelled) return;
         const msg = err instanceof Error ? err.message : String(err);
         if (!/cancelled/i.test(msg)) {
-          setPdfError('Could not render PDF page preview.');
+          setPdfError(t('Could not render PDF page preview.'));
         }
         setPdfRendering(false);
       }
@@ -302,7 +303,7 @@ export const ConvertResultPreview: React.FC<ConvertResultPreviewProps> = ({ resu
         }
       } catch {
         if (!cancelled) {
-          setImageError('Could not load image preview.');
+          setImageError(t('Could not load image preview.'));
           setImageLoading(false);
         }
       }
@@ -358,7 +359,7 @@ export const ConvertResultPreview: React.FC<ConvertResultPreviewProps> = ({ resu
         }
       } catch {
         if (!cancelled) {
-          setImageError('Could not decode generated image preview.');
+          setImageError(t('Could not decode generated image preview.'));
         }
       }
     };
@@ -407,7 +408,7 @@ export const ConvertResultPreview: React.FC<ConvertResultPreviewProps> = ({ resu
           const wb = XLSX.read(buf, { type: 'array' });
           const firstSheetName = wb.SheetNames[0];
           if (!firstSheetName) {
-            throw new Error('Spreadsheet contains no sheets.');
+            throw new Error(t('Spreadsheet contains no sheets.'));
           }
           const sheet = wb.Sheets[firstSheetName];
           const rawRows = XLSX.utils.sheet_to_json<unknown[]>(sheet, {
@@ -459,7 +460,7 @@ export const ConvertResultPreview: React.FC<ConvertResultPreviewProps> = ({ resu
         setDocLoading(false);
       } catch (err) {
         if (!cancelled) {
-          setDocError(err instanceof Error ? err.message : 'Unable to generate preview.');
+          setDocError(err instanceof Error ? err.message : t('Unable to generate preview.'));
           setDocLoading(false);
         }
       }
@@ -483,7 +484,7 @@ export const ConvertResultPreview: React.FC<ConvertResultPreviewProps> = ({ resu
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-slate-600 dark:text-slate-300">
-          <span>Result Preview</span>
+          <span>{t('Result Preview')}</span>
           {kind === 'pdf' && pdfPageMeta && isOpen && (
             <span className="font-normal text-slate-500 dark:text-slate-400 tabular-nums">
               · {pdfPageMeta.w} × {pdfPageMeta.h} pt ({getOrientationLabel(pdfPageMeta.w, pdfPageMeta.h)})
@@ -505,12 +506,12 @@ export const ConvertResultPreview: React.FC<ConvertResultPreviewProps> = ({ resu
           {isOpen ? (
             <>
               <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
-              Hide Preview
+              {t('Hide Preview')}
             </>
           ) : (
             <>
               <Eye className="h-3.5 w-3.5" aria-hidden="true" />
-              Show Preview
+              {t('Show Preview')}
             </>
           )}
         </button>
@@ -529,10 +530,10 @@ export const ConvertResultPreview: React.FC<ConvertResultPreviewProps> = ({ resu
                   className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-45 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                 >
                   <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
-                  Prev
+                  {t('Prev')}
                 </button>
                 <span className="text-xs font-medium text-slate-600 dark:text-slate-300 tabular-nums">
-                  Page {pdfPageNum} of {pdfTotalPages}
+                  {t('Page {page} of {total}', { page: pdfPageNum, total: pdfTotalPages })}
                 </span>
                 <button
                   type="button"
@@ -540,7 +541,7 @@ export const ConvertResultPreview: React.FC<ConvertResultPreviewProps> = ({ resu
                   disabled={pdfLoading || pdfPageNum >= pdfTotalPages}
                   className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-45 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                 >
-                  Next
+                  {t('Next')}
                   <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
                 </button>
               </div>
@@ -555,7 +556,7 @@ export const ConvertResultPreview: React.FC<ConvertResultPreviewProps> = ({ resu
                     <div className="absolute inset-0 z-10 flex items-center justify-center bg-white/60 dark:bg-slate-950/60">
                       <span className="inline-flex items-center gap-1.5 rounded-md bg-white px-2.5 py-1 text-xs font-medium text-slate-600 shadow-xs dark:bg-slate-800 dark:text-slate-300">
                         <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                        Rendering page...
+                        {t('Rendering page...')}
                       </span>
                     </div>
                   )}
@@ -584,10 +585,10 @@ export const ConvertResultPreview: React.FC<ConvertResultPreviewProps> = ({ resu
                     className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-45 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                   >
                     <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
-                    Prev
+                    {t('Prev')}
                   </button>
                   <span className="text-xs font-medium text-slate-600 dark:text-slate-300 tabular-nums">
-                    Image {activeImageIdx + 1} of {imageSources.length}
+                    {t('Image {n} of {total}', { n: activeImageIdx + 1, total: imageSources.length })}
                     {imageSources[activeImageIdx] ? ` · ${imageSources[activeImageIdx].name}` : ''}
                   </span>
                   <button
@@ -599,7 +600,7 @@ export const ConvertResultPreview: React.FC<ConvertResultPreviewProps> = ({ resu
                     disabled={activeImageIdx >= imageSources.length - 1}
                     className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-45 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                   >
-                    Next
+                    {t('Next')}
                     <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
                   </button>
                 </div>
@@ -612,13 +613,13 @@ export const ConvertResultPreview: React.FC<ConvertResultPreviewProps> = ({ resu
               ) : imageLoading || !activeImageUrl ? (
                 <div className="flex min-h-[140px] items-center justify-center text-xs text-slate-500 dark:text-slate-400">
                   <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                  Loading image preview...
+                  {t('Loading image preview...')}
                 </div>
               ) : (
                 <div className="flex items-center justify-center rounded-md bg-white p-2 dark:bg-slate-950">
                   <img
                     src={activeImageUrl}
-                    alt={`${imageSources[activeImageIdx]?.name || result.fileName} preview`}
+                    alt={t('{name} preview', { name: imageSources[activeImageIdx]?.name || result.fileName })}
                     onLoad={(e) => {
                       setImageDims({
                         w: e.currentTarget.naturalWidth,
@@ -642,7 +643,7 @@ export const ConvertResultPreview: React.FC<ConvertResultPreviewProps> = ({ resu
                           setImageDims(null);
                           setActiveImageIdx(thumb.index);
                         }}
-                        aria-label={`Preview ${thumb.name}`}
+                        aria-label={t('Preview {name}', { name: thumb.name })}
                         aria-current={selected ? 'true' : undefined}
                         className={`overflow-hidden rounded-md border bg-white p-1 transition-colors dark:bg-slate-950 ${
                           selected
@@ -652,7 +653,7 @@ export const ConvertResultPreview: React.FC<ConvertResultPreviewProps> = ({ resu
                       >
                         <img
                           src={thumb.url}
-                          alt={`${thumb.name} thumbnail`}
+                          alt={t('{name} thumbnail', { name: thumb.name })}
                           className="h-14 w-full object-contain"
                         />
                       </button>
@@ -673,13 +674,16 @@ export const ConvertResultPreview: React.FC<ConvertResultPreviewProps> = ({ resu
               ) : docLoading ? (
                 <div className="flex min-h-[100px] items-center justify-center text-xs text-slate-500 dark:text-slate-400">
                   <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                  Loading spreadsheet preview...
+                  {t('Loading spreadsheet preview...')}
                 </div>
               ) : excelPreview && excelPreview.rows.length > 0 ? (
                 <div>
                   <div className="mb-2 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
-                    Sheet &ldquo;{excelPreview.sheetName}&rdquo; · Showing{' '}
-                    {excelPreview.rows.length} of {excelPreview.totalRows} rows
+                    {t('Sheet “{name}” · Showing {shown} of {total} rows', {
+                      name: excelPreview.sheetName,
+                      shown: excelPreview.rows.length,
+                      total: excelPreview.totalRows,
+                    })}
                   </div>
                   <div className="max-h-72 overflow-auto rounded-md border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-950">
                     <table className="min-w-full border-collapse text-left text-xs">
@@ -691,7 +695,7 @@ export const ConvertResultPreview: React.FC<ConvertResultPreviewProps> = ({ resu
                               title={cell}
                               className="max-w-[200px] truncate border-b border-r border-slate-200 px-2.5 py-1.5 font-semibold last:border-r-0 dark:border-slate-700"
                             >
-                              {cell || `Col ${cIdx + 1}`}
+                              {cell || t('Col {n}', { n: cIdx + 1 })}
                             </th>
                           ))}
                         </tr>
@@ -719,7 +723,7 @@ export const ConvertResultPreview: React.FC<ConvertResultPreviewProps> = ({ resu
                 </div>
               ) : (
                 <div className="py-4 text-center text-xs text-slate-500 dark:text-slate-400">
-                  No rows available to preview.
+                  {t('No rows available to preview.')}
                 </div>
               )}
             </div>
@@ -735,7 +739,7 @@ export const ConvertResultPreview: React.FC<ConvertResultPreviewProps> = ({ resu
               ) : docLoading ? (
                 <div className="flex min-h-[100px] items-center justify-center text-xs text-slate-500 dark:text-slate-400">
                   <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                  Loading document preview...
+                  {t('Loading document preview...')}
                 </div>
               ) : textPreview && textPreview.text ? (
                 <pre
@@ -744,11 +748,11 @@ export const ConvertResultPreview: React.FC<ConvertResultPreviewProps> = ({ resu
                   }`}
                 >
                   {textPreview.text}
-                  {textPreview.truncated ? '\n\n… (preview truncated; download file for full content)' : ''}
+                  {textPreview.truncated ? `\n\n${t('… (preview truncated; download file for full content)')}` : ''}
                 </pre>
               ) : (
                 <div className="py-4 text-center text-xs text-slate-500 dark:text-slate-400">
-                  No readable text content found to preview.
+                  {t('No readable text content found to preview.')}
                 </div>
               )}
             </div>

@@ -9,6 +9,7 @@ import {
 import { formatFileSize } from '../utils/formatters';
 import type { CompressionOutput, ConversionOutput } from '../utils/pdfEngine';
 import { ConvertResultPreview } from './ConvertResultPreview';
+import { t } from '../utils/i18n';
 
 interface ResultCardProps {
   processing: boolean;
@@ -89,7 +90,7 @@ export const ResultCard: React.FC<ResultCardProps> = ({
         aria-live="polite"
       >
         <div className="flex items-center justify-between text-sm font-medium text-slate-700 dark:text-slate-200">
-          <span>{statusMessage || 'Processing locally...'}</span>
+          <span>{statusMessage || t('Processing locally...')}</span>
           <span className="font-mono tabular-nums text-rose-600 dark:text-rose-400">
             {progress}%
           </span>
@@ -117,7 +118,7 @@ export const ResultCard: React.FC<ResultCardProps> = ({
           />
           <div className="flex-1">
             <h3 className="text-base font-bold text-rose-900 dark:text-rose-200">
-              Could not complete operation
+              {t('Could not complete operation')}
             </h3>
             <p className="mt-1 text-sm text-rose-800 dark:text-rose-300">{error}</p>
             <div className="mt-4">
@@ -127,7 +128,7 @@ export const ResultCard: React.FC<ResultCardProps> = ({
                 className="inline-flex items-center gap-1.5 rounded-lg border border-rose-300 bg-white px-4 py-2 text-sm font-semibold text-rose-700 hover:bg-rose-50 dark:border-rose-800 dark:bg-slate-900 dark:text-rose-300 dark:hover:bg-slate-800 transition-colors"
               >
                 <RotateCcw className="h-4 w-4" aria-hidden="true" />
-                Clear / Try Another File
+                {t('Clear / Try Another File')}
               </button>
             </div>
           </div>
@@ -162,18 +163,18 @@ export const ResultCard: React.FC<ResultCardProps> = ({
           </div>
           <div className="min-w-0">
             <h3 className="text-base font-bold text-slate-900 dark:text-white">
-              Ready to Download
+              {t('Ready to Download')}
             </h3>
             {hasMultipleDirectFiles ? (
               <p className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-sm text-slate-600 dark:text-slate-300">
                 <span className="font-medium tabular-nums">
-                  {individualItems.length} direct image files (no ZIP)
+                  {t('{n} direct image files (no ZIP)', { n: individualItems.length })}
                 </span>
                 <span className="text-slate-400" aria-hidden="true">
                   ·
                 </span>
                 <span className="font-mono tabular-nums whitespace-nowrap">
-                  {formatFileSize(totalDirectSize)} total
+                  {t('{size} total', { size: formatFileSize(totalDirectSize) })}
                 </span>
               </p>
             ) : (
@@ -193,7 +194,7 @@ export const ResultCard: React.FC<ResultCardProps> = ({
                       ·
                     </span>
                     <span className="tabular-nums whitespace-nowrap">
-                      {result.pageCount} {result.pageCount === 1 ? 'page' : 'pages'}
+                      {t(result.pageCount === 1 ? '{n} page' : '{n} pages', { n: result.pageCount })}
                     </span>
                   </>
                 ) : null}
@@ -210,7 +211,7 @@ export const ResultCard: React.FC<ResultCardProps> = ({
               className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700 transition-colors whitespace-nowrap shrink-0 shadow-xs"
             >
               <Download className="h-4 w-4" aria-hidden="true" />
-              Download All {individualItems.length} Images
+              {t('Download All {n} Images', { n: individualItems.length })}
             </button>
           ) : (
             <a
@@ -227,7 +228,7 @@ export const ResultCard: React.FC<ResultCardProps> = ({
               ) : (
                 <Download className="h-4 w-4" aria-hidden="true" />
               )}
-              {result.isZip ? 'Download ZIP' : 'Download Result'}
+              {result.isZip ? t('Download ZIP') : t('Download Result')}
             </a>
           )}
 
@@ -237,7 +238,7 @@ export const ResultCard: React.FC<ResultCardProps> = ({
             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 transition-colors whitespace-nowrap shrink-0"
           >
             <RotateCcw className="h-4 w-4" aria-hidden="true" />
-            Clear / Convert Another File
+            {t('Clear / Convert Another File')}
           </button>
         </div>
       </div>
@@ -249,7 +250,7 @@ export const ResultCard: React.FC<ResultCardProps> = ({
       {hasMultipleDirectFiles && (
         <div className="mt-5 border-t border-slate-100 pt-4 dark:border-slate-800">
           <div className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-            Converted Images — Download Directly
+            {t('Converted Images — Download Directly')}
           </div>
           <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3">
             {individualItems.map((item) => {
@@ -263,7 +264,7 @@ export const ResultCard: React.FC<ResultCardProps> = ({
                     <div className="flex h-36 items-center justify-center bg-white p-2 dark:bg-slate-950">
                       <img
                         src={item.url}
-                        alt={`${item.fileName} preview`}
+                        alt={t('{name} preview', { name: item.fileName })}
                         className="max-h-full max-w-full object-contain"
                       />
                     </div>
@@ -287,7 +288,7 @@ export const ResultCard: React.FC<ResultCardProps> = ({
                       className="inline-flex w-full items-center justify-center gap-1.5 rounded-md bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 transition-colors whitespace-nowrap"
                     >
                       <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                      Download {extLabel}
+                      {t('Download {type}', { type: extLabel })}
                     </a>
                   </div>
                 </div>
@@ -300,19 +301,19 @@ export const ResultCard: React.FC<ResultCardProps> = ({
       {isCompression && (
         <div className="mt-5 grid grid-cols-3 gap-4 border-t border-slate-100 pt-4 dark:border-slate-800">
           <div>
-            <div className="text-xs text-slate-500 dark:text-slate-400">Original Size</div>
+            <div className="text-xs text-slate-500 dark:text-slate-400">{t('Original Size')}</div>
             <div className="mt-0.5 font-mono text-base font-semibold tabular-nums text-slate-900 dark:text-white">
               {formatFileSize(result.originalSize)}
             </div>
           </div>
           <div>
-            <div className="text-xs text-slate-500 dark:text-slate-400">New Size</div>
+            <div className="text-xs text-slate-500 dark:text-slate-400">{t('New Size')}</div>
             <div className="mt-0.5 font-mono text-base font-semibold tabular-nums text-slate-900 dark:text-white">
               {formatFileSize(result.compressedSize)}
             </div>
           </div>
           <div>
-            <div className="text-xs text-slate-500 dark:text-slate-400">Space Saved</div>
+            <div className="text-xs text-slate-500 dark:text-slate-400">{t('Space Saved')}</div>
             <div
               className={`mt-0.5 font-mono text-base font-bold tabular-nums ${
                 result.savedPercent > 0
@@ -322,7 +323,7 @@ export const ResultCard: React.FC<ResultCardProps> = ({
             >
               {result.savedPercent > 0
                 ? `${result.savedPercent}% (${formatFileSize(result.savedBytes)})`
-                : '0% (Already minimal)'}
+                : t('0% (Already minimal)')}
             </div>
           </div>
         </div>
@@ -335,7 +336,7 @@ export const ResultCard: React.FC<ResultCardProps> = ({
       {!enableRichPreview && result.previewText && (
         <div className="mt-4 border-t border-slate-100 pt-4 dark:border-slate-800">
           <div className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-            Extracted Output Preview
+            {t('Extracted Output Preview')}
           </div>
           <pre className="mt-2 max-h-40 overflow-y-auto whitespace-pre-wrap rounded-lg bg-slate-50 p-3 font-mono text-xs text-slate-700 dark:bg-slate-900 dark:text-slate-300">
             {result.previewText}
@@ -347,7 +348,7 @@ export const ResultCard: React.FC<ResultCardProps> = ({
       {!enableRichPreview && !hasMultipleDirectFiles && result.previewImageUrls && result.previewImageUrls.length > 0 && (
         <div className="mt-4 border-t border-slate-100 pt-4 dark:border-slate-800">
           <div className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-            Rendered Image Preview
+            {t('Rendered Image Preview')}
           </div>
           <div className="mt-2 grid grid-cols-2 gap-3 sm:grid-cols-4">
             {result.previewImageUrls.map((url, idx) => (
@@ -357,7 +358,7 @@ export const ResultCard: React.FC<ResultCardProps> = ({
               >
                 <img
                   src={url}
-                  alt={`Rendered page ${idx + 1}`}
+                  alt={t('Rendered page {page}', { page: idx + 1 })}
                   className="h-32 w-full object-contain"
                 />
               </div>

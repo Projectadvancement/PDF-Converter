@@ -36,6 +36,7 @@ import {
 import { DropZone } from './DropZone';
 import { ResultCard } from './ResultCard';
 import { StepHeader } from './StepHeader';
+import { t } from '../utils/i18n';
 
 interface ConverterToolProps {
   initialFrom?: SourceFormat;
@@ -102,7 +103,10 @@ export const ConverterTool: React.FC<ConverterToolProps> = ({
     const firstDetected = detectSourceFormat(picked[0].name, picked[0].type);
     if (!firstDetected) {
       setError(
-        `Unsupported file type for "${picked[0].name}". Supported formats: PDF, DOCX, PowerPoint (.pptx), Excel (.xlsx, .xls), CSV, Markdown (.md), TXT, PNG, JPG, and WebP.`
+        t(
+          'Unsupported file type for "{name}". Supported formats: PDF, DOCX, PowerPoint (.pptx), Excel (.xlsx, .xls), CSV, Markdown (.md), TXT, PNG, JPG, and WebP.',
+          { name: picked[0].name }
+        )
       );
       return;
     }
@@ -125,8 +129,8 @@ export const ConverterTool: React.FC<ConverterToolProps> = ({
       accepted.length === picked.length
         ? ''
         : isImage
-          ? 'Only the images were added. Convert other files separately.'
-          : `Only "${picked[0].name}" was added. Documents are converted one at a time.`
+          ? t('Only the images were added. Convert other files separately.')
+          : t('Only "{name}" was added. Documents are converted one at a time.', { name: picked[0].name })
     );
   };
 
@@ -140,7 +144,7 @@ export const ConverterTool: React.FC<ConverterToolProps> = ({
     if (files.length === 0) return;
     setProcessing(true);
     setProgress(8);
-    setStatusMsg('Starting conversion...');
+    setStatusMsg(t('Starting conversion...'));
     setError(null);
     setResult(null);
 
@@ -161,7 +165,7 @@ export const ConverterTool: React.FC<ConverterToolProps> = ({
       );
       setResult(out);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Conversion failed.');
+      setError(err instanceof Error ? err.message : t('Conversion failed.'));
     } finally {
       setProcessing(false);
     }
@@ -186,10 +190,10 @@ export const ConverterTool: React.FC<ConverterToolProps> = ({
   return (
     <section className="mx-auto max-w-4xl px-4 py-8 sm:px-6">
       <StepHeader
-        title="Document & Image Converter"
-        description="Convert PDFs, Word (.docx), PowerPoint (.pptx), Excel (.xlsx, .xls, .csv), Markdown, plain text, and images completely offline."
+        title={t('Document & Image Converter')}
+        description={t('Convert PDFs, Word (.docx), PowerPoint (.pptx), Excel (.xlsx, .xls, .csv), Markdown, plain text, and images completely offline.')}
         currentStep={currentStep}
-        step2Label="Pick Target Format & Convert"
+        step2Label={t('Pick Target Format & Convert')}
         onBack={onBack}
       />
 
@@ -204,7 +208,7 @@ export const ConverterTool: React.FC<ConverterToolProps> = ({
               htmlFor="from-format-select"
               className="block text-xs font-semibold text-slate-600 dark:text-slate-300"
             >
-              From Format
+              {t('From Format')}
             </label>
             <select
               id="from-format-select"
@@ -229,7 +233,7 @@ export const ConverterTool: React.FC<ConverterToolProps> = ({
               htmlFor="to-format-select"
               className="block text-xs font-semibold text-slate-600 dark:text-slate-300"
             >
-              To Format
+              {t('To Format')}
             </label>
             <select
               id="to-format-select"
@@ -253,7 +257,7 @@ export const ConverterTool: React.FC<ConverterToolProps> = ({
         <div className="mt-4 space-y-4 border-t border-slate-100 pt-4 dark:border-slate-800">
           <fieldset>
             <legend className="text-xs font-semibold text-slate-600 dark:text-slate-300">
-              Computer Performance
+              {t('Computer Performance')}
             </legend>
             <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
               <button
@@ -278,9 +282,9 @@ export const ConverterTool: React.FC<ConverterToolProps> = ({
                   aria-hidden="true"
                 />
                 <span className="min-w-0">
-                  <span className="block text-xs font-bold">Eco</span>
+                  <span className="block text-xs font-bold">{t('Eco')}</span>
                   <span className="mt-0.5 block text-[11px] leading-snug text-slate-500 dark:text-slate-400">
-                    1.0× fast & light, ideal for large files
+                    {t('1.0× fast & light, ideal for large files')}
                   </span>
                 </span>
               </button>
@@ -307,9 +311,9 @@ export const ConverterTool: React.FC<ConverterToolProps> = ({
                   aria-hidden="true"
                 />
                 <span className="min-w-0">
-                  <span className="block text-xs font-bold">Standard (Default)</span>
+                  <span className="block text-xs font-bold">{t('Standard (Default)')}</span>
                   <span className="mt-0.5 block text-[11px] leading-snug text-slate-500 dark:text-slate-400">
-                    1.75× balanced everyday quality
+                    {t('1.75× balanced everyday quality')}
                   </span>
                 </span>
               </button>
@@ -336,9 +340,9 @@ export const ConverterTool: React.FC<ConverterToolProps> = ({
                   aria-hidden="true"
                 />
                 <span className="min-w-0">
-                  <span className="block text-xs font-bold">Pro</span>
+                  <span className="block text-xs font-bold">{t('Pro')}</span>
                   <span className="mt-0.5 block text-[11px] leading-snug text-slate-500 dark:text-slate-400">
-                    2.5× sharp HD detail
+                    {t('2.5× sharp HD detail')}
                   </span>
                 </span>
               </button>
@@ -365,9 +369,9 @@ export const ConverterTool: React.FC<ConverterToolProps> = ({
                   aria-hidden="true"
                 />
                 <span className="min-w-0">
-                  <span className="block text-xs font-bold">Ultra</span>
+                  <span className="block text-xs font-bold">{t('Ultra')}</span>
                   <span className="mt-0.5 block text-[11px] leading-snug text-slate-500 dark:text-slate-400">
-                    3.0× print-grade precision
+                    {t('3.0× print-grade precision')}
                   </span>
                 </span>
               </button>
@@ -377,7 +381,7 @@ export const ConverterTool: React.FC<ConverterToolProps> = ({
           {(isPdfToImage || isImageToImage) && (
             <fieldset>
               <legend className="text-xs font-semibold text-slate-600 dark:text-slate-300">
-                {isImageToImage ? 'Multiple Image Output' : 'Multi-Page Image Output'}
+                {isImageToImage ? t('Multiple Image Output') : t('Multi-Page Image Output')}
               </legend>
               <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2 md:max-w-lg">
                 <button
@@ -402,9 +406,9 @@ export const ConverterTool: React.FC<ConverterToolProps> = ({
                     aria-hidden="true"
                   />
                   <span className="min-w-0">
-                    <span className="block text-xs font-bold">Direct Images (No ZIP)</span>
+                    <span className="block text-xs font-bold">{t('Direct Images (No ZIP)')}</span>
                     <span className="mt-0.5 block text-[11px] leading-snug text-slate-500 dark:text-slate-400">
-                      Save .{toFormat} files directly right away
+                      {t('Save .{ext} files directly right away', { ext: toFormat })}
                     </span>
                   </span>
                 </button>
@@ -431,9 +435,9 @@ export const ConverterTool: React.FC<ConverterToolProps> = ({
                     aria-hidden="true"
                   />
                   <span className="min-w-0">
-                    <span className="block text-xs font-bold">ZIP Archive (.zip)</span>
+                    <span className="block text-xs font-bold">{t('ZIP Archive (.zip)')}</span>
                     <span className="mt-0.5 block text-[11px] leading-snug text-slate-500 dark:text-slate-400">
-                      Bundle all pages in one .zip file
+                      {t('Bundle all pages in one .zip file')}
                     </span>
                   </span>
                 </button>
@@ -449,15 +453,15 @@ export const ConverterTool: React.FC<ConverterToolProps> = ({
             <DropZone
               accept={acceptAll}
               multiple
-              title={`Drop your ${FORMAT_META[fromFormat].extension.toUpperCase()} or any supported file`}
-              subtitle="Accepts PDF, DOCX, PowerPoint (.pptx), Excel (.xlsx, .xls, .csv), Markdown (.md), TXT, PNG, JPG, and WebP — auto-detects on drop"
+              title={t('Drop your {type} or any supported file', { type: FORMAT_META[fromFormat].extension.toUpperCase() })}
+              subtitle={t('Accepts PDF, DOCX, PowerPoint (.pptx), Excel (.xlsx, .xls, .csv), Markdown (.md), TXT, PNG, JPG, and WebP — auto-detects on drop')}
               onFilesSelected={handleFilesSelected}
             />
 
             {/* Quick Local Sample Loaders */}
             <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-[#131A26]">
               <div className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-                No file handy? Test offline with a locally generated sample:
+                {t('No file handy? Test offline with a locally generated sample:')}
               </div>
               <div className="mt-2.5 flex flex-wrap gap-2">
                 <button
@@ -466,7 +470,7 @@ export const ConverterTool: React.FC<ConverterToolProps> = ({
                   className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                 >
                   <Sparkles className="h-3.5 w-3.5 text-rose-600 dark:text-rose-400" aria-hidden="true" />
-                  Sample 2-Page PDF
+                  {t('Sample 2-Page PDF')}
                 </button>
                 <button
                   type="button"
@@ -474,7 +478,7 @@ export const ConverterTool: React.FC<ConverterToolProps> = ({
                   className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                 >
                   <Sparkles className="h-3.5 w-3.5 text-rose-600 dark:text-rose-400" aria-hidden="true" />
-                  Sample Markdown (.md)
+                  {t('Sample Markdown (.md)')}
                 </button>
                 <button
                   type="button"
@@ -482,7 +486,7 @@ export const ConverterTool: React.FC<ConverterToolProps> = ({
                   className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                 >
                   <Sparkles className="h-3.5 w-3.5 text-rose-600 dark:text-rose-400" aria-hidden="true" />
-                  Sample PNG Image
+                  {t('Sample PNG Image')}
                 </button>
                 <button
                   type="button"
@@ -490,7 +494,7 @@ export const ConverterTool: React.FC<ConverterToolProps> = ({
                   className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                 >
                   <Sparkles className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" aria-hidden="true" />
-                  Sample Scanned PDF
+                  {t('Sample Scanned PDF')}
                 </button>
               </div>
             </div>
@@ -504,10 +508,10 @@ export const ConverterTool: React.FC<ConverterToolProps> = ({
             <div className="flex items-center justify-between gap-3 border-b border-slate-100 pb-4 dark:border-slate-800">
               <div>
                 <h2 className="text-base font-bold text-slate-900 dark:text-white">
-                  Selected {files.length === 1 ? 'File' : `${files.length} Images`}
+                  {files.length === 1 ? t('Selected File') : t('Selected {n} Images', { n: files.length })}
                 </h2>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Detected source format: {FORMAT_META[fromFormat].label}
+                  {t('Detected source format: {format}', { format: FORMAT_META[fromFormat].label })}
                 </p>
               </div>
               <button
@@ -515,7 +519,7 @@ export const ConverterTool: React.FC<ConverterToolProps> = ({
                 onClick={handleReset}
                 className="rounded-lg px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
               >
-                Change File
+                {t('Change File')}
               </button>
             </div>
 
@@ -542,7 +546,7 @@ export const ConverterTool: React.FC<ConverterToolProps> = ({
                         setFiles((prev) => prev.filter((_, i) => i !== idx));
                         setResult(null);
                       }}
-                      aria-label={`Remove ${f.name}`}
+                      aria-label={t('Remove {name}', { name: f.name })}
                       className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/40 dark:hover:text-rose-400"
                     >
                       <Trash2 className="h-4 w-4" />
@@ -560,7 +564,7 @@ export const ConverterTool: React.FC<ConverterToolProps> = ({
             {/* Target Format Buttons */}
             <div className="mt-5 border-t border-slate-100 pt-5 dark:border-slate-800">
               <div className="text-xs font-semibold text-slate-600 dark:text-slate-300">
-                Convert To
+                {t('Convert To')}
               </div>
               <div className="mt-2.5 flex flex-wrap gap-2">
                 {availableTargets.map((target) => {
@@ -589,7 +593,7 @@ export const ConverterTool: React.FC<ConverterToolProps> = ({
               {isImageToPdf && (
                 <div className="mt-4">
                   <div className="text-xs font-semibold text-slate-600 dark:text-slate-300">
-                    PDF Page Size
+                    {t('PDF Page Size')}
                   </div>
                   <div className="mt-2 inline-flex rounded-lg bg-slate-100 p-1 dark:bg-slate-900">
                     <button
@@ -604,7 +608,7 @@ export const ConverterTool: React.FC<ConverterToolProps> = ({
                           : 'text-slate-600 hover:text-slate-900 dark:text-slate-400'
                       }`}
                     >
-                      A4 Page (Centered)
+                      {t('A4 Page (Centered)')}
                     </button>
                     <button
                       type="button"
@@ -618,7 +622,7 @@ export const ConverterTool: React.FC<ConverterToolProps> = ({
                           : 'text-slate-600 hover:text-slate-900 dark:text-slate-400'
                       }`}
                     >
-                      Fit to Image Size
+                      {t('Fit to Image Size')}
                     </button>
                   </div>
                 </div>
@@ -633,7 +637,7 @@ export const ConverterTool: React.FC<ConverterToolProps> = ({
                 className="inline-flex items-center gap-2 rounded-lg bg-rose-600 px-6 py-3 text-sm font-semibold text-white hover:bg-rose-700 disabled:opacity-50 transition-colors shadow-xs"
               >
                 <RefreshCw className="h-4 w-4" aria-hidden="true" />
-                Convert Now
+                {t('Convert Now')}
               </button>
             </div>
           </fieldset>

@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import type { SourceFormat, TargetFormat } from '../utils/formatters';
 import type { ActiveTool } from './Header';
+import { t } from '../utils/i18n';
 
 interface HomeGridProps {
   onSelectTool: (tool: ActiveTool, preset?: { from: SourceFormat; to: TargetFormat }) => void;
@@ -28,48 +29,48 @@ const MAIN_TOOLS: Array<{
 }> = [
   {
     id: 'merge',
-    title: 'Merge PDF',
+    title: t('Merge PDF'),
     description:
-      'Combine and reorder multiple PDFs into one clean file.',
+      t('Combine and reorder multiple PDFs into one clean file.'),
     icon: Layers,
     iconBg: 'bg-rose-50 text-rose-600 dark:bg-rose-950/60 dark:text-rose-400',
-    cta: 'Open Merge Tool',
+    cta: t('Open Merge Tool'),
   },
   {
     id: 'split',
-    title: 'Split PDF',
+    title: t('Split PDF'),
     description:
-      'Extract, delete, or rotate pages visually or by range.',
+      t('Extract, delete, or rotate pages visually or by range.'),
     icon: Scissors,
     iconBg: 'bg-amber-50 text-amber-600 dark:bg-amber-950/60 dark:text-amber-400',
-    cta: 'Open Split Tool',
+    cta: t('Open Split Tool'),
   },
   {
     id: 'compress',
-    title: 'Compress PDF',
+    title: t('Compress PDF'),
     description:
-      'Shrink PDFs from Gentle to Compact with live size comparison.',
+      t('Shrink PDFs from Gentle to Compact with live size comparison.'),
     icon: Minimize2,
     iconBg: 'bg-emerald-50 text-emerald-600 dark:bg-emerald-950/60 dark:text-emerald-400',
-    cta: 'Open Compress Tool',
+    cta: t('Open Compress Tool'),
   },
   {
     id: 'convert',
-    title: 'Document & Image Converter',
+    title: t('Document & Image Converter'),
     description:
-      'Convert PDF, Word, Excel, PowerPoint, and images offline.',
+      t('Convert PDF, Word, Excel, PowerPoint, and images offline.'),
     icon: RefreshCw,
     iconBg: 'bg-indigo-50 text-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-400',
-    cta: 'Open Converter',
+    cta: t('Open Converter'),
   },
   {
     id: 'protect',
-    title: 'Protect PDF',
+    title: t('Protect PDF'),
     description:
-      'Sign, watermark, number pages, redact secrets, and clean hidden data.',
+      t('Sign, watermark, number pages, redact secrets, and clean hidden data.'),
     icon: FileSignature,
     iconBg: 'bg-sky-50 text-sky-600 dark:bg-sky-950/60 dark:text-sky-400',
-    cta: 'Open Protect Tool',
+    cta: t('Open Protect Tool'),
   },
 ];
 
@@ -81,43 +82,43 @@ const QUICK_CONVERSIONS: Array<{
   icon: React.ComponentType<{ className?: string }>;
 }> = [
   {
-    label: 'PDF to PNG / JPG',
-    sublabel: 'Download single image or ZIP',
+    label: t('PDF to PNG / JPG'),
+    sublabel: t('Download single image or ZIP'),
     from: 'pdf',
     to: 'png',
     icon: FileImage,
   },
   {
-    label: 'JPG / PNG / WebP to PDF',
-    sublabel: 'A4 or Fit to Image',
+    label: t('JPG / PNG / WebP to PDF'),
+    sublabel: t('A4 or Fit to Image'),
     from: 'png',
     to: 'pdf',
     icon: FileText,
   },
   {
-    label: 'PDF to Word (.docx)',
-    sublabel: 'Structured paragraphs',
+    label: t('PDF to Word (.docx)'),
+    sublabel: t('Structured paragraphs'),
     from: 'pdf',
     to: 'docx',
     icon: FileText,
   },
   {
-    label: 'PDF to TXT / Markdown',
-    sublabel: 'Preserves line breaks',
+    label: t('PDF to TXT / Markdown'),
+    sublabel: t('Preserves line breaks'),
     from: 'pdf',
     to: 'md',
     icon: FileText,
   },
   {
-    label: 'Word (.docx) to PDF',
-    sublabel: 'Paginated A4 layout',
+    label: t('Word (.docx) to PDF'),
+    sublabel: t('Paginated A4 layout'),
     from: 'docx',
     to: 'pdf',
     icon: FileText,
   },
   {
-    label: 'Markdown / TXT to DOCX',
-    sublabel: 'Real Word output',
+    label: t('Markdown / TXT to DOCX'),
+    sublabel: t('Real Word output'),
     from: 'md',
     to: 'docx',
     icon: FileText,
@@ -130,23 +131,23 @@ export const HomeGrid: React.FC<HomeGridProps> = ({ onSelectTool }) => {
       {/* Hero Header */}
       <div className="mx-auto max-w-2xl text-center">
         <h1 className="text-balance text-3xl font-bold tracking-tight text-slate-900 dark:text-white sm:text-4xl">
-          Every PDF and document tool you need, 100% offline.
+          {t('Every PDF and document tool you need, 100% offline.')}
         </h1>
         <p className="mt-3 text-base text-slate-600 dark:text-slate-300">
-          Merge, split, compress, and convert files directly inside your browser. Nothing is ever uploaded to any server.
+          {t('Merge, split, compress, and convert files directly inside your browser. Nothing is ever uploaded to any server.')}
         </p>
 
         <div className="mt-4 flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 text-xs font-medium text-slate-500 dark:text-slate-400">
           <span className="inline-flex items-center gap-1.5">
             <Lock className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
-            Private on-device processing
+            {t('Private on-device processing')}
           </span>
           <span className="hidden sm:inline" aria-hidden="true">
             ·
           </span>
           <span className="inline-flex items-center gap-1.5">
             <WifiOff className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
-            Works without Wi-Fi once cached
+            {t('Works without Wi-Fi once cached')}
           </span>
         </div>
       </div>
@@ -193,14 +194,14 @@ export const HomeGrid: React.FC<HomeGridProps> = ({ onSelectTool }) => {
       <div className="mt-12 border-t border-slate-200 pt-10 dark:border-slate-800">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-base font-bold text-slate-900 dark:text-white">
-            Popular Format Conversions
+            {t('Popular Format Conversions')}
           </h2>
           <button
             type="button"
             onClick={() => onSelectTool('convert')}
             className="text-xs font-semibold text-rose-600 hover:text-rose-700 dark:text-rose-400 dark:hover:text-rose-300"
           >
-            Open Full Converter →
+            {t('Open Full Converter →')}
           </button>
         </div>
 
