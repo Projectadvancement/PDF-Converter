@@ -57,6 +57,18 @@ export interface PWAUpdateState {
 
 /** Long enough for the whole app on a slow connection. */
 const UPDATE_TIMEOUT_MS = 180_000;
+/** Long enough for one small file on a slow connection. */
+const CHECK_TIMEOUT_MS = 15_000;
+
+/** A connection that hangs never answers at all, so stop waiting for it after a while. */
+function giveUpAfter<T>(timeoutMs: number, work: Promise<T>): Promise<T> {
+  return Promise.race([
+    work,
+    new Promise<never>((_, reject) => {
+      window.setTimeout(() => reject(new Error('No answer')), timeoutMs);
+    }),
+  ]);
+}
 
 function waitForInstallingWorker(
   worker: ServiceWorker | null | undefined,
@@ -119,15 +131,19 @@ async function requestSwRefreshPinnedCache(
   });
 }
 
-/** Compares the installed app's saved copy with the website. Null when the website cannot be reached. */
+/** Compares the installed app with the website. Null when the website cannot be reached. */
 async function checkServerVersion(
   scope = new URL(import.meta.env.BASE_URL || '/', window.location.origin).href
 ): Promise<{ changed: boolean; liveAssetUrls: string[] } | null> {
   const indexUrl = new URL('index.html', scope).href;
+  // Cancelled, not just ignored: a request left hanging would hold up a later update.
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), CHECK_TIMEOUT_MS);
   try {
     const liveResp = await fetch(indexUrl, {
       cache: 'no-store',
       headers: { [UPDATE_CHECK_HEADER]: '1' },
+      signal: controller.signal,
     });
     if (!liveResp.ok) return null;
     const liveHtml = await liveResp.text();
@@ -139,7 +155,10 @@ async function checkServerVersion(
     const pinnedCache = await caches.open(PINNED_CACHE_NAME);
     const pinnedIndexResp = await pinnedCache.match(indexUrl);
     const pinnedKeys = await pinnedCache.keys();
-    const changed = hasServerVersionChanged({
+    // After an update in another window, the saved copy is new but this window still runs the old version.
+    const runningScript = document.querySelector<HTMLScriptElement>('script[type="module"][src]')?.src;
+    const isWindowOld = runningScript !== undefined && !liveAssetUrls.includes(runningScript);
+    const changed = isWindowOld || hasServerVersionChanged({
       pinnedHtml: pinnedIndexResp ? await pinnedIndexResp.text() : null,
       liveHtml,
       pinnedAssetUrls: pinnedKeys.map((req) => req.url),
@@ -148,6 +167,8 @@ async function checkServerVersion(
     return { changed, liveAssetUrls };
   } catch {
     return null;
+  } finally {
+    window.clearTimeout(timer);
   }
 }
 
@@ -158,7 +179,7 @@ async function saveNewestVersion(
 ): Promise<boolean> {
   // The new version may still be downloading, or may have failed to: this starts it again.
   try {
-    await reg?.update();
+    if (reg) await giveUpAfter(CHECK_TIMEOUT_MS * 2, reg.update());
     const installing = reg?.installing;
     await waitForInstallingWorker(installing, UPDATE_TIMEOUT_MS);
     if (installing?.state === 'installing' || installing?.state === 'redundant') return false;
@@ -479,28 +500,18 @@ export function useOfflineStatus() {
         }
       }
 
-      if (reg && typeof reg.update === 'function') {
-        try {
-          await reg.update();
-        } catch {
-          if (typeof navigator !== 'undefined' && !navigator.onLine) {
-            showTransientNotice({
-              type: 'offline',
-              message: t(OFFLINE_UPDATE_MESSAGE),
-            });
-            return;
-          }
-        }
-
-        if (reg.installing) {
-          await waitForInstallingWorker(reg.installing);
-        }
-
-        needRefreshRef.current = Boolean(reg.waiting);
-      }
-
       const live = await checkServerVersion(reg?.scope);
       liveAssetUrlsRef.current = live?.liveAssetUrls ?? [];
+
+      if (reg && live) {
+        const download = giveUpAfter(CHECK_TIMEOUT_MS, reg.update()).catch(() => undefined);
+        // The page is the same, but an icon or the offline helper may still be new.
+        if (!live.changed) {
+          await download;
+          await waitForInstallingWorker(reg.installing);
+        }
+      }
+      needRefreshRef.current = Boolean(reg?.waiting);
 
       const outcome = resolveUpdateCheckOutcome({
         isOnline: typeof navigator !== 'undefined' ? navigator.onLine : true,
