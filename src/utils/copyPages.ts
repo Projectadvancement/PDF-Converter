@@ -121,7 +121,7 @@ function readContents(page: PDFPageLeaf): string | null {
  * Some programs give all pages one shared list of pictures. This drops the ones the page never
  * draws, which would otherwise travel along unseen. When in doubt, everything is kept.
  */
-function withoutUnusedPictures(original: PDFPageLeaf): PDFPageLeaf {
+export function withoutUnusedPictures(original: PDFPageLeaf): PDFPageLeaf {
   const page = original.clone();
   const { context } = page;
   const resources = page.Resources();

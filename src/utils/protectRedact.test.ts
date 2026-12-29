@@ -1,12 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { PDFDocument, PDFName, PDFRawStream, StandardFonts, decodePDFRawStream } from 'pdf-lib';
+import { PDFDocument, PDFName, PDFRawStream, PDFString, StandardFonts, decodePDFRawStream } from 'pdf-lib';
+import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import {
   buildTextLinesFromSpans,
   clampRedactBoxRect,
   onlyNewBoxes,
   describeTextlessPages,
   detectSmartPatternsInDocumentLines,
+  extractDocumentTextLines,
   findSearchMatchesInDocumentLines,
   mapPdfTextItemToVisualSpan,
   replaceWithBlankPage,
@@ -262,4 +264,26 @@ test('detects 12-digit Vietnamese citizen IDs in full', () => {
   assert.deepEqual(detect('CCCD: 012345678901'), ['012345678901']);
   assert.deepEqual(detect('So 012 345 678 901.'), ['012 345 678 901']);
   assert.deepEqual(detect('Order 112345678901, 0123456789012, 0912345678'), ['0123456789012']);
+});
+
+test('search also finds what comments say and where links lead, without mistaking them for page text', async () => {
+  const doc = await PDFDocument.create();
+  const page = doc.addPage([300, 300]);
+  const note = { Type: 'Annot', Subtype: 'Text', Rect: [30, 240, 50, 260], T: PDFString.of('Boss'), Contents: PDFString.of('Ask Zorblatt') };
+  const link = (uri: string) => ({ Type: 'Annot', Subtype: 'Link', Rect: [150, 0, 300, 30], A: { S: 'URI', URI: PDFString.of(uri) } });
+  const annots = [note, link('mailto:zed@example.com'), link('https://example.com/Zorblatt/0912345678')];
+  page.node.set(PDFName.of('Annots'), doc.context.obj(annots));
+  const pdf = await getDocument({ data: await doc.save() }).promise;
+  const pages = await extractDocumentTextLines(pdf);
+
+  const hits = findSearchMatchesInDocumentLines(pages, 'zorblatt');
+  assert.equal(hits.length, 2);
+  // The box covers the note itself: 10% to 17% from the left, 13% to 20% from the top.
+  assert.ok(hits[0].xPct <= 0.1 && hits[0].xPct + hits[0].wPct >= 50 / 300);
+  assert.ok(hits[0].yPct <= 40 / 300 && hits[0].yPct + hits[0].hPct >= 0.2);
+  assert.equal(findSearchMatchesInDocumentLines(pages, 'Boss').length, 1);
+  assert.equal(detectSmartPatternsInDocumentLines(pages, 'email').length, 1);
+  assert.equal(detectSmartPatternsInDocumentLines(pages, 'phone').length, 0);
+  assert.match(describeTextlessPages(pages), /no selectable text/);
+  await pdf.loadingTask.destroy();
 });

@@ -550,7 +550,7 @@ export const VIETNAMESE = {
   'Drop your PDF file to clean it': 'Kéo thả tệp PDF cần xóa dữ liệu ẩn vào đây',
   'Remove hidden author details, attachments and scripts cleanly in RAM': 'Xóa tên tác giả, tệp đính kèm và mã lệnh ẩn bên trong',
   'What was found and removed': 'Những thứ đã tìm thấy và xóa',
-  'Nothing hidden was found. This file was already clean.': 'Không có dữ liệu ẩn nào. Tệp này vốn đã sạch.',
+  'Nothing to remove was found in this file.': 'Không tìm thấy gì cần xóa trong tệp này.',
   'PDF Cleaned': 'Đã xóa dữ liệu ẩn',
   'Download Clean PDF': 'Tải PDF về',
   'Clear / Clean Another File': 'Làm tệp khác',
@@ -558,13 +558,14 @@ export const VIETNAMESE = {
   'Pages, text, images, links and form fields stay exactly as they are.': 'Trang, chữ, hình ảnh, đường dẫn và ô điền thông tin đều giữ nguyên.',
   'Old pages and unused data left behind by earlier edits are always cleared.':
     'Trang cũ và dữ liệu thừa còn sót lại từ những lần sửa trước luôn được xóa.',
-  'Photos inside the PDF may carry their own hidden camera or location data. This tool cannot clean those.':
-    'Ảnh trong PDF có thể còn chứa thông tin về máy ảnh hoặc nơi chụp. Công cụ này không xóa được phần đó.',
+  'Not removed: what comments say, switched-off layers, cropped-away parts, signature details, and camera or location data inside photos.':
+    'Không xóa: nội dung nhận xét, lớp đang tắt, phần đã cắt khỏi trang, thông tin chữ ký số và thông tin máy ảnh hoặc nơi chụp trong ảnh.',
   'What to Remove': 'Chọn thứ cần xóa',
-  'Clean a PDF before sharing it, so it carries only what people can see.':
-    'Xóa trước khi gửi, để người nhận chỉ có đúng những gì nhìn thấy trên trang.',
+  'Clean a PDF before sharing it, so these hidden things do not travel with it.':
+    'Xóa trước khi gửi, để những dữ liệu ẩn này không đi theo tệp.',
   'Clean PDF': 'Xóa dữ liệu ẩn',
   'Hidden details removed (author, title, software, dates)': 'Đã xóa thông tin ẩn (tác giả, tiêu đề, phần mềm, ngày tháng)',
+  'Leftover data from earlier edits removed': 'Đã xóa dữ liệu thừa từ những lần sửa trước',
   '{n} attached file removed': 'Đã xóa {n} tệp đính kèm',
   '{n} attached files removed': 'Đã xóa {n} tệp đính kèm',
   'Scripts and auto-run actions removed': 'Đã xóa mã lệnh và thao tác tự chạy',

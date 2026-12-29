@@ -62,6 +62,8 @@ export interface ExtractedTextLine {
   pageNumber: number;
   text: string;
   segments: TextLineSegment[];
+  /** Set for words that are not printed on the page: what a comment says, or where a link leads. */
+  behind?: 'comment' | 'link';
 }
 
 /** Real letter widths, in letter sizes, by font name and letter. */
@@ -540,6 +542,8 @@ export function detectSmartPatternsInDocumentLines(
 
   for (const page of pages) {
     for (const line of page.lines) {
+      // Long web addresses are full of numbers that only look like phones or IDs.
+      if (line.behind === 'link' && !/^(?:mailto|tel):/i.test(line.text)) continue;
       const regex =
         kind === 'email'
           ? new RegExp(EMAIL_REGEX.source, 'g')
@@ -628,6 +632,37 @@ function boxToLine(
   };
 }
 
+/** Comments and link addresses travel with a page unseen, so a word found there gets its box on the note or link. */
+async function readBehindPage(
+  page: pdfjsTypes.PDFPageProxy,
+  viewport: pdfjsTypes.PageViewport,
+  printed: ExtractedTextLine[]
+): Promise<ExtractedTextLine[]> {
+  const allPrinted = printed.map((line) => line.text).join('\n');
+  const found: ExtractedTextLine[] = [];
+  for (const annotation of await page.getAnnotations({ intent: 'any' })) {
+    const { subtype, rect, url, unsafeUrl, titleObj, contentsObj } = annotation;
+    if (!rect || subtype === 'Widget' || subtype === 'Popup') continue;
+    const behind = subtype === 'Link' ? 'link' : 'comment';
+    const text: string =
+      behind === 'link'
+        ? decodeAddress(unsafeUrl ?? url ?? '')
+        : [titleObj?.str, contentsObj?.str].filter(Boolean).join('\n');
+    // An address that is also printed gets its box there.
+    if (!text || allPrinted.includes(text.replace(/^(?:mailto|tel):/i, ''))) continue;
+    found.push({ ...boxToLine(page.pageNumber, text, rect, viewport), behind });
+  }
+  return found;
+}
+
+function decodeAddress(url: string): string {
+  try {
+    return decodeURIComponent(url);
+  } catch {
+    return url;
+  }
+}
+
 export async function extractDocumentTextLines(
   pdfjsDoc: pdfjsTypes.PDFDocumentProxy
 ): Promise<PageExtractedLines[]> {
@@ -653,10 +688,8 @@ export async function extractDocumentTextLines(
         );
         if (mapped) spans.push(mapped);
       }
-      result.push({
-        pageNumber: p,
-        lines: [...buildTextLinesFromSpans(p, spans), ...fieldLines],
-      });
+      const lines = [...buildTextLinesFromSpans(p, spans), ...fieldLines];
+      result.push({ pageNumber: p, lines: [...lines, ...(await readBehindPage(page, viewport, lines))] });
     } finally {
       page.cleanup();
     }
@@ -667,7 +700,7 @@ export async function extractDocumentTextLines(
 
 /** Warns about pages that search and detection cannot look at. */
 export function describeTextlessPages(pages: PageExtractedLines[]): string {
-  const textless = pages.filter((page) => page.lines.length === 0).length;
+  const textless = pages.filter((page) => page.lines.every((line) => line.behind)).length;
   if (textless === 0) return '';
   if (textless === pages.length) {
     return ` ${t('This PDF has no selectable text (it looks scanned), so nothing can be found automatically. Draw the boxes by hand.')}`;

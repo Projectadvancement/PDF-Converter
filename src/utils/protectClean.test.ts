@@ -1,6 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { PDFDocument, PDFName, PDFRawStream, PDFString, StandardFonts, decodePDFRawStream } from 'pdf-lib';
+import {
+  PDFDict,
+  PDFDocument,
+  PDFName,
+  PDFRawStream,
+  PDFRef,
+  PDFString,
+  StandardFonts,
+  decodePDFRawStream,
+} from 'pdf-lib';
 import { cleanPdfDocument } from './protectClean';
 
 // Page 1 has a safe link, a "launch a program" link and a form field. Page 2 holds TOPSECRET and is
@@ -121,4 +130,89 @@ test('cleaning drops removed pages that a link or form still holds, and the deta
   assert.ok(report.some((line) => line.startsWith('1 hidden old page')));
   const everything = clean.context.enumerateIndirectObjects().map(([, obj]) => String(obj)).join();
   assert.equal(hasWord(everything, 'TOPSECRET') || everything.includes('PTEX'), false);
+});
+
+/** Cleans a saved copy and returns everything left in it as one text, with the report. */
+async function cleanAndRead(doc: PDFDocument) {
+  const messy = await PDFDocument.load(await doc.save({ useObjectStreams: false }), { updateMetadata: false });
+  const report = cleanPdfDocument(messy, { removeDetails: true, removeHiddenContent: true });
+  const clean = await PDFDocument.load(await messy.save(), { updateMetadata: false });
+  const everything = clean.context
+    .enumerateIndirectObjects()
+    .map(([, obj]) => String(obj) + (obj instanceof PDFRawStream ? Buffer.from(obj.contents).toString('latin1') : ''))
+    .join('\n');
+  return { clean, report, everything };
+}
+
+test('an attachment goes even when a pop-up, reply, bookmark or the reading order still points at it', async () => {
+  const doc = await PDFDocument.create();
+  const page = doc.addPage([300, 300]);
+  const { context } = doc;
+  const add = (obj: Record<string, any>) => context.register(context.obj(obj));
+  const attach = () => {
+    const file = context.register(context.stream('TOPSECRET', { Type: 'EmbeddedFile' }));
+    return add({ Type: 'Filespec', F: PDFString.of('TOPSECRET.txt'), EF: { F: file } });
+  };
+  const pin = add({ Type: 'Annot', Subtype: 'FileAttachment', Rect: [0, 0, 20, 20], FS: attach() });
+  const popup = add({ Type: 'Annot', Subtype: 'Popup', Rect: [0, 0, 20, 20], Parent: pin });
+  const reply = add({
+    Type: 'Annot', Subtype: 'Text', Rect: [0, 0, 20, 20], IRT: pin,
+    M: PDFString.of('TOPSECRET'), Contents: PDFString.of('Kept words'),
+  });
+  page.node.set(PDFName.of('Annots'), context.obj([pin, popup, reply]));
+  const bookmark = add({ Title: PDFString.of('Kept bookmark'), A: { S: 'Launch', F: attach() } });
+  doc.catalog.set(PDFName.of('Outlines'), add({ First: bookmark, Last: bookmark }));
+  const tag = add({ Type: 'StructElem', S: 'Annot', K: { Type: 'OBJR', Obj: pin, Pg: page.ref } });
+  doc.catalog.set(PDFName.of('StructTreeRoot'), add({ Type: 'StructTreeRoot', K: tag }));
+
+  const { report, everything } = await cleanAndRead(doc);
+  assert.equal(everything.includes('TOPSECRET'), false);
+  assert.ok(everything.includes('Kept words') && everything.includes('Kept bookmark'));
+  assert.ok(report.includes('2 attached files removed'));
+});
+
+test('answers, descriptions and pictures of a deleted page go, and those of the other pages stay', async () => {
+  const doc = await PDFDocument.create();
+  const { context } = doc;
+  const pages = [doc.addPage([300, 300]), doc.addPage([300, 300])];
+  const add = (obj: Record<string, any>) => context.register(context.obj(obj));
+  const words = ['Kept', 'TOPSECRET'];
+  const picture = (word: string) =>
+    context.register(context.stream(word, { Type: 'XObject', Subtype: 'Image', Width: 1, Height: 1 }));
+  // Both pages use one list of pictures.
+  const resources = add({ XObject: { Im0: picture('Kept picture'), Im1: picture('TOPSECRET') } });
+  const fields: PDFRef[] = [];
+  const tags: PDFRef[] = [];
+  pages.forEach((page, i) => {
+    page.node.set(PDFName.of('Resources'), resources);
+    page.node.set(PDFName.of('Contents'), context.register(context.stream(`q /Im${i} Do Q`)));
+    // Without /P, the link from a field back to its page, which many programs leave out.
+    fields.push(add({
+      Type: 'Annot', Subtype: 'Widget', FT: 'Tx', Rect: [0, 0, 50, 20],
+      T: PDFString.of(`field${i}`), V: PDFString.of(`${words[i]} answer`),
+    }));
+    page.node.set(PDFName.of('Annots'), context.obj([fields[i]]));
+    tags.push(add({ Type: 'StructElem', S: 'Figure', Alt: PDFString.of(`${words[i]} description`), Pg: page.ref, K: 0 }));
+  });
+  doc.catalog.set(PDFName.of('AcroForm'), add({ Fields: fields }));
+  doc.catalog.set(
+    PDFName.of('StructTreeRoot'),
+    add({ Type: 'StructTreeRoot', K: tags, ParentTree: { Nums: [0, [tags[0]], 1, [tags[1]]] } })
+  );
+  doc.removePage(1);
+
+  const { report, everything } = await cleanAndRead(doc);
+  assert.equal(everything.includes('TOPSECRET'), false);
+  for (const kept of ['Kept answer', 'Kept description', 'Kept picture']) assert.ok(everything.includes(kept), kept);
+  assert.ok(report.includes('Leftover data from earlier edits removed'));
+});
+
+test('a font that happens to be called like a hidden thing stays, so its words stay readable', async () => {
+  const doc = await PDFDocument.create();
+  const page = doc.addPage([300, 300]);
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+  page.node.setFontDictionary(PDFName.of('AA'), font.ref);
+  const { clean, report } = await cleanAndRead(doc);
+  assert.ok(clean.getPage(0).node.Resources()!.lookup(PDFName.of('Font'), PDFDict).has(PDFName.of('AA')));
+  assert.equal(report.some((line) => line.startsWith('Scripts')), false);
 });
