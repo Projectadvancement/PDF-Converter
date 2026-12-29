@@ -69,12 +69,12 @@ export function chooseBestCompressedCandidate(params: {
   originalSize: number;
   rasterSize: number;
   repackedSize: number;
-  hasText?: boolean;
+  losesDetail?: boolean;
 }): CompressionCandidateDecision {
-  const { originalSize, rasterSize, repackedSize, hasText } = params;
+  const { originalSize, rasterSize, repackedSize, losesDetail } = params;
 
-  // Pages as pictures lose their text and sharpness, so that version must be clearly smaller.
-  if (rasterSize < Math.min(originalSize, repackedSize) * (hasText ? 0.5 : 0.9)) {
+  // Pages as pictures lose their text and sharp drawings, so that version must be clearly smaller.
+  if (rasterSize < Math.min(originalSize, repackedSize) * (losesDetail ? 0.5 : 0.9)) {
     const savedBytes = originalSize - rasterSize;
     const savedPercent =
       originalSize > 0 ? Math.round((savedBytes / originalSize) * 100) : 0;

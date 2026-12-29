@@ -16,6 +16,9 @@ import {
   PDFStream,
   PDFString,
   decodePDFRawStream,
+  hasUtf16BOM,
+  pdfDocEncodingDecode,
+  utf16Decode,
 } from 'pdf-lib';
 
 const name = PDFName.of;
@@ -240,12 +243,13 @@ export async function copyPagesInto(
 
   const sourceForm = lookupDict(source.catalog.get(name('AcroForm')));
   if (sourceForm && topFields.size > 0) {
-    addFieldsToForm(
+    const renamed = addFieldsToForm(
       target,
       sourceForm,
       copier,
       [...topFields].map((ref) => copied.get(ref) as PDFRef)
     );
+    if (renamed.size > 0) renameInScripts(target, copied.values(), renamed);
     // The fields that add up others, in the order they are worked out. Without it totals stand still.
     const order = src.lookup(sourceForm.get(name('CO')));
     const newOrder = (order instanceof PDFArray ? order.asArray() : [])
@@ -345,6 +349,9 @@ export function copyBookmarks(
   root.set(name('Count'), PDFNumber.of(before + shown));
 }
 
+/** Whether files are attached to the document as a whole. Those pinned to a page travel with that page. */
+export const hasAttachments = (doc: PDFDocument): boolean => readNameList(doc, 'EmbeddedFiles').length > 0;
+
 /** Adds the files attached to the whole source document to those the target already has. */
 export function copyAttachments(target: PDFDocument, source: PDFDocument): void {
   const files = readNameList(source, 'EmbeddedFiles');
@@ -401,14 +408,16 @@ function copyLayerSettings(
   }
 }
 
+/** Adds the fields and gives back the new names of those whose name was already taken. */
 function addFieldsToForm(
   target: PDFDocument,
   sourceForm: PDFDict,
   copier: PDFObjectCopier,
   fields: PDFRef[]
-): void {
+): Map<string, string> {
   const { context } = target;
   const form = target.catalog.getOrCreateAcroForm();
+  const renamed = new Map<string, string>();
   const titleOf = (field: PDFDict) => {
     const title = context.lookup(field.get(name('T')));
     return title instanceof PDFString || title instanceof PDFHexString ? title.decodeText() : '';
@@ -428,7 +437,10 @@ function addFieldsToForm(
     const title = titleOf(field);
     let unique = title;
     for (let i = 2; taken.has(unique); i++) unique = `${title}-${i}`;
-    if (unique !== title) field.set(name('T'), PDFHexString.fromText(unique));
+    if (unique !== title) {
+      field.set(name('T'), PDFHexString.fromText(unique));
+      renamed.set(title, unique);
+    }
     taken.add(unique);
     form.addField(ref);
   }
@@ -439,7 +451,7 @@ function addFieldsToForm(
   // shortcut: when two files use one name for different form fonts, the first file's font is used.
   const extra = sourceForm.get(name('DR'));
   const extraFonts = extra && context.lookup(copier.copy(extra));
-  if (!(extraFonts instanceof PDFDict)) return;
+  if (!(extraFonts instanceof PDFDict)) return renamed;
   let shared = context.lookup(form.dict.get(name('DR')));
   if (!(shared instanceof PDFDict)) {
     shared = context.obj({});
@@ -453,5 +465,64 @@ function addFieldsToForm(
     } else if (existing instanceof PDFDict && added instanceof PDFDict) {
       for (const [key, item] of added.entries()) if (!existing.has(key)) existing.set(key, item);
     }
+  }
+  return renamed;
+}
+
+const TEXT = String.raw`"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'`;
+const FIELD_CALL = new RegExp(
+  String.raw`\b(getField|AFSimple_Calculate)(\s*\(\s*)((?:[^()"']|${TEXT}|\((?:[^()"']|${TEXT})*\))+)\)`,
+  'g'
+);
+
+/**
+ * Fields find each other by name, so totals must ask for the new names, or they add up the first file.
+ * shortcut: a list of names kept in a variable for AFSimple_Calculate is not followed, add it if a form does that.
+ */
+export function renameFieldsInScript(script: string, renamed: Map<string, string>): string {
+  const newName = (full: string) => {
+    for (const [from, to] of renamed) {
+      if (full === from || full.startsWith(`${from}.`)) return to + full.slice(from.length);
+    }
+    return full;
+  };
+  const renameText = (text: string, isList: boolean) => {
+    const plain = text
+      .slice(1, -1)
+      .replace(/\\(?:u([\da-f]{4})|x([\da-f]{2})|(.))/gi, (_, u, x, char) => char ?? String.fromCharCode(parseInt(u ?? x, 16)));
+    const names = isList && newName(plain) === plain ? plain.split(/,\s*/) : [plain];
+    return names.some((part) => newName(part) !== part) ? JSON.stringify(names.map(newName).join(',')) : text;
+  };
+  return script.replace(FIELD_CALL, (whole, call: string, open: string, inside: string) => {
+    if (call === 'AFSimple_Calculate') {
+      // The first text is the kind of sum, such as "SUM", even if a field has that name too.
+      let isKind = true;
+      return `${call}${open}${inside.replace(new RegExp(TEXT, 'g'), (text) => {
+        if (!isKind) return renameText(text, true);
+        isKind = false;
+        return text;
+      })})`;
+    }
+    if (new RegExp(`^(?:${TEXT})\\s*$`).test(inside)) {
+      return `${call}${open}${inside.replace(new RegExp(TEXT), (text) => renameText(text, false))})`;
+    }
+    // A name put together while the script runs, such as "price" + i, can only be changed at that moment.
+    const names = JSON.stringify(Object.fromEntries(renamed));
+    return `${call}${open}(function(n){var m=${names};for(var k in m)if(n===k||n.indexOf(k+".")===0)return m[k]+n.slice(k.length);return n})(String(${inside})))`;
+  });
+}
+
+function renameInScripts(target: PDFDocument, copies: Iterable<PDFObject>, renamed: Map<string, string>): void {
+  for (const copy of copies) {
+    if (!(copy instanceof PDFDict) || !copy.has(name('JS'))) continue;
+    const found = target.context.lookup(copy.get(name('JS')));
+    let script: string | undefined;
+    if (found instanceof PDFRawStream) {
+      const bytes = decodePDFRawStream(found).decode();
+      script = hasUtf16BOM(bytes) ? utf16Decode(bytes) : pdfDocEncodingDecode(bytes);
+    } else script = readText(target, found);
+    if (script === undefined) continue;
+    const changed = renameFieldsInScript(script, renamed);
+    if (changed !== script) copy.set(name('JS'), PDFHexString.fromText(changed));
   }
 }

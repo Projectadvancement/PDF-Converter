@@ -676,6 +676,8 @@ export const VIETNAMESE = {
   'Some symbols could not be drawn and show as "?".': 'Một số ký hiệu không vẽ được nên hiện thành "?".',
   'Pages were saved as pictures to make the file smaller, so text can no longer be selected or searched. Keep your original if you need that.':
     'Các trang được lưu thành hình ảnh để tệp nhỏ hơn, nên không còn chọn hay tìm chữ được nữa. Hãy giữ lại tệp gốc nếu bạn cần.',
+  'Pages were saved as pictures to make the file smaller, so drawings get blurry when you zoom in. Keep your original if you need them sharp.':
+    'Các trang được lưu thành hình ảnh để tệp nhỏ hơn, nên hình vẽ sẽ bị mờ khi phóng to. Hãy giữ lại tệp gốc nếu bạn cần hình sắc nét.',
   'Only the pictures were compressed. The text stays sharp, and you can still select and search it.':
     'Chỉ hình ảnh được nén. Chữ vẫn sắc nét, vẫn chọn và tìm được như cũ.',
   'Nothing was lost in quality. No picture in this PDF could be made smaller, so its data was only packed tighter.':
@@ -684,6 +686,8 @@ export const VIETNAMESE = {
     'Chữ ký số trong tệp này không còn hiệu lực ở bản đã nén, nên hãy giữ cả tệp gốc.',
   'Signed digitally: {names}. That signature is not valid in the new file, so keep the original too.':
     'Đã ký số: {names}. Chữ ký số không còn hiệu lực trong tệp mới, nên hãy giữ cả tệp gốc.',
+  'Files attached to this PDF are not in the new file, so keep the original too.':
+    'Các tệp đính kèm trong PDF này không có trong tệp mới, nên hãy giữ cả tệp gốc.',
   'That is too much for one ZIP file. Choose fewer pages and make several.':
     'Quá nhiều dữ liệu cho một tệp ZIP. Hãy chọn ít trang hơn và làm thành nhiều lần.',
   'This file could not be opened. It was changed or moved after you chose it, or it is too big for this browser. Choose it again.':

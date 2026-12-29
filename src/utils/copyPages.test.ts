@@ -13,7 +13,7 @@ import {
   decodePDFRawStream,
 } from 'pdf-lib';
 import { OPS, getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
-import { copyAttachments, copyBookmarks, copyPagesInto } from './copyPages';
+import { copyAttachments, copyBookmarks, copyPagesInto, renameFieldsInScript } from './copyPages';
 import { getPageText } from './pageText';
 import {
   detectSmartPatternsInDocumentLines,
@@ -351,4 +351,41 @@ test('fields that add up others keep doing so in the new file', async () => {
   const order = target.catalog.getAcroForm()!.dict.lookup(name('CO'), PDFArray);
   assert.equal(order.size(), 1);
   assert.equal(order.get(0), target.getForm().getTextField('form1.email').acroField.ref);
+});
+
+test('scripts of a second form ask for its own fields, and all other words stay', () => {
+  const renamed = new Map([['a', 'a-2'], ['row', 'row-2'], ['SUM', 'SUM-2'], ['tổng', 'tổng-2']]);
+  for (const [before, after] of [
+    ['AFSimple_Calculate("SUM", new Array ("a", "b", "row.1", "SUM"));', 'AFSimple_Calculate("SUM", new Array ("a-2", "b", "row-2.1", "SUM-2"));'],
+    ["AFSimple_Calculate('SUM', 'b, a,row.1')", `AFSimple_Calculate('SUM', "b,a-2,row-2.1")`],
+    [`this.getField('a').value * getField( "b" ).value`, `this.getField("a-2").value * getField( "b" ).value`],
+    ['getField("t\\u1ed5ng")', 'getField("tổng-2")'],
+    ['if (getField("b").value == "a") event.value = "row";', 'if (getField("b").value == "a") event.value = "row";'],
+  ]) {
+    assert.equal(renameFieldsInScript(before, renamed), after);
+  }
+  const asked: string[] = [];
+  const doc = { getField: (field: string) => asked.push(field) };
+  new Function(renameFieldsInScript('for (var i = 1; i < 3; i++) { this.getField("row." + (i)); this.getField("x" + i); }', renamed)).call(doc);
+  assert.deepEqual(asked, ['row-2.1', 'x1', 'row-2.2', 'x2']);
+});
+
+test('the total of a second copy of a form adds up its own numbers', async () => {
+  const doc = await PDFDocument.create();
+  const total = doc.getForm().createTextField('total');
+  total.addToPage(doc.addPage());
+  const script = 'AFSimple_Calculate("SUM", new Array("total"));';
+  for (const JS of [PDFString.of(script), doc.context.register(doc.context.flateStream(script))]) {
+    total.acroField.dict.set(name('AA'), doc.context.obj({ C: { S: 'JavaScript', JS } }));
+    const target = await PDFDocument.create();
+    for (let i = 0; i < 2; i++) {
+      (await copyPagesInto(target, await reload(doc))).forEach((page) => target.addPage(page));
+    }
+    const scripts = (await reload(target)).getForm().getFields().map((field) => {
+      const js = field.acroField.dict.lookup(name('AA'), PDFDict).lookup(name('C'), PDFDict).lookup(name('JS'));
+      const text = js instanceof PDFRawStream ? Buffer.from(decodePDFRawStream(js).decode()).toString() : (js as PDFString).decodeText();
+      return [field.getName(), text];
+    });
+    assert.deepEqual(scripts, [['total', script], ['total-2', script.replace('"total"', '"total-2"')]]);
+  }
 });

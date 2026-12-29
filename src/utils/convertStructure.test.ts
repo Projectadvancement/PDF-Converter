@@ -530,6 +530,17 @@ test('Word conversion says when equations, headers or footers were left out', as
   }
 });
 
+test('Compress leaves a drawing without any text as a drawing', async () => {
+  const doc = await PDFDocument.create();
+  const page = doc.addPage([400, 400]);
+  for (let i = 0; i < 100; i++) page.drawLine({ start: { x: i * 4, y: 0 }, end: { x: 400, y: i * 4 } });
+  const result = await compressPdfFile(new File([(await doc.save()).slice()], 'plan.pdf'), 'strong');
+  const pdf = await getDocument({ data: await result.blob.arrayBuffer() }).promise;
+  const { fnArray } = await (await pdf.getPage(1)).getOperatorList();
+  assert.equal(fnArray.filter((fn) => fn === OPS.constructPath).length, 100);
+  await pdf.loadingTask.destroy();
+});
+
 test('Compress drops double and unused data but keeps text, form answers, title and bookmarks', async () => {
   const doc = await PDFDocument.create();
   doc.setTitle('My report');

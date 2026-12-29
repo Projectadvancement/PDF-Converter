@@ -528,9 +528,9 @@ export function findSearchMatchesInDocumentLines(
 }
 
 const EMAIL_REGEX = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g;
-// The second form is for numbers that end in a short group, such as 0912 345 678 or 0171 123 45 67.
+// The second form is for numbers that end in a short group: 0912 345 678, 0171 123 45 67, 0912.34.56.78 or 091 2345 678.
 const PHONE_REGEX =
-  /(?<![\d-])(?:(?:\+?\d{1,3}[\s.-]?)?(?:\(\d{2,4}\)|\d{2,4})[\s.-]?\d{3,4}[\s.-]?\d{4}(?![\d-])|(?<!\d[\s.,])(?:\+\d{1,3}[\s.-]?|0)\d{2,3}[\s.-]\d{3}[\s.-](?:\d{3}|\d{2}[\s.-]\d{2})(?![\d-]))/g;
+  /(?<![\d-])(?:(?:\+?\d{1,3}[\s.-]?)?(?:\(\d{2,4}\)|\d{2,4})[\s.-]?\d{3,4}[\s.-]?\d{4}(?![\d-])|(?<!\d[\s.,])(?:\+\d{1,3}[\s.-]?|0)\d{2,3}[\s.-](?:\d{3}[\s.-](?:\d{3}|\d{2}[\s.-]\d{2})|\d{2}(?:[\s.-]\d{2}){2,3}|\d{4}[\s.-]\d{2,3})(?![\d-]))/g;
 const SSN_OR_ID_REGEX =
   // The second form is the 12-digit Vietnamese citizen ID, which starts with 0.
   /(?:\b\d{3}[-\s]\d{2}[-\s]\d{4}\b|(?<![\d.,-])0\d{2}([-\s.]?)\d{3}\1\d{3}\1\d{3}(?![\d-])|\b(?:\d{4}[-\s]?){3}\d{1,4}\b|\b(?:ID|PASSPORT|ACCT|TIN|EIN|DL)[-:\s#]*[A-Z0-9-]{5,14}\b)/gi;

@@ -84,7 +84,7 @@ test('chooseBestCompressedCandidate keeps real text when that is also the smalle
 
 test('chooseBestCompressedCandidate gives up real text only for less than half the size', () => {
   const pick = (rasterSize: number) =>
-    chooseBestCompressedCandidate({ originalSize: 1_000_000, rasterSize, repackedSize: 900_000, hasText: true }).kind;
+    chooseBestCompressedCandidate({ originalSize: 1_000_000, rasterSize, repackedSize: 900_000, losesDetail: true }).kind;
   assert.equal(pick(600_000), 'repacked');
   assert.equal(pick(400_000), 'raster');
 });

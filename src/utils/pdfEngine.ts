@@ -72,7 +72,7 @@ import {
   getCompressionPreset,
 } from './compressionPresets';
 import { type ShownSizes, measurePictures, shrinkPdf } from './pdfShrink';
-import { copyAttachments, copyBookmarks, copyPagesInto } from './copyPages';
+import { copyAttachments, copyBookmarks, copyPagesInto, hasAttachments } from './copyPages';
 import { readWordDocument } from './docxRead';
 import { renderWordToPdf } from './docxToPdf';
 import { readSlides } from './pptxRead';
@@ -324,7 +324,15 @@ export async function splitOrModifyPdf(
   }
 
   const baseName = stripExtension(file.name);
-  const note = brokenSignatureNote(isSigned(srcDoc) ? [file.name] : []);
+  const note =
+    [
+      hasAttachments(srcDoc)
+        ? t('Files attached to this PDF are not in the new file, so keep the original too.')
+        : undefined,
+      brokenSignatureNote(isSigned(srcDoc) ? [file.name] : []),
+    ]
+      .filter(Boolean)
+      .join(' ') || undefined;
 
   if (options.mode === 'split-zip' && validPages.length > 1) {
     const zipped: { fileName: string; blob: Blob }[] = [];
@@ -410,6 +418,7 @@ export async function compressPdfFile(
   const pageMessage = (i: number) =>
     t('Compressing page {page} of {total} (~{dpi} DPI)...', { page: i, total, dpi: preset.dpi });
   let hasText = false;
+  let hasDrawing = false;
   let rasterBlob: Blob | null = null;
   const sizes: ShownSizes = new Map();
 
@@ -420,7 +429,7 @@ export async function compressPdfFile(
       hasText ||= (await page.getAnnotations()).length > 0 || (await page.getTextContent()).items.some(
         (item) => 'str' in item && item.str.trim() !== ''
       );
-      await measurePictures(page, pdfjsLib.OPS as Record<string, number>, sizes);
+      if (await measurePictures(page, pdfjsLib.OPS as Record<string, number>, sizes)) hasDrawing = true;
       page.cleanup();
       await yieldToMain();
     }
@@ -434,28 +443,41 @@ export async function compressPdfFile(
     onProgress?.(Math.round(40 + (done / count) * 25), t('Compressing picture {n} of {total}...', { n: done, total: count }))
   ).catch(() => null);
 
-  // Turning pages into pictures loses the text, links and forms, so only the strongest level tries that with them.
-  if (!hasText || level === 'compact' || !shrunk) {
+  // Turning pages into pictures loses the text, links and forms, and drawings get blurry, so only the strongest
+  // level tries that with them.
+  const losesDetail = hasText || hasDrawing;
+  if (!losesDetail || level === 'compact' || !shrunk) {
     const sizeToBeat = Math.min(originalSize, shrunk?.blob.size ?? Infinity);
+    let pictures: PDFDocument | null;
     pdfJsDoc = await loadPdfJsDocument(file);
     try {
-      rasterBlob = await buildPicturePdf(pdfJsDoc, preset, sizeToBeat, (i) => onProgress?.(Math.round(65 + ((i - 1) / total) * 30), pageMessage(i)));
+      pictures = await buildPicturePdf(pdfJsDoc, preset, sizeToBeat, (i) => onProgress?.(Math.round(65 + ((i - 1) / total) * 30), pageMessage(i)));
     } finally {
       await closePdfJsDocument(pdfJsDoc);
     }
+    if (pictures && shrunk) {
+      const src = await loadPdfForEditing(file, { updateMetadata: false });
+      copyBookmarks(pictures, src, pictures.getPages());
+      copyAttachments(pictures, src);
+      const title = src.getTitle();
+      if (title) pictures.setTitle(title);
+    }
+    rasterBlob = pictures && (await savePdf(pictures));
   }
 
   const decision = chooseBestCompressedCandidate({
     originalSize,
     rasterSize: rasterBlob?.size ?? Infinity,
     repackedSize: shrunk?.blob.size ?? Infinity,
-    hasText,
+    losesDetail,
   });
   const note =
     decision.kind === 'raster'
       ? hasText
         ? t('Pages were saved as pictures to make the file smaller, so text can no longer be selected or searched. Keep your original if you need that.')
-        : undefined
+        : hasDrawing
+          ? t('Pages were saved as pictures to make the file smaller, so drawings get blurry when you zoom in. Keep your original if you need them sharp.')
+          : undefined
       : decision.savedBytes > 0
         ? shrunk?.changedPictures
           ? hasText
@@ -465,7 +487,7 @@ export async function compressPdfFile(
         : t('Preserved your original PDF size — this file is already tightly packed and cannot be made smaller without inflating size.');
   // Many full fonts or detailed drawings: only pages as pictures can be much smaller.
   const hint =
-    hasText && level !== 'compact' && shrunk && decision.savedPercent < 10
+    losesDetail && level !== 'compact' && shrunk && decision.savedPercent < 10
       ? t('If you need a smaller file, try Compact.')
       : undefined;
   const signatureNote =
@@ -500,7 +522,7 @@ async function buildPicturePdf(
   preset: CompressionPreset,
   sizeToBeat: number,
   onPage: (page: number) => void
-): Promise<Blob | null> {
+): Promise<PDFDocument | null> {
   const outDoc = await PDFDocument.create();
   let size = 0;
   for (let i = 1; i <= pdfJsDoc.numPages; i++) {
@@ -528,7 +550,7 @@ async function buildPicturePdf(
     }
     await yieldToMain();
   }
-  return savePdf(outDoc);
+  return outDoc;
 }
 
 interface PageMargins {

@@ -12,8 +12,14 @@ const name = PDFName.of;
 /** The largest size, in inches, at which pictures of so many pixels ("800x600") are shown. */
 export type ShownSizes = Map<string, [number, number]>;
 
-/** Adds how large the pictures of a page are shown. pdf.js gives no other link to the picture than its pixel size. */
-export async function measurePictures(page: PDFPageProxy, ops: Record<string, number>, sizes: ShownSizes): Promise<void> {
+/** More numbers than this in the lines and shapes of a page make it a drawing. A logo needs about 350, a frame around a scan 13. */
+const DRAWING_SIZE = 200;
+
+/**
+ * Adds how large the pictures of a page are shown. pdf.js gives no other link to the picture than its pixel size.
+ * Also tells whether the page has a drawing made of lines and shapes, which stays sharp however far one zooms in.
+ */
+export async function measurePictures(page: PDFPageProxy, ops: Record<string, number>, sizes: ShownSizes): Promise<boolean> {
   const list = await page.getOperatorList();
   type Matrix = number[];
   const multiply = (m: Matrix, n: Matrix): Matrix => [
@@ -23,6 +29,7 @@ export async function measurePictures(page: PDFPageProxy, ops: Record<string, nu
   const base = [page.userUnit, 0, 0, page.userUnit, 0, 0];
   let ctm = base;
   const stack: Matrix[] = [];
+  let drawn = 0;
   const add = (matrix: Matrix, width: number, height: number) => {
     const key = `${width}x${height}`;
     const [w, h] = sizes.get(key) ?? [0, 0];
@@ -39,11 +46,13 @@ export async function measurePictures(page: PDFPageProxy, ops: Record<string, nu
     } else if (fn === ops.beginAnnotation) {
       stack.push(ctm);
       ctm = multiply(multiply(base, args[2]), args[3]);
-    } else if (fn === ops.paintImageXObject) add(ctm, args[1], args[2]);
+    } else if (fn === ops.constructPath && args[0] !== ops.endPath) drawn += args[1][0]?.length ?? 0;
+    else if (fn === ops.paintImageXObject) add(ctm, args[1], args[2]);
     else if (fn === ops.paintImageXObjectRepeat) {
       // Its pixel size is not told, so these pictures keep all their pixels.
     }
   });
+  return drawn > DRAWING_SIZE;
 }
 
 /** Whether a colour space is plain grey or red-green-blue. Print colours (CMYK) would change, so they are left alone. */

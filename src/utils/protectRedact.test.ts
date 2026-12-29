@@ -234,10 +234,12 @@ test('phone detection knows numbers that end in a short group, and leaves amount
       'phone'
     ).map((box) => box.label);
 
-  for (const phone of ['0912 345 678', '+84 912 345 678', '0171 123 45 67', '(415) 555-0182']) {
+  const phones = ['0912 345 678', '+84 912 345 678', '0171 123 45 67', '(415) 555-0182'];
+  const inPairs = ['0912.34.56.78', '0912 34 56 78', '+84 912 34 56 78', '091.2345.678', '0912 3456 78', '024 38 25 12 34'];
+  for (const phone of [...phones, ...inPairs]) {
     assert.deepEqual(detect(`Call ${phone} today`), [phone]);
   }
-  for (const text of ['Total 12.345.678 VND', 'Total 1.012.345.678 VND', 'Date 2026-12-07']) {
+  for (const text of ['Total 12.345.678 VND', 'Total 1.012.345.678 VND', 'Date 2026-12-07', '01.02.2026 10', '0 10 20 30 40 50']) {
     assert.deepEqual(detect(text), []);
   }
 });
