@@ -59,7 +59,7 @@ interface Text {
 }
 
 async function convert(zip: JSZip) {
-  const { blob, note, pageCount } = await renderWordToPdf(zip, 'test', async () => null);
+  const { blob, note, pageCount } = await renderWordToPdf(zip, await readWordDocument(zip), 'test', async () => null);
   const pdf = await getDocument({ data: new Uint8Array(await blob.arrayBuffer()), fontExtraProperties: true }).promise;
   const texts: Text[] = [];
   for (let n = 1; n <= pdf.numPages; n++) {
@@ -211,7 +211,7 @@ test('tick boxes, old Vietnamese fonts, turned cells and accented links survive'
   assert.deepEqual(doc.texts.slice(0, 4).map(({ text, style }) => (style.caps ? `${text} (caps)` : text)), [
     'Cộng hòa xã hội chủ nghĩa Việt Nam, nước', 'việt nam (caps)', '☒', '☐',
   ]);
-  const { blob } = await renderWordToPdf(zip, 'test', async () => null);
+  const { blob } = await renderWordToPdf(zip, await readWordDocument(zip), 'test', async () => null);
   const sheet = await (await getDocument({ data: new Uint8Array(await blob.arrayBuffer()) }).promise).getPage(1);
   const turned = (await sheet.getTextContent()).items.find((entry) => 'str' in entry && entry.str === 'Turned');
   assert.ok(turned && 'transform' in turned && turned.transform[0] === 0 && turned.transform[1] > 0, 'reads from the bottom up');
@@ -234,7 +234,7 @@ test('shapes keep their theme colours and form, and text stays readable on dark 
   const drawing = first.kind === 'paragraph' ? first.inlines[0] : undefined;
   assert.ok(drawing?.kind === 'drawing');
   const { fill, outline } = drawing.parts[0].box!;
-  assert.deepEqual([fill, outline?.points.length, outline?.points[3]], ['204060', 7, [100, 25]]);
+  assert.deepEqual([fill, outline?.paths[0].length, outline?.paths[0][3]], ['204060', 7, [100, 25]]);
   const section = doc.blocks[doc.blocks.length - 1];
   assert.ok(section.kind === 'section' && section.frame.fromPage && section.frame.borders.top?.color === 'FF0000');
 });
@@ -245,4 +245,21 @@ test('files that write sizes with units ("Strict Open XML") look the same as oth
   const strict = (body + page()).replace(/(w:(?:w|h|top|bottom|left|right|header|footer|before))="(\d+)"/g, (_, name, twips) => `${name}="${twips / 20}pt"`);
   assert.match(strict, /w:w="612pt"/);
   assert.deepEqual((await convert(await makeDocx(strict))).texts, plain.texts);
+});
+
+test('page numbers count on inside text boxes and older frames, beside the footer text', async () => {
+  const number = '<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText>PAGE</w:instrText></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>';
+  const A = 'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"';
+  const box = `<w:r><w:drawing><wp:anchor xmlns:wp="wp"><wp:positionH relativeFrom="page"><wp:posOffset>1270000</wp:posOffset></wp:positionH><wp:positionV relativeFrom="page"><wp:posOffset>127000</wp:posOffset></wp:positionV><wp:extent cx="1270000" cy="254000"/><wp:wrapNone/><a:graphic ${A}><a:graphicData uri="wps"><wps:wsp xmlns:wps="wps"><wps:spPr/><wps:txbx><w:txbxContent>${para(run('In box ') + number)}</w:txbxContent></wps:txbx></wps:wsp></a:graphicData></a:graphic></wp:anchor></w:drawing></w:r>`;
+  const { texts } = await convert(
+    await makeDocx(para(run('One') + '<w:r><w:br w:type="page"/></w:r>' + run('Two')) + page('<w:headerReference w:type="default" r:id="h"/><w:footerReference w:type="default" r:id="f"/>'), {
+      'word/header1.xml': `<w:hdr ${NS}>${para(box)}</w:hdr>`,
+      'word/footer1.xml': `<w:ftr ${NS}>${para(number, '<w:framePr w:wrap="around" w:vAnchor="text" w:hAnchor="margin" w:xAlign="right" w:y="1"/>')}${para(run('Report'))}</w:ftr>`,
+    })
+  );
+  assert.deepEqual(texts.filter(({ str }) => str.startsWith('In box')).map(({ str }) => str), ['In box 1', 'In box 2']);
+  const second = texts.filter((text) => text.page === 2);
+  const [framed, beside] = [second.find(({ str }) => str === '2')!, second.find(({ str }) => str === 'Report')!];
+  assert.ok(Math.abs(framed.end - 540) < 0.5, 'the framed number is at the right margin');
+  assert.ok(Math.abs(framed.y - beside.y) < 0.5, 'and on the line of the other footer text');
 });

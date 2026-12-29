@@ -1,4 +1,5 @@
 import { type PageRules, type PdfTable, findColumns, findRuledTables } from './pdfTables';
+import type { TextLook } from './pdfLooks';
 import { isVietnamese, t } from './i18n';
 
 export type SourceFormat =
@@ -211,6 +212,9 @@ export interface TextItemCoord {
   width: number;
   /** Stands in for a whole table, so that it is placed in reading order like a line of text. */
   table?: PdfTable;
+  /** Stands in for a picture in the same way. */
+  picture?: DocBlock;
+  look?: TextLook;
 }
 
 export interface PdfTextLine {
@@ -228,9 +232,13 @@ export interface PdfTextLine {
   isTableRow: boolean;
   /** Right edge that text in this line's column can reach. */
   columnRight: number;
+  /** Left edge of the text in this line's column. */
+  columnLeft: number;
+  /** The text in runs of one look each, when the looks were read. */
+  spans?: TextSpan[];
   /** The line's text in pieces, split at gaps wide enough to separate two table cells. */
-  pieces: { x: number; endX: number; text: string }[];
-  /** Set when the line is a table drawn with borders or shading; `text` then holds all its cells. */
+  pieces: { x: number; endX: number; text: string; spans?: TextSpan[] }[];
+  /** Set when the line is a picture, or a table drawn with borders or shading; `text` then holds all its cells. */
   table?: DocBlock;
 }
 
@@ -241,7 +249,7 @@ const byReadingPosition = (a: TextItemCoord, b: TextItemCoord) => {
 
 const itemEndX = (item: TextItemCoord) => item.x + Math.max(0, item.width || item.str.length * 4);
 
-function median(values: number[]): number {
+export function median(values: number[]): number {
   const sorted = [...values].sort((a, b) => a - b);
   return sorted[Math.floor(sorted.length / 2)] ?? 0;
 }
@@ -456,11 +464,32 @@ const LIST_LABEL = /^([•●○▪‣◦·*–\uF0B7\uF0A7-]|\(?(\d{1,3}[.)]|[a
 function isInTable(item: TextItemCoord, table: PdfTable): boolean {
   const x = item.x + (itemEndX(item) - item.x) / 2;
   const y = item.y + (item.height || 10) * 0.3;
-  return !item.table && x > table.left && x < table.right && y < table.top && y > table.bottom;
+  return !item.table && !item.picture && x > table.left && x < table.right && y < table.top && y > table.bottom;
 }
 
-function textToCell(text: string, colSpan = 1, rowSpan = 1): TableCell {
-  return { spans: text ? [{ text }] : [], colSpan, rowSpan };
+function textToCell(text: string, colSpan = 1, rowSpan = 1, spans?: TextSpan[]): TableCell {
+  return { spans: spans ?? (text ? [{ text }] : []), colSpan, rowSpan };
+}
+
+/** Puts one text behind another with something in between, which takes on the look before it. */
+const joinSpans = (a: TextSpan[] | undefined, between: string, b: TextSpan[] | undefined): TextSpan[] | undefined =>
+  a && b && [...a.slice(0, -1), ...a.slice(-1).map((last) => ({ ...last, text: last.text + between })), ...b];
+
+/** Leaves out the first letters, such as the bullet of a list. */
+function dropLetters(spans: TextSpan[] | undefined, count: number): TextSpan[] | undefined {
+  return spans?.flatMap((span) => {
+    const text = span.text.slice(count);
+    count = Math.max(0, count - span.text.length);
+    return text ? [{ ...span, text }] : [];
+  });
+}
+
+/** Whether text is centred or at the right between two edges. */
+function alignmentOf(x: number, endX: number, left: number, right: number, height: number): 'center' | 'right' | undefined {
+  const [before, after] = [x - left, right - endX];
+  if (before < height * 1.5) return undefined;
+  if (Math.abs(before - after) < Math.max(4, height * 0.5)) return 'center';
+  return after < height * 0.5 && before > (right - left) * 0.25 ? 'right' : undefined;
 }
 
 function toTableBlock(rows: TableCell[][], columnWidths: number[]): DocBlock {
@@ -469,12 +498,17 @@ function toTableBlock(rows: TableCell[][], columnWidths: number[]): DocBlock {
 }
 
 /** Text of a bordered cell: wrapped lines are joined and separate lines stay separate. */
-function cellItemsToText(items: TextItemCoord[], left: number, right: number): string {
-  if (items.length === 0) return '';
+function readCell(items: TextItemCoord[], left: number, right: number): Pick<TableCell, 'align' | 'spans'> {
+  if (items.length === 0) return { spans: [] };
   const padding = Math.max(0, items.reduce((min, item) => Math.min(min, item.x), Infinity) - left);
-  return pdfLinesToBlocks([itemsToLines(items, right - Math.min(padding, 8))], true)
-    .map((block) => (block.type === 'li' ? `${block.marker ?? '-'} ${block.text}` : block.text))
-    .join('\n');
+  const lines = itemsToLines(items, right - Math.min(padding, 8));
+  const parts = pdfLinesToBlocks([lines], true).map((block) => {
+    const spans = block.spans ?? [{ text: block.text }];
+    return block.type === 'li' ? [{ ...spans[0], text: `${block.marker ?? '-'} ${spans[0].text}` }, ...spans.slice(1)] : spans;
+  });
+  const inset = right - left > 30 ? 5 : 0;
+  const sides = new Set(lines.map((line) => line.spans && alignmentOf(line.x, line.endX, left + inset, right - inset, line.height)));
+  return { spans: parts.reduce((all, part) => joinSpans(all, '\n', part)!), align: sides.size === 1 ? [...sides][0] : undefined };
 }
 
 function itemsToLines(items: TextItemCoord[], regionRight: number): PdfTextLine[] {
@@ -508,15 +542,15 @@ function itemsToLines(items: TextItemCoord[], regionRight: number): PdfTextLine[
   let prevHeight = 12;
 
   const addTables = (parts: TextItemCoord[]) => {
-    for (const { table, x, width } of parts) {
-      if (!table) continue;
-      const block = toTableBlock(
-        table.rows.map((row) =>
+    for (const { table, picture, x, width } of parts) {
+      if (!table && !picture) continue;
+      const block = picture ?? toTableBlock(
+        table!.rows.map((row) =>
           row.map((cell) =>
-            textToCell(cellItemsToText(cell.items, cell.left, cell.right), cell.colSpan, cell.rowSpan)
+            ({ ...readCell(cell.items, cell.left, cell.right), colSpan: cell.colSpan, rowSpan: cell.rowSpan })
           )
         ),
-        table.columnWidths
+        table!.columnWidths
       );
       lines.push({
         text: block.text,
@@ -528,6 +562,7 @@ function itemsToLines(items: TextItemCoord[], regionRight: number): PdfTextLine[
         startsParagraph: true,
         isTableRow: false,
         columnRight: regionRight,
+        columnLeft: 0,
         pieces: [],
         table: block,
       });
@@ -539,11 +574,13 @@ function itemsToLines(items: TextItemCoord[], regionRight: number): PdfTextLine[
     bucket.items.sort((a, b) => a.x - b.x);
     let lineText = '';
     let lastEndX: number | null = null;
+    let lastHeight = 10;
     let isTableRow = false;
+    const spans: TextSpan[] = [];
     const pieces: PdfTextLine['pieces'] = [];
 
     for (const part of bucket.items) {
-      if (part.table) continue;
+      if (part.table || part.picture) continue;
       const text = part.str;
       const piece = pieces[pieces.length - 1];
       const startsPiece = !piece || part.x - piece.endX >= (part.height || 10) * 0.95;
@@ -551,23 +588,28 @@ function itemsToLines(items: TextItemCoord[], regionRight: number): PdfTextLine[
       if (lastEndX !== null) {
         const gap = part.x - lastEndX;
         if (gap > (part.height || 10) * 1.5 && !LIST_LABEL.test(lineText.trim())) isTableRow = true;
-        const spaceThreshold = Math.max(1.5, (part.height || 10) * 0.18);
+        const spaceThreshold = Math.max(1.5, Math.min(part.height || 10, lastHeight) * 0.18);
         if (gap > spaceThreshold && !lineText.endsWith(' ') && !text.startsWith(' ')) {
           lineText += ' ';
         }
       }
       lineText += text;
       lastEndX = itemEndX(part);
+      lastHeight = part.height || 10;
+      const span = { text: lineText.slice(pieceStart), ...part.look };
+      spans.push(span);
       if (startsPiece) {
-        pieces.push({ x: part.x, endX: lastEndX, text });
+        pieces.push({ x: part.x, endX: lastEndX, text, spans: [span] });
       } else {
-        piece.text += lineText.slice(pieceStart);
+        piece.text += span.text;
+        piece.spans!.push(span);
         piece.endX = Math.max(piece.endX, lastEndX);
       }
     }
 
-    const tableParts = bucket.items.filter((part) => part.table);
-    bucket.items = bucket.items.filter((part) => !part.table);
+    const tableParts = bucket.items.filter((part) => part.table || part.picture);
+    bucket.items = bucket.items.filter((part) => !part.table && !part.picture);
+    const hasLooks = bucket.items.some((part) => part.look);
 
     const cleaned = lineText.replace(/\s+/g, ' ').trim();
     if (!cleaned) {
@@ -588,7 +630,13 @@ function itemsToLines(items: TextItemCoord[], regionRight: number): PdfTextLine[
       startsParagraph: gap !== null && gap > Math.max(prevHeight, bucket.height) * 1.75,
       isTableRow,
       columnRight: regionRight,
-      pieces: pieces.map((piece) => ({ ...piece, text: piece.text.replace(/\s+/g, ' ').trim() })),
+      columnLeft: 0,
+      spans: hasLooks ? normalizeSpans(spans) : undefined,
+      pieces: pieces.map((piece) => ({
+        ...piece,
+        text: piece.text.replace(/\s+/g, ' ').trim(),
+        spans: hasLooks ? normalizeSpans(piece.spans!) : undefined,
+      })),
     });
     prevY = bucket.y;
     prevHeight = bucket.height;
@@ -598,6 +646,7 @@ function itemsToLines(items: TextItemCoord[], regionRight: number): PdfTextLine[
   // Trust the text's own right edge when it is close to the assumed one or many lines reach it.
   const textRight = lines.reduce((max, line) => Math.max(max, line.endX), 0);
   const textLeft = lines.reduce((min, line) => Math.min(min, line.x), Infinity);
+  for (const line of lines) line.columnLeft = textLeft;
   const nearRight = lines.filter((line) => line.endX >= textRight - (textRight - textLeft) * 0.1);
   if (
     textRight - textLeft >= (regionRight - textLeft) * 0.88 ||
@@ -692,7 +741,7 @@ function readAlignedTable(lines: PdfTextLine[], start: number): { block: DocBloc
     return gapOf(i) < rowGap * 0.8 && !stacksNumbers;
   };
 
-  const rows: { text: string; first: number; span: number }[][] = [];
+  const rows: { text: string; spans?: TextSpan[]; first: number; span: number }[][] = [];
   run.forEach((line, i) => {
     const wraps = wrapsFrom(i);
     if (!wraps) rows.push([]);
@@ -700,8 +749,10 @@ function readAlignedTable(lines: PdfTextLine[], start: number): { block: DocBloc
     for (const piece of line.pieces) {
       const { first, span } = columnOf(piece);
       const cell = row.find((c) => c.first < first + span && first < c.first + c.span);
-      if (cell) cell.text += ` ${piece.text}`;
-      else row.push({ text: piece.text, first, span });
+      if (cell) {
+        cell.text += ` ${piece.text}`;
+        cell.spans = joinSpans(cell.spans, ' ', piece.spans);
+      } else row.push({ text: piece.text, spans: piece.spans, first, span });
     }
   });
 
@@ -724,12 +775,12 @@ function readAlignedTable(lines: PdfTextLine[], start: number): { block: DocBloc
   const cells = rows.map((row) => {
     const out: TableCell[] = [];
     let next = 0;
-    for (const { text, first, span } of row.sort((a, b) => a.first - b.first)) {
+    for (const { text, spans, first, span } of row.sort((a, b) => a.first - b.first)) {
       while (next < first) {
         out.push(textToCell(''));
         next++;
       }
-      out.push(textToCell(text, span));
+      out.push(textToCell(text, span, 1, spans));
       next += span;
     }
     for (; next < columns.length; next++) out.push(textToCell(''));
@@ -755,9 +806,12 @@ function continueTable(last: DocBlock | undefined, next: DocBlock): boolean {
 }
 
 /** Rebuilds paragraphs, headings, lists and tables from the lines of each PDF page. */
-export function pdfLinesToBlocks(pages: PdfTextLine[][], isCell = false): DocBlock[] {
+export function pdfLinesToBlocks(
+  pages: PdfTextLine[][],
+  isCell = false,
+  bodyHeight = median(pages.flat().flatMap((line) => (line.table ? [] : [line.height])))
+): DocBlock[] {
   const blocks: DocBlock[] = [];
-  const bodyHeight = median(pages.flat().flatMap((line) => (line.table ? [] : [line.height])));
 
   for (const lines of pages) {
     // Widely spaced text has a big gap on every line, so compare with the usual gap as well.
@@ -766,6 +820,8 @@ export function pdfLinesToBlocks(pages: PdfTextLine[][], isCell = false): DocBlo
       !line || line.gap === null || (line.startsParagraph && line.gap > usualGap * 1.3);
     let prev: PdfTextLine | null = null;
     let tableEnd = 0;
+    /** Lines of the last block that reach the right edge, and those that do not. */
+    let [full, short_] = [0, 0];
 
     lines.forEach((line, i) => {
       if (i < tableEnd) return;
@@ -774,7 +830,11 @@ export function pdfLinesToBlocks(pages: PdfTextLine[][], isCell = false): DocBlo
       if (table) {
         tableEnd = aligned?.end ?? i + 1;
         prev = null;
-        if (i > 0 || !continueTable(blocks[blocks.length - 1], table)) blocks.push(table);
+        if (table.type === 'image') {
+          const align = alignmentOf(line.x, line.endX, line.columnLeft, line.columnRight, 10);
+          table.place = { align, left: align ? 0 : line.x - line.columnLeft, before: 0 };
+        }
+        if (i > 0 || table.type !== 'table' || !continueTable(blocks[blocks.length - 1], table)) blocks.push(table);
         return;
       }
       const last = blocks[blocks.length - 1];
@@ -802,48 +862,47 @@ export function pdfLinesToBlocks(pages: PdfTextLine[][], isCell = false): DocBlo
         i > 0 && line.gap === null && last?.type === 'p' && /[\p{Ll},;-]$/u.test(last.text) && /^\p{Ll}/u.test(line.text);
 
       if (last && !bullet && !(numbered && /^\(?\d/.test(line.text)) && (wrapped || runsOn)) {
-        last.text += last.text.endsWith('-') ? line.text : ` ${line.text}`;
+        const between = last.text.endsWith('-') ? '' : ' ';
+        last.text += between + line.text;
+        last.spans = joinSpans(last.spans, between, line.spans);
+        if (last.place && prev) {
+          if (full === 0 && short_ === 0 && last.type === 'p' && !last.place.align) {
+            // The first line starts further in, or further out, than the rest of the paragraph.
+            last.place.first = prev.x - line.x;
+            last.place.left = Math.max(0, line.x - line.columnLeft);
+          }
+          if (Math.abs(prev.endX - prev.columnRight) < 1.5) full += 1;
+          else short_ += 1;
+          if (last.type === 'p' && !last.place.align && full >= 1 && short_ === 0) last.place.justified = true;
+          else last.place.justified = undefined;
+          if (line.gap) last.place.pitch = line.gap;
+        }
       } else if (bullet) {
-        blocks.push({ type: 'li', text: line.text.slice(bullet[0].length) });
+        blocks.push({ type: 'li', text: line.text.slice(bullet[0].length), spans: dropLetters(line.spans, bullet[0].length) });
       } else if (numbered && !(short && large)) {
-        blocks.push({ type: 'li', marker: numbered[1], text: line.text.slice(numbered[0].length) });
+        blocks.push({ type: 'li', marker: numbered[1], text: line.text.slice(numbered[0].length), spans: dropLetters(line.spans, numbered[0].length) });
       } else {
         const isolated = breaksAbove(line) && breaksAbove(lines[i + 1]);
-        if (short && (large || isolated)) {
-          blocks.push({ type: blocks.length === 0 ? 'h1' : 'h2', text: line.text });
+        // With the looks known, a short line that looks like the text around it is no heading.
+        const isPlain = !!line.spans && !line.spans.every((span) => span.bold);
+        if (short && (large || (isolated && !isPlain))) {
+          blocks.push({ type: blocks.length === 0 ? 'h1' : 'h2', text: line.text, spans: line.spans });
         } else {
-          blocks.push({ type: 'p', text: line.text });
+          blocks.push({ type: 'p', text: line.text, spans: line.spans });
         }
+      }
+      const added = blocks[blocks.length - 1];
+      if (added !== last && !added.spans) delete added.spans;
+      if (added !== last && line.spans && !isCell) {
+        const align = added.type === 'li' ? undefined : alignmentOf(line.x, line.endX, line.columnLeft, line.columnRight, line.height);
+        const inset = added.type === 'li' || align ? 0 : Math.max(0, line.x - line.columnLeft);
+        added.place = { align, left: inset < 2 ? 0 : inset, before: line.gap === null ? 0 : Math.max(0, line.gap - line.height * 1.25) };
+        [full, short_] = [0, 0];
       }
       prev = line;
     });
   }
   return blocks;
-}
-
-export function linesToMarkdown(lines: string[]): string {
-  const out: string[] = [];
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    if (!line) {
-      if (out.length > 0 && out[out.length - 1] !== '') {
-        out.push('');
-      }
-      continue;
-    }
-
-    const prevEmpty = i === 0 || lines[i - 1] === '';
-    const nextEmpty = i === lines.length - 1 || lines[i + 1] === '';
-
-    if (/^[•●▪‣-]\s+/.test(line)) {
-      out.push(`- ${line.replace(/^[•●▪‣-]\s+/, '')}`);
-    } else if (prevEmpty && nextEmpty && line.length <= 68 && !/[.!?]$/.test(line)) {
-      out.push(out.length === 0 ? `# ${line}` : `## ${line}`);
-    } else {
-      out.push(line);
-    }
-  }
-  return out.join('\n').trim();
 }
 
 /** Joins split accents into single letters and drops whitespace and hyphens the PDF fonts lack. */
@@ -904,10 +963,9 @@ export function createPdfTextCleaner(unicode: boolean) {
   };
 }
 
-export interface TextSpan {
+export interface TextSpan extends TextLook {
   text: string;
-  bold?: boolean;
-  italic?: boolean;
+  strike?: boolean;
   code?: boolean;
   link?: string;
 }
@@ -915,12 +973,13 @@ export interface TextSpan {
 export interface TableCell {
   spans: TextSpan[];
   header?: boolean;
+  align?: 'center' | 'right';
   colSpan: number;
   rowSpan: number;
 }
 
 export interface DocBlock {
-  type: 'h1' | 'h2' | 'h3' | 'p' | 'li' | 'code' | 'table' | 'image';
+  type: 'h1' | 'h2' | 'h3' | 'p' | 'li' | 'code' | 'table' | 'image' | 'hr';
   /** Plain text of the block. For a table, the text of all its cells; for an image, its alt text. */
   text: string;
   /** Styled runs of `text`; absent when the block is plain. */
@@ -928,9 +987,26 @@ export interface DocBlock {
   /** List item: number label such as "3." (absent for bullets) and nesting depth. */
   marker?: string;
   level?: number;
+  /** How many quotes the block is inside of. */
+  quote?: number;
   rows?: TableCell[][];
   /** Relative column widths, when the source states them. */
   columnWidths?: number[];
+  /** Where the text of a PDF sits, in points. */
+  place?: {
+    align?: 'center' | 'right';
+    justified?: boolean;
+    left: number;
+    /** Extra indent of the first line. */
+    first?: number;
+    before: number;
+    /** Distance from line to line. */
+    pitch?: number;
+  };
+  /** The picture itself, when it does not come from `src`. */
+  bytes?: Uint8Array;
+  format?: 'png' | 'jpg';
+  height?: number;
   /** Image source; only data: URLs can be embedded. */
   src?: string;
   /** Width in points at which the source document shows the image. */
@@ -963,6 +1039,8 @@ export function spansToText(spans: TextSpan[]): string {
   return spans.map((span) => span.text).join('');
 }
 
+const LOOKS = ['bold', 'italic', 'underline', 'strike', 'code', 'link', 'font', 'size', 'color'] as const;
+
 /** Collapses whitespace across runs, merges runs of equal style, and trims the ends. */
 function normalizeSpans(spans: TextSpan[]): TextSpan[] {
   const out: TextSpan[] = [];
@@ -972,13 +1050,7 @@ function normalizeSpans(spans: TextSpan[]): TextSpan[] {
     if (!last || /\s$/.test(last.text)) text = text.replace(/^ /, '');
     if (!last) text = text.trimStart();
     if (!text) continue;
-    if (
-      last &&
-      last.bold === span.bold &&
-      last.italic === span.italic &&
-      last.code === span.code &&
-      last.link === span.link
-    ) {
+    if (last && LOOKS.every((look) => last[look] === span[look])) {
       last.text += text;
     } else {
       out.push({ ...span, text });
@@ -1001,6 +1073,8 @@ export function htmlToBlocks(html: string): DocBlock[] {
   let spans: TextSpan[] = [];
   let bold = 0;
   let italic = 0;
+  let strike = 0;
+  let quote = 0;
   let code = 0;
   let pre = false;
   let preText = '';
@@ -1022,7 +1096,8 @@ export function htmlToBlocks(html: string): DocBlock[] {
     spans = [];
     if (clean.length === 0) return;
     const block: DocBlock = { type, text: spansToText(clean) };
-    if (clean.some((span) => span.bold || span.italic || span.code || span.link)) block.spans = clean;
+    if (clean.some((span) => span.bold || span.italic || span.strike || span.code || span.link)) block.spans = clean;
+    if (quote > 0) block.quote = quote;
     if (type === 'p' && item) {
       block.type = 'li';
       block.level = item.level;
@@ -1048,6 +1123,7 @@ export function htmlToBlocks(html: string): DocBlock[] {
     const span: TextSpan = { text: text.replace(/\s+/g, ' ') };
     if (bold > 0) span.bold = true;
     if (italic > 0) span.italic = true;
+    if (strike > 0) span.strike = true;
     if (code > 0) span.code = true;
     const link = links[links.length - 1];
     if (link) span.link = link;
@@ -1087,6 +1163,10 @@ export function htmlToBlocks(html: string): DocBlock[] {
       bold = Math.max(0, bold + step);
     } else if (name === 'em' || name === 'i') {
       italic = Math.max(0, italic + step);
+    } else if (name === 's' || name === 'del' || name === 'strike') {
+      strike = Math.max(0, strike + step);
+    } else if (name === 'input' && getHtmlAttribute(tag, 'type') === 'checkbox') {
+      spans.push({ text: /\schecked\b/i.test(tag) ? '[x] ' : '[ ] ' });
     } else if (name === 'code') {
       code = Math.max(0, code + step);
     } else if (name === 'a') {
@@ -1162,13 +1242,21 @@ export function htmlToBlocks(html: string): DocBlock[] {
           Math.min(1000, Math.max(1, Math.floor(Number(getHtmlAttribute(tag, attr))) || 1));
         cell = { spans: [], colSpan: count('colspan'), rowSpan: count('rowspan') };
         if (name === 'th') cell.header = true;
+        const align = getHtmlAttribute(tag, 'align');
+        if (align === 'center' || align === 'right') cell.align = align;
         if (rows.length === 0) rows.push([]);
         rows[rows.length - 1].push(cell);
         spans = [];
       }
     } else if (tableDepth > 1 && (name === 'td' || name === 'th') && closing) {
       spans.push({ text: ' ' });
-    } else if (/^(p|div|blockquote|tr|hr|section|article|dt|dd)$/.test(name)) {
+    } else if (name === 'blockquote') {
+      flush();
+      quote = Math.max(0, quote + step);
+    } else if (name === 'hr' && !cell) {
+      flush();
+      blocks.push({ type: 'hr', text: '' });
+    } else if (/^(p|div|tr|hr|section|article|dt|dd)$/.test(name)) {
       flush();
     }
   }
@@ -1186,6 +1274,7 @@ function spansToMarkdown(spans: TextSpan[]): string {
       let text = span.code ? `\`${body}\`` : body;
       if (span.italic) text = `*${text}*`;
       if (span.bold) text = `**${text}**`;
+      if (span.strike) text = `~~${text}~~`;
       if (span.link) text = `[${text}](${span.link})`;
       return before + text + after;
     })
@@ -1225,7 +1314,8 @@ function tableToMarkdown(rows: TableCell[][]): string {
     );
     return `| ${texts.join(' | ')} |`;
   });
-  lines.splice(1, 0, `|${' --- |'.repeat(grid[0]?.length ?? 0)}`);
+  const rules = (grid[0] ?? []).map((cell) => (cell?.align === 'center' ? ' :-: |' : cell?.align === 'right' ? ' --: |' : ' --- |'));
+  lines.splice(1, 0, `|${rules.join('')}`);
   return lines.join('\n');
 }
 
@@ -1252,8 +1342,10 @@ export function blocksToMarkdown(blocks: DocBlock[]): string {
           return tableToMarkdown(block.rows ?? []);
         case 'image':
           return imagePlaceholder(block);
+        case 'hr':
+          return '---';
         default:
-          return text;
+          return text.replace(/^/gm, '> '.repeat(block.quote ?? 0));
       }
     })
     .join('\n\n');
@@ -1402,8 +1494,25 @@ export function parseSpreadsheetCellValue(raw: string): string | number {
 }
 
 export function groupPdfTextItemsToTableRows(
-  items: TextItemCoord[]
+  items: TextItemCoord[],
+  rules?: PageRules
 ): (string | number)[][] {
+  const visible = items.filter((item) => item.str?.trim());
+  const tables = rules ? findRuledTables(rules, visible).sort((a, b) => b.top - a.top) : [];
+  // Tables drawn with lines keep exactly their own cells; the text between them is told apart by its gaps.
+  const rows: (string | number)[][] = [];
+  let rest = visible.filter((item) => !tables.some((table) => isInTable(item, table) || table.rows.some((row) => row.some((cell) => cell.items.includes(item)))));
+  for (const table of tables) {
+    rows.push(...groupItemsByGaps(rest.filter((item) => item.y >= table.top)));
+    rest = rest.filter((item) => item.y < table.top);
+    const cells = table.rows.map((row) => row.map((cell) => ({ ...cell, ...readCell(cell.items, cell.left, cell.right) })));
+    const grid = tableToGrid(cells);
+    rows.push(...grid.map((row, r) => row.map((cell, c) => (cell && isCellOrigin(grid, r, c) ? parseSpreadsheetCellValue(spansToText(cell.spans)) : ''))));
+  }
+  return [...rows, ...groupItemsByGaps(rest)].filter((row) => row.some((cell) => cell !== ''));
+}
+
+function groupItemsByGaps(items: TextItemCoord[]): (string | number)[][] {
   const nonEmpty = items.filter((item) => item.str && item.str.trim().length > 0);
   if (nonEmpty.length === 0) return [];
 
@@ -1445,12 +1554,9 @@ export function groupPdfTextItemsToTableRows(
   }
 
   const rowSegments: CellSegment[][] = [];
-  const allXPositions: number[] = [];
-  let maxItemHeight = 10;
 
   for (const bucket of rowBuckets) {
     bucket.items.sort((a, b) => a.x - b.x);
-    maxItemHeight = Math.max(maxItemHeight, bucket.height);
     const segments: CellSegment[] = [];
 
     for (const part of bucket.items) {
@@ -1470,7 +1576,6 @@ export function groupPdfTextItemsToTableRows(
           endX: part.x + partWidth,
           text: partText,
         });
-        allXPositions.push(part.x);
       }
     }
 
@@ -1479,92 +1584,49 @@ export function groupPdfTextItemsToTableRows(
     }
   }
 
-  if (rowSegments.length === 0) return [];
-
-  // Cluster segment X coordinates into shared column anchors
-  const sortedX = [...allXPositions].sort((a, b) => a - b);
-  const colTol = Math.max(14, maxItemHeight * 1.4);
-  const colClusters: { sum: number; count: number; anchor: number }[] = [];
-
-  for (const x of sortedX) {
-    const last = colClusters[colClusters.length - 1];
-    if (last && Math.abs(x - last.anchor) <= colTol) {
-      last.sum += x;
-      last.count += 1;
-      last.anchor = last.sum / last.count;
-    } else {
-      colClusters.push({ sum: x, count: 1, anchor: x });
-    }
-  }
-
-  const colAnchors = colClusters.map((c) => c.anchor);
+  // Columns are the strips that texts above each other share, so numbers lined up at the right stay in
+  // one column. Read from the bottom up, because headings can run across several columns.
   const rows: (string | number)[][] = [];
-
-  for (const segments of rowSegments) {
-    const row: string[] = new Array(colAnchors.length).fill('');
-    let minAllowedCol = 0;
-
-    for (const seg of segments) {
-      let bestCol = minAllowedCol;
-      let bestDist = Infinity;
-
-      for (let c = minAllowedCol; c < colAnchors.length; c++) {
-        const dist = Math.abs(seg.x - colAnchors[c]);
-        if (dist < bestDist) {
-          bestDist = dist;
-          bestCol = c;
-        }
+  let columns: { x: number; endX: number }[] = [];
+  let block: CellSegment[][] = [];
+  const touched = (segment: CellSegment) => columns.flatMap((c, at) => (segment.x < c.endX && segment.endX > c.x ? [at] : []));
+  const finishBlock = () => {
+    for (const segments of block) {
+      const row: (string | number)[] = [];
+      for (const segment of segments) {
+        const at = touched(segment)[0] ?? 0;
+        row[at] = parseSpreadsheetCellValue(segment.text);
       }
-
-      if (bestCol < colAnchors.length) {
-        if (!row[bestCol]) {
-          row[bestCol] = seg.text;
-          minAllowedCol = Math.min(colAnchors.length - 1, bestCol + 1);
-        } else {
-          // If at the rightmost anchor and multiple segments land here, join cleanly
-          row[bestCol] = `${row[bestCol]} ${seg.text}`.trim();
-        }
+      rows.unshift(Array.from(row, (cell) => cell ?? ''));
+    }
+    columns = [];
+    block = [];
+  };
+  for (const segments of rowSegments.reverse()) {
+    if (segments.length > 1) {
+      const places = segments.map((segment) => touched(segment)[0]).filter((at) => at !== undefined);
+      if (new Set(places).size < places.length) finishBlock();
+    }
+    for (const segment of segments) {
+      const at = touched(segment);
+      if (at.length === 1 && segments.length > 1) {
+        const column = columns[at[0]];
+        column.x = Math.min(column.x, segment.x);
+        column.endX = Math.max(column.endX, segment.endX);
+      } else if (at.length === 0 && segments.length > 1) {
+        columns.push({ x: segment.x, endX: segment.endX });
+        columns.sort((a, b) => a.x - b.x);
       }
     }
-
-    // Trim trailing empty cells per row
-    let lastNonEmpty = row.length - 1;
-    while (lastNonEmpty >= 0 && !row[lastNonEmpty]) {
-      lastNonEmpty -= 1;
-    }
-    if (lastNonEmpty >= 0) {
-      rows.push(
-        row.slice(0, lastNonEmpty + 1).map((cell) => parseSpreadsheetCellValue(cell))
-      );
-    }
+    block.push(segments);
   }
-
+  finishBlock();
   return rows;
 }
 
 export function emuToPdfPoints(emu: number): number {
   if (!Number.isFinite(emu)) return 0;
   return emu / 12700;
-}
-
-export function resolvePptxTargetPath(baseDir: string, target: string): string {
-  const cleanedTarget = target.replace(/\\/g, '/').trim();
-  if (cleanedTarget.startsWith('/')) {
-    return cleanedTarget.replace(/^\/+/, '');
-  }
-  const parts = baseDir
-    .replace(/\\/g, '/')
-    .split('/')
-    .filter(Boolean);
-  for (const segment of cleanedTarget.split('/')) {
-    if (!segment || segment === '.') continue;
-    if (segment === '..') {
-      parts.pop();
-    } else {
-      parts.push(segment);
-    }
-  }
-  return parts.join('/');
 }
 
 export function parseHexRgbColor(hex: string): { r: number; g: number; b: number } | null {

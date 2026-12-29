@@ -26,10 +26,11 @@ class BundledPdfData {
 }
 
 /** Opens a PDF for viewing, drawing or reading text. Takes ownership of `data`. */
-export function openPdf(data: Uint8Array): pdfjsLib.PDFDocumentLoadingTask {
+export function openPdf(data: Uint8Array, withFontNames = false): pdfjsLib.PDFDocumentLoadingTask {
   return pdfjsLib.getDocument({
     data,
     useSystemFonts: true,
+    fontExtraProperties: withFontNames,
     BinaryDataFactory: BundledPdfData,
     useWorkerFetch: false,
     // Only checked for being set: BundledPdfData finds each file by its name.

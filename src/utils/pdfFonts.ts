@@ -37,6 +37,17 @@ interface FontSubset {
 const fullOffsetFontkit = {
   create(bytes: Uint8Array) {
     const font = fontkit.create(bytes);
+    // In Carlito (for Calibri) and Cousine, an empty letter at the very end of the file, such as the
+    // space that does not break, makes fontkit fail. A normal space looks the same.
+    const glyphForCodePoint = font.glyphForCodePoint.bind(font);
+    font.glyphForCodePoint = (code) => {
+      const glyph = glyphForCodePoint(code);
+      try {
+        return glyph.advanceWidth >= 0 ? glyph : glyphForCodePoint(0x20);
+      } catch {
+        return glyphForCodePoint(0x20);
+      }
+    };
     const createSubset = font.createSubset.bind(font);
     font.createSubset = () => {
       const subset = createSubset();

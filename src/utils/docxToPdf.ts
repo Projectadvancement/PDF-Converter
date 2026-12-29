@@ -1,15 +1,18 @@
 import type JSZip from 'jszip';
 import {
+  PDFDict,
   PDFDocument,
   type PDFImage,
   PDFName,
-  type PDFOperator,
+  PDFOperator,
+  PDFOperatorNames,
   type PDFPage,
   type PDFRef,
   PDFString,
   TextRenderingMode,
   beginText,
   clip,
+  clipEvenOdd,
   closePath,
   concatTransformationMatrix,
   drawObject,
@@ -28,6 +31,7 @@ import {
   setLineWidth,
   setStrokingRgbColor,
   setTextMatrix,
+  setGraphicsState,
   setTextRenderingMode,
   showText,
   stroke,
@@ -39,6 +43,7 @@ import {
   type Cell,
   type Drawing,
   type FontRef,
+  type Gradient,
   type Inline,
   type ParagraphBlock,
   type RunStyle,
@@ -47,8 +52,8 @@ import {
   type TextBox,
   type WordDocument,
   formatNumber,
-  readWordDocument,
 } from './docxRead';
+import type { Point } from './officeShapes';
 import { type LookalikeFamily, type TextFont, embedTextFont } from './pdfFonts';
 import { type Phrase, t } from './i18n';
 
@@ -65,7 +70,7 @@ const toRgb = (hex: string): Rgb =>
 const SAME_WIDTHS: [RegExp, LookalikeFamily][] = [
   [/^(arial|helvetica|arimo|liberation sans)$/, 'arial'],
   [/^(times new roman|times|tinos|liberation serif)$/, 'times'],
-  [/^(calibri|carlito)$/, 'calibri'],
+  [/^(calibri|calibri light|carlito)$/, 'calibri'],
   [/^(georgia|gelasio)$/, 'georgia'],
   [/^(courier new|courier|cousine|liberation mono)$/, 'courier'],
 ];
@@ -118,17 +123,34 @@ function drawGlyph(text: string, style: RunStyle): Glyph | null {
 
 // ---------------------------------------------------------------- Drawing on a page
 
+const tracePath = (corners: readonly (readonly [number, number])[]) =>
+  corners.map(([x, y], i) => (i === 0 ? moveTo(x, y) : lineTo(x, y)));
+
 type Layer = 'behind' | 'fills' | 'main' | 'front';
+
+type Matrix = [number, number, number, number, number, number];
+/** The matrix that first does `a`, then `b`. */
+const combine = (a: Matrix, b: Matrix): Matrix => [
+  a[0] * b[0] + a[1] * b[2], a[0] * b[1] + a[1] * b[3], a[2] * b[0] + a[3] * b[2], a[2] * b[1] + a[3] * b[3],
+  a[4] * b[0] + a[5] * b[2] + b[4], a[4] * b[1] + a[5] * b[3] + b[5],
+];
+
+/** Values that are only known once all pages are laid out. */
+type PageValues = { number: string; total: string; sectionTotal: string };
 
 /** One page being drawn. Draw calls are kept in layers, so shading never covers text or lines. */
 class Pen {
   private layers: Record<Layer, PDFOperator[]> = { behind: [], fills: [], main: [], front: [] };
   private names = new Map<PDFRef, PDFName>();
   private only?: Layer;
+  /** How drawing is moved, turned and resized right now. */
+  private matrix: Matrix = [1, 0, 0, 1, 0, 0];
 
   constructor(
     readonly page: PDFPage,
-    readonly section: Section
+    readonly section: Section,
+    /** The page number and the like, for text boxes in headers and footers. */
+    readonly values: PageValues
   ) {}
 
   /** Draws everything in `draw` into one layer, in order. */
@@ -140,7 +162,8 @@ class Pen {
   }
 
   private add(layer: Layer, ...operators: PDFOperator[]) {
-    this.layers[this.only ?? layer].push(...operators);
+    // One at a time: a drawing can have more corners than a call can have arguments.
+    for (const operator of operators) this.layers[this.only ?? layer].push(operator);
   }
 
   private name(tag: string, ref: PDFRef, font = false): PDFName {
@@ -200,29 +223,78 @@ class Pen {
   }
 
   /** Draws the outline of a shape, and an arrowhead where a line has one. */
-  shape(x: number, y: number, { fill: color, line: border, outline }: TextBox) {
-    const { points, closed, arrows } = outline!;
-    const at = points.map(([px, py]) => [x + px, this.section.height - y - py] as const);
-    const path = (corners: readonly (readonly [number, number])[]) => corners.map(([px, py], i) => (i === 0 ? moveTo(px, py) : lineTo(px, py)));
-    if (color) this.add('main', setFillingRgbColor(...toRgb(color)), ...path(at), fill());
+  shape(x: number, y: number, { fill: color, gradient, line: border, outline }: TextBox) {
+    const { paths, closed, arrows, hasHoles } = outline!;
+    const at = paths.map((path) => path.map(([px, py]) => [x + px, this.section.height - y - py] as const));
+    if (gradient) this.shade(at.flat(), gradient, [...at.flatMap(tracePath), hasHoles ? clipEvenOdd() : clip(), endPath()]);
+    else if (color) this.add('main', setFillingRgbColor(...toRgb(color)), ...at.flatMap(tracePath), hasHoles ? PDFOperator.of(PDFOperatorNames.FillEvenOdd) : fill());
     if (!border) return;
     const { width, style } = border;
     const dash = /dash/i.test(style) ? [width * 4, width * 3] : /dot/i.test(style) ? [width, width * 1.5] : [];
     this.add(
       'main', setStrokingRgbColor(...toRgb(border.color)), setLineWidth(width), setDashPattern(dash, 0),
-      ...path(at), ...(closed ? [closePath()] : []), stroke(), setDashPattern([], 0)
+      ...at.flatMap((path) => [...tracePath(path), ...(closed ? [closePath()] : [])]), stroke(), setDashPattern([], 0)
     );
+    if (closed) return;
     const size = Math.max(5, width * 3);
-    for (const [tip, from, wanted] of [[at[0], at[1], arrows[0]], [at[at.length - 1], at[at.length - 2], arrows[1]]] as const) {
+    const path = at[0];
+    for (const [tip, from, wanted] of [[path[0], path[1], arrows[0]], [path[path.length - 1], path[path.length - 2], arrows[1]]] as const) {
       const length = Math.hypot(tip[0] - from[0], tip[1] - from[1]);
-      if (closed || !wanted || !length) continue;
+      if (!wanted || !length) continue;
       const [dx, dy] = [((tip[0] - from[0]) / length) * size, ((tip[1] - from[1]) / length) * size];
       this.add(
         'main', setFillingRgbColor(...toRgb(border.color)),
-        ...path([tip, [tip[0] - dx - dy / 2, tip[1] - dy + dx / 2], [tip[0] - dx + dy / 2, tip[1] - dy - dx / 2]]), fill()
+        ...tracePath([tip, [tip[0] - dx - dy / 2, tip[1] - dy + dx / 2], [tip[0] - dx + dy / 2, tip[1] - dy - dx / 2]]), fill()
       );
     }
   }
+
+  /** Fills an outline with colours that run into each other. */
+  private shade(corners: (readonly [number, number])[], { stops, angle, center = [0.5, 0.5] }: Gradient, outline: PDFOperator[]) {
+    let [left, right, bottom, top] = [corners[0][0], corners[0][0], corners[0][1], corners[0][1]];
+    for (const [x, y] of corners) [left, right, bottom, top] = [Math.min(left, x), Math.max(right, x), Math.min(bottom, y), Math.max(top, y)];
+    const [cx, cy, w, h] = [(left + right) / 2, (bottom + top) / 2, right - left, top - bottom];
+    const [cos, sin] = [Math.cos(((angle ?? 0) * Math.PI) / 180), Math.sin(((angle ?? 0) * Math.PI) / 180)];
+    const [mx, my] = [left + w * center[0], top - h * center[1]];
+    const reach = (Math.abs(w * cos) + Math.abs(h * sin)) / 2;
+    const { context } = this.page.doc;
+    const makeShading = (colors: number[][]) =>
+      context.obj({
+        ShadingType: angle === undefined ? 3 : 2,
+        ColorSpace: colors[0].length === 1 ? 'DeviceGray' : 'DeviceRGB',
+        Coords:
+          angle === undefined
+            ? [mx, my, 0, mx, my, Math.hypot(Math.max(mx - left, right - mx), Math.max(my - bottom, top - my))]
+            : [cx - cos * reach, cy + sin * reach, cx + cos * reach, cy - sin * reach],
+        Extend: [true, true],
+        Function: {
+          FunctionType: 3, Domain: [0, 1], Bounds: stops.slice(1, -1).map(({ at }) => at),
+          Encode: stops.slice(1).flatMap(() => [0, 1]),
+          Functions: colors.slice(1).map((color, i) => ({ FunctionType: 2, Domain: [0, 1], N: 1, C0: colors[i], C1: color })),
+        },
+      });
+    const { Resources } = this.page.node.normalizedEntries();
+    const name = PDFName.of(`Sh${this.shades++}`);
+    const list = Resources.lookupMaybe(PDFName.of('Shading'), PDFDict) ?? context.obj({});
+    list.set(name, makeShading(stops.map(({ color }) => toRgb(color))));
+    Resources.set(PDFName.of('Shading'), list);
+    const fade: PDFOperator[] = [];
+    if (stops.some(({ opacity }) => opacity !== undefined)) {
+      // The same run of colours in grey says how much shows at each place.
+      const mask = context.formXObject([PDFOperator.of(PDFOperatorNames.ShadingFill, [PDFName.of('Sh')])], {
+        BBox: context.obj([left - 1, bottom - 1, right + 1, top + 1]),
+        Group: context.obj({ S: 'Transparency', CS: 'DeviceGray' }),
+        Resources: context.obj({ Shading: { Sh: makeShading(stops.map(({ opacity = 1 }) => [opacity])) } }),
+      });
+      const state = context.register(context.obj({ Type: 'ExtGState', SMask: { S: 'Luminosity', G: context.register(mask) } }));
+      fade.push(setGraphicsState(this.page.node.newExtGState('GS', state)));
+    }
+    this.add(
+      'main', pushGraphicsState(), ...fade, ...outline,
+      PDFOperator.of(PDFOperatorNames.ShadingFill, [name]), popGraphicsState()
+    );
+  }
+  private shades = 1;
 
   image(
     image: PDFImage, x: number, y: number, width: number, height: number,
@@ -250,6 +322,47 @@ class Pen {
     );
   }
 
+  /** Draws everything in `draw` after moving, turning or resizing it. */
+  private transformed(matrix: Matrix, draw: () => void, ...first: PDFOperator[]) {
+    const outer = this.matrix;
+    this.within(this.only ?? 'main', () => {
+      this.matrix = combine(matrix, outer);
+      this.add('main', pushGraphicsState(), concatTransformationMatrix(...matrix), ...first);
+      draw();
+      this.add('main', popGraphicsState());
+      this.matrix = outer;
+    });
+  }
+
+  /** Draws everything in `draw` turned clockwise around a point, and mirrored if asked. */
+  around(x: number, y: number, degrees: number, [flipX, flipY]: [boolean, boolean], draw: () => void) {
+    if (degrees % 360 === 0 && !flipX && !flipY) return draw();
+    const [cos, sin] = [Math.cos((degrees * Math.PI) / 180), -Math.sin((degrees * Math.PI) / 180)];
+    const [cx, cy] = [x, this.section.height - y];
+    const [sx, sy] = [flipX ? -1 : 1, flipY ? -1 : 1];
+    const [a, b, c, d] = [cos * sx, sin * sx, -sin * sy, cos * sy];
+    this.transformed([a, b, c, d, cx - a * cx - c * cy, cy - b * cx - d * cy], draw);
+  }
+
+  /** Draws everything in `draw` larger or smaller; the point (x, y) stays where it is. */
+  scaled(scale: number, x: number, y: number, draw: () => void) {
+    if (scale === 1) return draw();
+    this.transformed([scale, 0, 0, scale, x * (1 - scale), (this.section.height - y) * (1 - scale)], draw);
+  }
+
+  /** Draws everything in `draw` so that what lies behind it shows through. */
+  faded(opacity: number, draw: () => void) {
+    if (opacity >= 1) return draw();
+    const state = this.page.doc.context.register(this.page.doc.context.obj({ Type: 'ExtGState', ca: opacity, CA: opacity }));
+    this.transformed([1, 0, 0, 1, 0, 0], draw, setGraphicsState(this.page.node.newExtGState('GS', state)));
+  }
+
+  /** Draws only the part of `draw` that lies inside an outline. */
+  clipped(x: number, y: number, paths: Point[][], draw: () => void) {
+    const outline = paths.flatMap((path) => tracePath(path.map(([px, py]) => [x + px, this.section.height - y - py] as const)));
+    this.transformed([1, 0, 0, 1, 0, 0], draw, ...outline, clip(), endPath());
+  }
+
   /** Draws text turned sideways; (x, y) and `length` say where its lines start on the page and how long they are. */
   turned(up: boolean, x: number, y: number, length: number, draw: () => void) {
     const { height } = this.section;
@@ -269,11 +382,14 @@ class Pen {
   link(x: number, y: number, width: number, height: number, target: PDFRef | string) {
     const { context } = this.page.doc;
     const top = this.section.height - y;
+    const [a, b, c, d, e, f] = this.matrix;
+    const corners = [[x, top], [x + width, top], [x, top - height], [x + width, top - height]];
+    const [xs, ys] = [corners.map(([px, py]) => a * px + c * py + e), corners.map(([px, py]) => b * px + d * py + f)];
     this.page.node.addAnnot(
       context.register(
         context.obj({
           Type: 'Annot', Subtype: 'Link', Border: [0, 0, 0],
-          Rect: [x, top - height, x + width, top],
+          Rect: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)],
           A: { Type: 'Action', S: 'URI', URI: PDFString.of(String(target).replace(/[^\x21-\x7e]+/g, encodeURIComponent).replace(/[()\\]/g, '\\$&')) },
         })
       )
@@ -282,7 +398,7 @@ class Pen {
 
   finish() {
     const { behind, fills, main, front } = this.layers;
-    this.page.pushOperators(...behind, ...fills, ...main, ...front);
+    for (const layer of [behind, fills, main, front]) for (const operator of layer) this.page.pushOperators(operator);
   }
 }
 
@@ -351,11 +467,11 @@ export interface WordPdfResult {
 
 export async function renderWordToPdf(
   zip: JSZip,
+  doc: WordDocument,
   title: string,
   embedPicture: (pdfDoc: PDFDocument, bytes: Uint8Array, path: string) => Promise<PDFImage | null>,
   onProgress?: (pct: number, msg: string) => void
 ): Promise<WordPdfResult> {
-  const doc = await readWordDocument(zip);
   const pdfDoc = await PDFDocument.create();
   if (title) pdfDoc.setTitle(title);
 
@@ -438,8 +554,6 @@ export async function renderWordToPdf(
     return pieces;
   };
 
-  /** Page values are only known once all pages are laid out. */
-  type PageValues = { number: string; total: string; sectionTotal: string };
   const toPieces = (inlines: Inline[], page?: PageValues): Piece[] =>
     inlines.flatMap((inline): Piece[] => {
       const flat = { width: 0, ascent: 0, descent: 0, gap: 0, size: 0 };
@@ -538,7 +652,7 @@ export async function renderWordToPdf(
 
   const drawBox = (pen: Pen, box: TextBox, x: number, y: number, w: number, frameHeight: number, section: Section) => {
     const [left, top, right, bottom] = box.inset;
-    const chunks = layoutBlocks(box.blocks, { width: Math.max(10, w - left - right), section, obstacles: [], y: 0 });
+    const chunks = layoutBlocks(box.blocks, { width: Math.max(10, w - left - right), section, page: pen.values, obstacles: [], y: 0 });
     const content = heightOf(chunks) + top + bottom;
     const h = box.fitsText ? content : frameHeight;
     if (box.outline) pen.shape(x, y, box);
@@ -555,15 +669,72 @@ export async function renderWordToPdf(
     }
   };
 
+  /** Draws a shape on a slide with its text. */
+  const drawSlideBox = (pen: Pen, box: TextBox, x: number, y: number, w: number, h: number, isTurned: boolean, section: Section) => {
+    if (box.outline) pen.shape(x, y, box);
+    if (box.blocks.length === 0) return;
+    const { turn, noWrap, shrink } = box.slide!;
+    const [cx, cy] = [x + w / 2, y + h / 2];
+    const isSideways = Math.abs(Math.sin((turn * Math.PI) / 180)) > 0.7;
+    const [width, height] = isSideways ? [h, w] : [w, h];
+    const [left, top, right, bottom] = box.inset;
+    const [x0, y0] = [cx - width / 2, cy - height / 2];
+    const inner = Math.max(10, width - left - right);
+    const most = noWrap ? Math.max(inner, Math.min(measureBlocks(box.blocks)[1] + 1, section.width - 8)) : inner;
+    const lay = (scale: number) => layoutBlocks(box.blocks, { width: most / scale, section, obstacles: [], y: 0 });
+    const room = height - top - bottom;
+    // Text may spill out of its box, as in PowerPoint, but must never run off the slide.
+    const toEdge =
+      isTurned || turn % 360 !== 0
+        ? Number.POSITIVE_INFINITY
+        : box.align === 0 ? section.height - y0 - top
+          : box.align === 1 ? y0 + height - bottom
+            : 2 * Math.min(cy, section.height - cy);
+    // The stand-in fonts are not exactly as tall as the real ones, so a little too much is no reason to shrink.
+    const limit = shrink ? room * 1.04 : Math.max(room, toEdge);
+    let scale = 1;
+    let chunks = lay(scale);
+    while (heightOf(chunks) * scale > limit && scale > 0.1) {
+      scale *= 0.95;
+      chunks = lay(scale);
+    }
+    const first = box.blocks.find((block) => block.kind === 'paragraph');
+    const side = { center: 0.5, right: 1 }[first?.kind === 'paragraph' ? first.style.align : ''] ?? 0;
+    const wantedX = x0 + left - (most - inner) * side;
+    const startX = most > inner && toEdge !== Number.POSITIVE_INFINITY ? Math.min(Math.max(wantedX, 4), section.width - most - 4) : wantedX;
+    const startY = y0 + top + (room - heightOf(chunks) * scale) * box.align;
+    pen.around(cx, cy, turn, [false, false], () =>
+      pen.scaled(scale, startX, startY, () => {
+        let at = startY;
+        for (const chunk of chunks) {
+          chunk.draw(pen, startX, at + chunk.before);
+          at += chunk.before + chunk.height + chunk.after;
+        }
+      })
+    );
+  };
+
   const drawDrawing = (pen: Pen, drawing: Drawing, x: number, y: number, section: Section, layer?: Layer) =>
-    pen.within(layer, () => {
+    pen.within(layer, () => pen.scaled(drawing.scale ?? 1, x, y, () => {
       for (const part of drawing.parts) {
         const [px, py] = [x + part.x, y + part.y];
-        const image = part.picture && images.get(part.picture.path);
-        if (image) pen.image(image, px, py, part.width, part.height, part.picture!.crop, part.picture!.rotation);
-        if (part.box) drawBox(pen, part.box, px, py, part.width, part.height, section);
+        const { picture, box, width, height, turn = 0, opacity = 1 } = part;
+        const image = picture && images.get(picture.path);
+        const [cx, cy] = [px + width / 2, py + height / 2];
+        const drawImage = () =>
+          pen.around(cx, cy, 0, picture!.flip ?? [false, false], () =>
+            pen.image(image!, px, py, width, height, picture!.crop, picture!.rotation)
+          );
+        pen.faded(opacity, () =>
+          pen.around(cx, cy, turn, [false, false], () => {
+            if (image && picture!.clip) pen.clipped(px, py, picture!.clip, drawImage);
+            else if (image) drawImage();
+            if (box?.slide) drawSlideBox(pen, box, px, py, width, height, turn % 360 !== 0, section);
+            else if (box) drawBox(pen, box, px, py, width, height, section);
+          })
+        );
       }
-    });
+    }));
 
   /** Where an anchored drawing goes, given the corner of its paragraph's column. */
   const anchorPosition = (drawing: Drawing, column: number, columnWidth: number, top: number, section: Section) => {
@@ -815,6 +986,7 @@ export async function renderWordToPdf(
       y += chunk.before + chunk.height + chunk.after;
     }
     if (chunks.some((chunk) => chunk.to === 'page')) context.obstacles.length = 0;
+    if (style.overlay && chunks.length === 1) Object.assign(chunks[0], { height: 0, before: 0, after: 0 });
     return chunks;
 
     function drawLine(
@@ -983,6 +1155,8 @@ export async function renderWordToPdf(
         block.rows.forEach((row) => row.cells.forEach((cell) => measureBlocks(cell.blocks, page)));
       } else if (block.kind === 'paragraph') {
         const indent = block.style.left + block.style.right;
+        // Readies the letters of a bullet too.
+        if (block.label) shape(block.label.text, block.label.style);
         let [word, line] = [0, indent + (block.label ? 0 : Math.max(0, block.style.first))];
         for (const piece of toPieces(block.inlines, page)) {
           if (piece.to) line = indent;
@@ -1127,9 +1301,15 @@ export async function renderWordToPdf(
       }
     });
 
+    const single = new Map<number, OpenCell[]>();
+    for (const o of open) {
+      if (o.last !== o.row) continue;
+      if (single.has(o.row)) single.get(o.row)!.push(o);
+      else single.set(o.row, [o]);
+    }
     const heights = table.rows.map((row, r) => {
       if (row.heightRule === 'exact' && row.height) return row.height;
-      return Math.max(row.height, ...open.filter((o) => o.row === r && o.last === r).map((o) => o.content));
+      return Math.max(row.height, ...(single.get(r) ?? []).map((o) => o.content));
     });
     for (const o of open) {
       const have = heights.slice(o.row, o.last + 1).reduce((sum, h) => sum + h, 0);
@@ -1384,7 +1564,7 @@ export async function renderWordToPdf(
     }
     if (section.columns > 1) y = lowest;
   }
-  if (!hasContent || (doc.texts.every(({ text }) => !text.trim()) && images.size === 0)) {
+  if (!doc.isSlides && (!hasContent || (doc.texts.every(({ text }) => !text.trim()) && images.size === 0))) {
     throw new Error(t('This Word document contains no extractable text.'));
   }
 
@@ -1398,13 +1578,13 @@ export async function renderWordToPdf(
       total: String(pages.length),
       sectionTotal: String(pages.filter((p) => p.section === page.section).length),
     };
-    return { header: edgeChunks(page, 'headers', values), footer: edgeChunks(page, 'footers', values) };
+    return { values, header: edgeChunks(page, 'headers', values), footer: edgeChunks(page, 'footers', values) };
   });
   for (const glyph of glyphs.values()) if (glyph) glyph.image = await pdfDoc.embedPng(glyph.dataUrl);
 
   for (const [index, page] of pages.entries()) {
     const { section } = page;
-    const pen = new Pen(pdfDoc.addPage([section.width, section.height]), section);
+    const pen = new Pen(pdfDoc.addPage([section.width, section.height]), section, finalChunks[index].values);
     if (doc.pageColor) pen.rect(0, 0, section.width, section.height, doc.pageColor, 'behind');
     if (section.frame.pages === 'allPages' || (section.frame.pages === 'firstPage') === page.isFirst) {
       const { borders: { left, right, top, bottom }, fromPage } = section.frame;
@@ -1469,8 +1649,8 @@ export async function renderWordToPdf(
         replaced.length > 0 &&
           t(
             replaced.length === 1
-              ? 'The Word file does not contain the font {fonts}, so a similar one was used. Lines and pages may break in slightly different places.'
-              : 'The Word file does not contain the fonts {fonts}, so a similar one was used. Lines and pages may break in slightly different places.',
+              ? 'This file does not contain the font {fonts}, so a similar one was used. Lines and pages may break in slightly different places.'
+              : 'This file does not contain the fonts {fonts}, so a similar one was used. Lines and pages may break in slightly different places.',
             { fonts: replaced.join(', ') }
           ),
         missingLetters && t('Some symbols could not be drawn and show as "?".'),

@@ -17,13 +17,11 @@ import {
   groupPdfTextItemsToTableRows,
   htmlToBlocks,
   limitRenderScale,
-  linesToMarkdown,
   normalizePreviewText,
   parseHexRgbColor,
   parsePageRanges,
   parseSpreadsheetCellValue,
   readTextFile,
-  resolvePptxTargetPath,
   sanitizeWinAnsiText,
   turnTextUpright,
 } from './formatters';
@@ -68,19 +66,6 @@ test('groupPdfTextItemsToLines returns empty array for blank/scanned pages', () 
   assert.deepEqual(
     groupPdfTextItemsToLines([{ str: '   ', x: 10, y: 10, height: 10, width: 5 }]),
     []
-  );
-});
-
-test('linesToMarkdown promotes short isolated titles and bullets', () => {
-  const md = linesToMarkdown([
-    'Project Overview',
-    '',
-    'This is a complete sentence describing the project.',
-    '• First item',
-  ]);
-  assert.equal(
-    md,
-    '# Project Overview\n\nThis is a complete sentence describing the project.\n- First item'
   );
 });
 
@@ -200,12 +185,20 @@ test('groupPdfTextItemsToTableRows groups coordinates into aligned rows and colu
   ]);
 });
 
-test('PPTX OOXML helpers convert EMUs, resolve relative media paths, and parse hex RGB', () => {
+test('numbers lined up at the right stay in one column, under headings that run across', () => {
+  const at = (str: string, x: number, endX: number, y: number) => ({ str, x, y, height: 11, width: endX - x });
+  const rows = groupPdfTextItemsToTableRows([
+    at('Report', 50, 90, 740),
+    at('Name', 50, 80, 720), at('Year', 150, 280, 720),
+    at('Rice', 50, 75, 700), at('5', 214, 220, 700), at('1,250,000', 236, 280, 700),
+    at('Tea', 50, 70, 680), at('98,000', 185, 220, 680), at('7', 274, 280, 680),
+  ]);
+  assert.deepEqual(rows, [['Report'], ['Name', 'Year'], ['Rice', 5, '1,250,000'], ['Tea', '98,000', 7]]);
+});
+
+test('PPTX OOXML helpers convert EMUs and parse hex RGB', () => {
   assert.equal(emuToPdfPoints(914400), 72);
   assert.equal(emuToPdfPoints(12192000), 960);
-  assert.equal(resolvePptxTargetPath('ppt/slides', '../media/image1.png'), 'ppt/media/image1.png');
-  assert.equal(resolvePptxTargetPath('ppt', 'slides/slide2.xml'), 'ppt/slides/slide2.xml');
-  assert.equal(resolvePptxTargetPath('ppt', '/ppt/slides/slide3.xml'), 'ppt/slides/slide3.xml');
 
   const color = parseHexRgbColor('#FF8000');
   assert.ok(color);

@@ -18,7 +18,8 @@ import {
   TableRow,
   TextRun,
 } from 'docx';
-import { PDFDocument, type PDFPage, StandardFonts } from 'pdf-lib';
+import JSZip from 'jszip';
+import { PDFDocument, type PDFPage, rgb, StandardFonts } from 'pdf-lib';
 import type { ConvertOptions } from './pdfEngine';
 import type { SourceFormat, TargetFormat } from './formatters';
 
@@ -277,7 +278,7 @@ async function makePdf(
 
 test('PDF to Word keeps separate lines apart and joins wrapped ones', async () => {
   const pdf = await makePdf([
-    [56, 780, 'Anh Hoang'],
+    [56, 780, 'Mary Example'],
     [56, 766, '123 Long Street Name'],
     [56, 752, 'Springfield'],
     [56, 710, 'This paragraph was wrapped by the program that made the file, so its lines should'],
@@ -290,7 +291,7 @@ test('PDF to Word keeps separate lines apart and joins wrapped ones', async () =
   for (const documentTier of ['standard', 'eco'] as const) {
     const { data } = await convert(pdf, 'pdf', 'docx', { documentTier });
     assert.deepEqual(await docxLines(data), [
-      'Anh Hoang',
+      'Mary Example',
       '123 Long Street Name',
       'Springfield',
       'This paragraph was wrapped by the program that made the file, so its lines should come back together as one paragraph in Word.',
@@ -320,6 +321,32 @@ test('PDF to Word and TXT read two columns one after the other', async () => {
   assert.deepEqual(order((await docxLines(word.data)).join('\n')), expected);
   const txt = await convert(pdf, 'pdf', 'txt');
   assert.deepEqual(order(new TextDecoder().decode(txt.data)), expected);
+});
+
+test('PDF to Word keeps the font, size, bold, colour, alignment and paper size', async () => {
+  const doc = await PDFDocument.create();
+  const [plain, bold] = [await doc.embedFont(StandardFonts.TimesRoman), await doc.embedFont(StandardFonts.TimesRomanBold)];
+  const page = doc.addPage([500, 700]);
+  const title = 'Quarterly report';
+  page.drawText(title, { x: 250 - bold.widthOfTextAtSize(title, 24) / 2, y: 620, size: 24, font: bold, color: rgb(1, 0, 0) });
+  page.drawText('This paragraph starts at the left margin and runs across to the right.', { x: 60, y: 560, size: 12, font: plain });
+  const { data } = await convert((await doc.save()).slice().buffer, 'pdf', 'docx');
+  const xml = await (await JSZip.loadAsync(data)).file('word/document.xml')!.async('string');
+  const heading = xml.match(/<w:p>(?:(?!<\/w:p>).)*Quarterly report.*?<\/w:p>/s)![0];
+  for (const part of [/w:ascii="Times New Roman"/, /<w:sz w:val="48"\/>/, /<w:b\/>/, /<w:color w:val="FF0000"\/>/i, /<w:jc w:val="center"\/>/]) {
+    assert.match(heading, part);
+  }
+  assert.match(xml, /<w:pgSz w:w="10000" w:h="14000"/);
+});
+
+test('Markdown keeps crossed-out words, tick boxes and table alignment in Word', async () => {
+  const md = '~~old~~ new\n\n- [x] done\n- [ ] open\n\n| a | b |\n|---|--:|\n| x | 5 |\n';
+  const { data } = await convert(new TextEncoder().encode(md).buffer as ArrayBuffer, 'md', 'docx');
+  const xml = await (await JSZip.loadAsync(data)).file('word/document.xml')!.async('string');
+  assert.match(xml, /<w:strike\/>(?:(?!<\/w:r>).)*old/s);
+  assert.match(xml, /\[x\] (?:(?!<\/w:p>).)*done/s);
+  assert.match(xml, /\[ \] (?:(?!<\/w:p>).)*open/s);
+  assert.match(xml, /<w:jc w:val="(right|end)"\/>(?:(?!<\/w:p>).)*5/s);
 });
 
 /** The rows of each table in a Word file; merged cells show their span, as in "North:1x2". */

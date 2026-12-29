@@ -74,6 +74,8 @@ export interface DrawnLetter {
   text: string;
   from: Point;
   to: Point;
+  /** "RRGGBB", when it is one plain colour. */
+  color?: string;
 }
 
 export interface PageExtractedLines {
@@ -738,6 +740,7 @@ export async function measureLetterWidths(
         stretch: 1,
         leading: 0,
         rise: 0,
+        color: '000000' as string | undefined,
       };
       const saved: (typeof state)[] = [];
       let textMatrix: readonly number[] = [1, 0, 0, 1, 0, 0];
@@ -777,6 +780,8 @@ export async function measureLetterWidths(
         else if (fn === OPS.setHScale) state.stretch = args[0] / 100;
         else if (fn === OPS.setLeading) state.leading = args[0];
         else if (fn === OPS.setTextRise) state.rise = args[0];
+        else if (fn === OPS.setFillRGBColor) state.color = /^#([0-9a-f]{6})$/i.exec(String(args[0]))?.[1].toUpperCase();
+        else if (fn === OPS.setFillColorN) state.color = undefined;
         else if (fn === OPS.beginText || fn === OPS.setTextMatrix) {
           textMatrix = fn === OPS.setTextMatrix ? args[0] : [1, 0, 0, 1, 0, 0];
           x = y = lineX = lineY = 0;
@@ -798,7 +803,7 @@ export async function measureLetterWidths(
             x += ((glyph.width * state.size) / 1000) * state.stretch;
             // One glyph can stand for several letters, such as "ﬁ".
             const letters: string = (glyph.unicode ?? '').normalize('NFKC');
-            if (letters.trim()) drawnLetters.push({ text: letters.trim(), from, to: pointAt(x) });
+            if (letters.trim()) drawnLetters.push({ text: letters.trim(), from, to: pointAt(x), color: state.color });
             x += (state.charSpacing + (glyph.isSpace ? state.wordSpacing : 0)) * state.stretch;
             for (const letter of letters) {
               if (letters.length === 1 || !widths.has(letter)) {
@@ -911,7 +916,8 @@ export async function applyRedactionsToPdf(
         const uprightH = Math.max(1, baseViewport.height);
 
         const renderViewport = pdfjsPage.getViewport({
-          scale: limitRenderScale(uprightW, uprightH, 2.0),
+          // 200 dots per inch, so that small print stays sharp on paper.
+          scale: limitRenderScale(uprightW, uprightH, 200 / 72),
         });
         offscreen.width = Math.max(1, Math.round(renderViewport.width));
         offscreen.height = Math.max(1, Math.round(renderViewport.height));
@@ -933,8 +939,9 @@ export async function applyRedactionsToPdf(
         for (const box of pageBoxes) {
           const rx = Math.floor(box.xPct * offscreen.width);
           const ry = Math.floor(box.yPct * offscreen.height);
-          const rw = Math.max(2, Math.ceil(box.wPct * offscreen.width));
-          const rh = Math.max(2, Math.ceil(box.hPct * offscreen.height));
+          // Ends at the far edge rounded up, so that no thin strip under the box stays visible.
+          const rw = Math.max(2, Math.ceil((box.xPct + box.wPct) * offscreen.width) - rx);
+          const rh = Math.max(2, Math.ceil((box.yPct + box.hPct) * offscreen.height) - ry);
           ctx.fillRect(rx, ry, rw, rh);
         }
 

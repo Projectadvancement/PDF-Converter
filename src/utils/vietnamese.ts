@@ -654,9 +654,9 @@ export const VIETNAMESE = {
   'Choose at least one file to convert.': 'Hãy chọn ít nhất một tệp để chuyển đổi.',
   'Could not decode image: {name}': 'Không đọc được ảnh: {name}',
   'No tabular or text data could be extracted from this PDF.': 'Không lấy được bảng hay chữ nào từ tệp PDF này.',
-  'This Word document contains no readable text.': 'Tệp Word này không có nội dung đọc được.',
-  'This Word document contains no extractable text.': 'Tệp Word này không có nội dung đọc được.',
-  'The Word file has no document text.': 'Tệp Word này không có nội dung.',
+  'This Word document contains no readable text.': 'Tệp này không có nội dung đọc được.',
+  'This Word document contains no extractable text.': 'Tệp này không có nội dung đọc được.',
+  'The Word file has no document text.': 'Tệp này không có nội dung.',
   'The uploaded text file is empty.': 'Tệp văn bản này trống.',
   'Everything in this spreadsheet is hidden. Unhide what you need in Excel, then try again.':
     'Mọi thứ trong bảng tính này đều đang bị ẩn. Hãy mở Excel, bỏ ẩn phần bạn cần rồi thử lại.',
@@ -700,21 +700,21 @@ export const VIETNAMESE = {
   'Left out: {parts}.': 'Phần không chuyển được: {parts}.',
   'The layout of this Word file could not be kept, so the PDF has a simple layout.':
     'Không giữ được bố cục của tệp Word này, nên PDF chỉ có bố cục đơn giản.',
-  'The Word file does not contain the font {fonts}, so a similar one was used. Lines and pages may break in slightly different places.':
-    'Tệp Word không kèm phông chữ {fonts} nên ứng dụng dùng phông gần giống. Chỗ xuống dòng và sang trang có thể hơi khác.',
-  'The Word file does not contain the fonts {fonts}, so a similar one was used. Lines and pages may break in slightly different places.':
-    'Tệp Word không kèm các phông chữ {fonts} nên ứng dụng dùng phông gần giống. Chỗ xuống dòng và sang trang có thể hơi khác.',
+  'This file does not contain the font {fonts}, so a similar one was used. Lines and pages may break in slightly different places.':
+    'Tệp này không kèm phông chữ {fonts} nên ứng dụng dùng phông gần giống. Chỗ xuống dòng và sang trang có thể hơi khác.',
+  'This file does not contain the fonts {fonts}, so a similar one was used. Lines and pages may break in slightly different places.':
+    'Tệp này không kèm các phông chữ {fonts} nên ứng dụng dùng phông gần giống. Chỗ xuống dòng và sang trang có thể hơi khác.',
   '{n} formula cell is empty in the PDF, because this file was saved without the results. Open it in Excel, save it, then convert it again.':
     'Có {n} ô công thức bị trống trong PDF, vì tệp này được lưu mà không kèm kết quả. Hãy mở tệp bằng Excel, lưu lại rồi chuyển đổi lần nữa.',
   '{n} formula cells are empty in the PDF, because this file was saved without the results. Open it in Excel, save it, then convert it again.':
     'Có {n} ô công thức bị trống trong PDF, vì tệp này được lưu mà không kèm kết quả. Hãy mở tệp bằng Excel, lưu lại rồi chuyển đổi lần nữa.',
   'Charts, pictures and text boxes in the spreadsheet were left out.': 'Biểu đồ, hình ảnh và hộp chữ trong bảng tính không được đưa vào PDF.',
+  'Colours that Excel adds by itself (conditional formatting) were left out.':
+    'Các màu do Excel tự động tô theo điều kiện không được đưa vào PDF.',
   'Hidden sheets, rows or columns were left out, as when printing from Excel. Unhide them first if you want them in the PDF.':
     'Trang tính, hàng hoặc cột đang ẩn không được đưa vào PDF, giống như khi in từ Excel. Nếu cần, hãy bỏ ẩn trước khi chuyển đổi.',
-  '{n} picture left out: in a format the browser cannot read.': 'Thiếu {n} hình ảnh, vì trình duyệt không đọc được định dạng đó.',
-  '{n} pictures left out: in a format the browser cannot read.': 'Thiếu {n} hình ảnh, vì trình duyệt không đọc được định dạng đó.',
-  '{n} drawn shape was left out; any text inside is kept.': 'Đã bỏ {n} hình vẽ, nhưng chữ bên trong vẫn được giữ.',
-  '{n} drawn shapes were left out; any text inside is kept.': 'Đã bỏ {n} hình vẽ, nhưng chữ bên trong vẫn được giữ.',
+  '{n} drawn shape shows as a plain box.': '{n} hình vẽ được thay bằng khung chữ nhật đơn giản.',
+  '{n} drawn shapes show as a plain box.': '{n} hình vẽ được thay bằng khung chữ nhật đơn giản.',
   'The PDF includes {n} hidden slide. Delete them first if others should not see them.':
     'PDF có cả {n} slide đang ẩn. Nếu không muốn người khác thấy, hãy xóa slide đó trước.',
   'The PDF includes {n} hidden slides. Delete them first if others should not see them.':
