@@ -9,6 +9,8 @@ import { errorText } from '../utils/errorText';
 import { t } from '../utils/i18n';
 
 interface CleanTabProps {
+  /** A finished PDF passed on by another tool. */
+  initialFile: File | null;
   onStepChange: (step: 1 | 2 | 3) => void;
 }
 
@@ -25,8 +27,8 @@ const CHOICES = [
   },
 ] as const;
 
-export const CleanTab: React.FC<CleanTabProps> = ({ onStepChange }) => {
-  const [sourceFile, setSourceFile] = useState<File | null>(null);
+export const CleanTab: React.FC<CleanTabProps> = ({ initialFile, onStepChange }) => {
+  const [sourceFile, setSourceFile] = useState<File | null>(initialFile);
   const [choices, setChoices] = useState({ removeDetails: true, removeHiddenContent: true });
 
   const [processing, setProcessing] = useState<boolean>(false);

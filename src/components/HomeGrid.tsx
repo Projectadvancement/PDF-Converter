@@ -31,7 +31,7 @@ const MAIN_TOOLS: Array<{
     id: 'merge',
     title: t('Merge PDF'),
     description:
-      t('Combine and reorder multiple PDFs into one clean file.'),
+      t('Combine PDFs, Word files and photos into one clean PDF.'),
     icon: Layers,
     iconBg: 'bg-rose-50 text-rose-600 dark:bg-rose-950/60 dark:text-rose-400',
     cta: t('Open Merge Tool'),

@@ -1,63 +1,85 @@
-import React, { useState } from 'react';
-import { FileText, Minimize2 } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Minimize2 } from 'lucide-react';
+import { runBatch } from '../utils/batch';
 import { formatFileSize } from '../utils/formatters';
 import {
   COMPRESSION_PRESETS,
   type CompressionLevel,
   DEFAULT_COMPRESSION_LEVEL,
+  parseSizeLimit,
 } from '../utils/compressionPresets';
 import {
   type CompressionOutput,
+  type ConversionOutput,
   compressPdfFile,
   getPdfPageCount,
 } from '../utils/pdfEngine';
 import { createSampleScannedPdf } from '../utils/sampleGenerator';
 import { DropZone } from './DropZone';
 import { ResultCard } from './ResultCard';
+import { SelectedFiles } from './SelectedFiles';
 import { StepHeader } from './StepHeader';
 import { errorText } from '../utils/errorText';
 import { t } from '../utils/i18n';
 
 interface CompressToolProps {
+  /** Finished PDFs passed on by another tool. */
+  initialFiles?: File[];
   onBack: () => void;
 }
 
-export const CompressTool: React.FC<CompressToolProps> = ({ onBack }) => {
-  const [file, setFile] = useState<File | null>(null);
-  const [pageCount, setPageCount] = useState<number | null>(null);
+export const CompressTool: React.FC<CompressToolProps> = ({ initialFiles, onBack }) => {
+  const [files, setFiles] = useState<File[]>([]);
+  const [pageCounts, setPageCounts] = useState<Map<File, number>>(new Map());
+  const [skippedNote, setSkippedNote] = useState('');
   const [level, setLevel] = useState<CompressionLevel>(DEFAULT_COMPRESSION_LEVEL);
+  const [hasLimit, setHasLimit] = useState(false);
+  const [limitText, setLimitText] = useState('5');
   const [processing, setProcessing] = useState(false);
   const [progress, setProgress] = useState(0);
   const [statusMsg, setStatusMsg] = useState('');
   const [error, setError] = useState<string | null>(null);
-  const [result, setResult] = useState<CompressionOutput | null>(null);
+  const [result, setResult] = useState<ConversionOutput | CompressionOutput | null>(null);
 
-  const handleFile = async (files: File[]) => {
-    const picked = files[0];
-    if (!picked) return;
-    if (picked.type !== 'application/pdf' && !picked.name.toLowerCase().endsWith('.pdf')) {
+  const addFiles = async (picked: File[]) => {
+    const pdfs = picked.filter((file) => file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf'));
+    if (pdfs.length === 0) {
       setError(t('Please select a valid PDF (.pdf) file.'));
       return;
     }
-    setFile(picked);
+    const skipped = picked.filter((file) => !pdfs.includes(file)).map((file) => file.name);
+    setSkippedNote(skipped.length > 0 ? t('Not added, because these are not PDF files: {names}.', { names: skipped.join(', ') }) : '');
+    setFiles((prev) => [...prev, ...pdfs]);
     setResult(null);
     setError(null);
-    setPageCount(null);
-    try {
-      const count = await getPdfPageCount(picked);
-      setPageCount(count);
-    } catch {
-      // Ignore preview count error
+    for (const file of pdfs) {
+      try {
+        const count = await getPdfPageCount(file);
+        setPageCounts((prev) => new Map(prev).set(file, count));
+      } catch {
+        // Ignore preview count error
+      }
     }
   };
 
+  useEffect(() => {
+    if (initialFiles) void addFiles(initialFiles);
+  }, []);
+
   const handleSample = async () => {
     const sample = await createSampleScannedPdf();
-    await handleFile([sample]);
+    await addFiles([sample]);
+  };
+
+  const limitMb = parseSizeLimit(limitText);
+  const chooseLimit = (text = limitText) => {
+    setLimitText(text);
+    setHasLimit(true);
+    setResult(null);
   };
 
   const handleCompress = async () => {
-    if (!file) return;
+    if (files.length === 0) return;
     setProcessing(true);
     setProgress(5);
     setStatusMsg(t('Starting compression...'));
@@ -65,11 +87,17 @@ export const CompressTool: React.FC<CompressToolProps> = ({ onBack }) => {
     setResult(null);
 
     try {
-      const out = await compressPdfFile(file, level, (pct, msg) => {
+      const report = (pct: number, msg: string) => {
         setProgress(pct);
         setStatusMsg(msg);
-      });
-      setResult(out);
+      };
+      const compress = (file: File, onProgress: typeof report) =>
+        compressPdfFile(file, level, onProgress, hasLimit ? limitMb : undefined);
+      setResult(
+        files.length === 1
+          ? await compress(files[0], report)
+          : await runBatch(files, compress, { zipName: 'compressed-pdfs.zip' }, report)
+      );
     } catch (err) {
       setError(errorText(err, t('Failed to compress PDF.')));
     } finally {
@@ -78,15 +106,16 @@ export const CompressTool: React.FC<CompressToolProps> = ({ onBack }) => {
   };
 
   const handleReset = () => {
-    setFile(null);
-    setPageCount(null);
+    setFiles([]);
+    setPageCounts(new Map());
+    setSkippedNote('');
     setResult(null);
     setError(null);
     setProgress(0);
     setStatusMsg('');
   };
 
-  const currentStep: 1 | 2 | 3 = result ? 3 : file ? 2 : 1;
+  const currentStep: 1 | 2 | 3 = result ? 3 : files.length > 0 ? 2 : 1;
 
   return (
     <section className="mx-auto max-w-4xl px-4 py-8 sm:px-6">
@@ -99,12 +128,13 @@ export const CompressTool: React.FC<CompressToolProps> = ({ onBack }) => {
       />
 
       <div className="space-y-6">
-        {!file ? (
+        {files.length === 0 ? (
           <DropZone
             accept=".pdf,application/pdf"
-            title={t('Drop a PDF file to compress')}
+            multiple
+            title={t('Drop one or more PDF files to compress')}
             subtitle={t('Choose Gentle, Balanced, Strong, or Compact compression with instant size comparison')}
-            onFilesSelected={handleFile}
+            onFilesSelected={(picked) => void addFiles(picked)}
             sampleLabel={t('Try with Sample Image PDF')}
             onUseSample={handleSample}
           />
@@ -113,37 +143,21 @@ export const CompressTool: React.FC<CompressToolProps> = ({ onBack }) => {
             disabled={processing}
             className="min-w-0 rounded-xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-[#131A26]"
           >
-            <div className="flex items-center justify-between gap-4 border-b border-slate-100 pb-4 dark:border-slate-800">
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-emerald-600 dark:bg-emerald-950/60 dark:text-emerald-400">
-                  <FileText className="h-5 w-5" aria-hidden="true" />
-                </div>
-                <div className="min-w-0">
-                  <div className="truncate text-sm font-bold text-slate-900 dark:text-white">
-                    {file.name}
-                  </div>
-                  <div className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-                    {t('Original size: {size}', { size: formatFileSize(file.size) })}
-                    {pageCount !== null && (
-                      <>
-                        <span className="mx-1.5" aria-hidden="true">
-                          ·
-                        </span>
-                        {t(pageCount === 1 ? '{n} page' : '{n} pages', { n: pageCount })}
-                      </>
-                    )}
-                  </div>
-                </div>
-              </div>
-
-              <button
-                type="button"
-                onClick={handleReset}
-                className="rounded-lg px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
-              >
-                {t('Change File')}
-              </button>
-            </div>
+            <SelectedFiles
+              files={files}
+              subtitle={t('Original size: {size}', {
+                size: formatFileSize(files.reduce((sum, file) => sum + file.size, 0)),
+              })}
+              accept=".pdf,application/pdf"
+              pageCounts={pageCounts}
+              skippedNote={skippedNote}
+              onAdd={(more) => void addFiles(more)}
+              onRemove={(idx) => {
+                setFiles((prev) => prev.filter((_, i) => i !== idx));
+                setResult(null);
+              }}
+              onReset={handleReset}
+            />
 
             <div className="mt-5">
               <h2 className="text-sm font-semibold text-slate-800 dark:text-slate-200">
@@ -151,7 +165,7 @@ export const CompressTool: React.FC<CompressToolProps> = ({ onBack }) => {
               </h2>
               <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                 {COMPRESSION_PRESETS.map((opt) => {
-                  const active = level === opt.id;
+                  const active = !hasLimit && level === opt.id;
                   return (
                     <button
                       key={opt.id}
@@ -159,6 +173,7 @@ export const CompressTool: React.FC<CompressToolProps> = ({ onBack }) => {
                       aria-pressed={active}
                       onClick={() => {
                         setLevel(opt.id);
+                        setHasLimit(false);
                         setResult(null);
                       }}
                       className={`rounded-xl border p-4 text-left transition-colors ${
@@ -177,13 +192,70 @@ export const CompressTool: React.FC<CompressToolProps> = ({ onBack }) => {
                   );
                 })}
               </div>
+
+              <div
+                data-testid="size-limit"
+                className={`mt-3 flex flex-wrap items-center justify-between gap-x-6 gap-y-3 rounded-xl border p-4 transition-colors ${
+                  hasLimit
+                    ? 'border-rose-500 bg-rose-50/60 dark:border-rose-500 dark:bg-rose-950/30'
+                    : 'border-slate-200 bg-white hover:border-slate-300 dark:border-slate-800 dark:bg-slate-900/60 dark:hover:border-slate-700'
+                }`}
+              >
+                <button
+                  type="button"
+                  aria-pressed={hasLimit}
+                  onClick={() => chooseLimit()}
+                  className="min-w-0 flex-1 basis-64 text-left"
+                >
+                  <span className="block text-sm font-bold text-slate-900 dark:text-white">
+                    {t('Under a size limit')}
+                  </span>
+                  <span className="mt-1 block text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+                    {t('For email and upload limits. The app keeps the best quality that fits.')}
+                  </span>
+                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  {['2', '5', '10', '20'].map((mb) => (
+                    <button
+                      key={mb}
+                      type="button"
+                      aria-pressed={hasLimit && limitText === mb}
+                      onClick={() => chooseLimit(mb)}
+                      className={`h-9 rounded-lg border px-3 text-xs font-semibold tabular-nums transition-colors ${
+                        hasLimit && limitText === mb
+                          ? 'border-rose-600 bg-rose-600 text-white'
+                          : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700'
+                      }`}
+                    >
+                      {t('{n} MB', { n: mb })}
+                    </button>
+                  ))}
+                  <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300">
+                    {t('Other:')}
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      value={limitText}
+                      onChange={(e) => chooseLimit(e.target.value)}
+                      onFocus={() => chooseLimit()}
+                      className="h-9 w-16 rounded-lg border border-slate-300 bg-white px-2 text-right font-mono text-xs text-slate-900 focus:border-rose-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                    />
+                    MB
+                  </label>
+                </div>
+                {hasLimit && !limitMb && (
+                  <p role="alert" className="w-full text-xs font-medium text-rose-600 dark:text-rose-400">
+                    {t('Enter a size in MB, for example 5.')}
+                  </p>
+                )}
+              </div>
             </div>
 
             <div className="mt-6 flex justify-end border-t border-slate-100 pt-5 dark:border-slate-800">
               <button
                 type="button"
                 onClick={handleCompress}
-                disabled={processing}
+                disabled={processing || (hasLimit && !limitMb)}
                 className="inline-flex items-center gap-2 rounded-lg bg-rose-600 px-6 py-3 text-sm font-semibold text-white hover:bg-rose-700 disabled:opacity-50 transition-colors shadow-xs"
               >
                 <Minimize2 className="h-4 w-4" aria-hidden="true" />

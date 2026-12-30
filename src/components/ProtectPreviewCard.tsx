@@ -18,6 +18,7 @@ import {
   shouldAutoRenderProtectPreview,
 } from '../utils/protectPdf';
 import type { ProtectOutputResult } from '../utils/protectExtras';
+import { ContinueWith } from './ContinueWith';
 import { t } from '../utils/i18n';
 
 interface ProtectPreviewCardProps {
@@ -282,6 +283,8 @@ export const ProtectPreviewCard: React.FC<ProtectPreviewCardProps> = ({
       </div>
 
       {result.note && <p className="mt-3 text-xs text-amber-700 dark:text-amber-300">{result.note}</p>}
+
+      <ContinueWith result={result} />
 
       {/* Result Preview with 25 MB / 50 Pages Lag-Protection Limit */}
       <div className="mt-5 border-t border-slate-100 pt-4 dark:border-slate-800">

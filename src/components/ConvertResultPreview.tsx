@@ -12,6 +12,8 @@ import { t } from '../utils/i18n';
 
 interface ConvertResultPreviewProps {
   result: ConversionOutput;
+  /** Someone asked for this file by hand, so it opens right away. */
+  openNow?: boolean;
 }
 
 type PreviewKind = 'pdf' | 'image' | 'excel' | 'docx' | 'text' | 'none';
@@ -75,19 +77,20 @@ function getOrientationLabel(w: number, h: number): string {
   return t('Square');
 }
 
-export const ConvertResultPreview: React.FC<ConvertResultPreviewProps> = ({ result }) => {
+export const ConvertResultPreview: React.FC<ConvertResultPreviewProps> = ({ result, openNow }) => {
   const kind = detectPreviewKind(result);
   // Split's ZIP holds one PDF per page: the viewer opens only the one on show.
   const pdfFiles = kind === 'pdf' ? result.zippedFiles : undefined;
   // Showing a big PDF needs its whole size in memory again, so that waits until someone asks for it.
   const startsOpen =
-    !(kind === 'pdf' && (pdfFiles?.[0] ?? result).blob.size > PROTECT_PREVIEW_MAX_BYTES) &&
+    openNow ||
+    (!(kind === 'pdf' && (pdfFiles?.[0] ?? result).blob.size > PROTECT_PREVIEW_MAX_BYTES) &&
     getDefaultPreviewOpen(
       result.mimeType,
       result.fileName,
       Boolean(result.isZip),
       Boolean(result.individualFiles && result.individualFiles.length > 1)
-    );
+    ));
   const [isOpen, setIsOpen] = useState<boolean>(startsOpen);
 
   // Reset open/page state cleanly whenever conversion result changes

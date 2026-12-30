@@ -17,6 +17,8 @@ import { errorText } from '../utils/errorText';
 import { t } from '../utils/i18n';
 
 interface PageNumbersTabProps {
+  /** A finished PDF passed on by another tool. */
+  initialFile: File | null;
   onStepChange: (step: 1 | 2 | 3) => void;
 }
 
@@ -27,8 +29,8 @@ const FORMAT_OPTIONS: Array<{ id: PageNumberFormat; label: string; example: stri
   { id: 'page-of-total', label: 'Page 1 of N', example: 'Page 1 of 12' },
 ];
 
-export const PageNumbersTab: React.FC<PageNumbersTabProps> = ({ onStepChange }) => {
-  const [sourceFile, setSourceFile] = useState<File | null>(null);
+export const PageNumbersTab: React.FC<PageNumbersTabProps> = ({ initialFile, onStepChange }) => {
+  const [sourceFile, setSourceFile] = useState<File | null>(initialFile);
   const [position, setPosition] = useState<PageNumberPosition>('bottom-center');
   const [format, setFormat] = useState<PageNumberFormat>('page-of-total');
   const [skipCoverPage, setSkipCoverPage] = useState<boolean>(false);

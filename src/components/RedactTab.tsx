@@ -42,7 +42,10 @@ import { errorText } from '../utils/errorText';
 import { type Phrase, t } from '../utils/i18n';
 
 interface RedactTabProps {
+  /** A finished PDF passed on by another tool. */
+  initialFile: File | null;
   onStepChange: (step: 1 | 2 | 3) => void;
+  onMarked: () => void;
 }
 
 function releaseCanvas(canvas: HTMLCanvasElement | null) {
@@ -51,8 +54,8 @@ function releaseCanvas(canvas: HTMLCanvasElement | null) {
   canvas.height = 0;
 }
 
-export const RedactTab: React.FC<RedactTabProps> = ({ onStepChange }) => {
-  const [sourceFile, setSourceFile] = useState<File | null>(null);
+export const RedactTab: React.FC<RedactTabProps> = ({ initialFile, onStepChange, onMarked }) => {
+  const [sourceFile, setSourceFile] = useState<File | null>(initialFile);
   const [totalPages, setTotalPages] = useState<number>(0);
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [zoomScale, setZoomScale] = useState<number>(1);
@@ -106,6 +109,10 @@ export const RedactTab: React.FC<RedactTabProps> = ({ onStepChange }) => {
     const step: 1 | 2 | 3 = result ? 3 : sourceFile ? 2 : 1;
     onStepChange(step);
   }, [sourceFile, result, onStepChange]);
+
+  useEffect(() => {
+    if (boxes.length > 0) onMarked();
+  }, [boxes, onMarked]);
 
   const destroyEditorDoc = () => {
     const existing = pdfDocRef.current;

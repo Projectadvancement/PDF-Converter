@@ -1,7 +1,7 @@
-import React, { useId, useState } from 'react';
+import React, { useEffect, useId, useState } from 'react';
 import { ArrowDown, ArrowUp, FileText, GripVertical, Layers, Plus, Trash2 } from 'lucide-react';
-import { formatFileSize } from '../utils/formatters';
-import { type ConversionOutput, getPdfPageCount, mergePdfFiles } from '../utils/pdfEngine';
+import { detectSourceFormat, FORMAT_META, formatFileSize, type SourceFormat } from '../utils/formatters';
+import { type ConversionOutput, convertFiles, mergePdfFiles, readPdfCover } from '../utils/pdfEngine';
 import { createSamplePdf, createSecondSamplePdf } from '../utils/sampleGenerator';
 import { DropZone } from './DropZone';
 import { ResultCard } from './ResultCard';
@@ -12,14 +12,23 @@ import { t } from '../utils/i18n';
 interface QueuedPdf {
   id: string;
   file: File;
-  pageCount: number | null;
+  /** The file itself, or the PDF made from a photo or Word file. Missing while that is being made. */
+  pdf?: File;
+  pageCount?: number;
+  picture?: string;
+  note?: string;
 }
 
+const MERGEABLE: SourceFormat[] = ['pdf', 'docx', 'png', 'jpg', 'webp'];
+const ACCEPT = MERGEABLE.map((format) => FORMAT_META[format].accept).join(',');
+
 interface MergeToolProps {
+  /** Finished PDFs passed on by another tool. */
+  initialFiles?: File[];
   onBack: () => void;
 }
 
-export const MergeTool: React.FC<MergeToolProps> = ({ onBack }) => {
+export const MergeTool: React.FC<MergeToolProps> = ({ initialFiles, onBack }) => {
   const addMoreId = useId();
   const [items, setItems] = useState<QueuedPdf[]>([]);
   const [dragIndex, setDragIndex] = useState<number | null>(null);
@@ -33,43 +42,60 @@ export const MergeTool: React.FC<MergeToolProps> = ({ onBack }) => {
   const addFiles = async (files: File[]) => {
     setError(null);
     setResult(null);
-    const pdfs = files.filter(
-      (f) => f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf')
-    );
-    if (pdfs.length === 0) {
-      setError(t('Please select valid PDF (.pdf) files.'));
+    const usable = files.filter((file) => {
+      const format = detectSourceFormat(file.name, file.type);
+      return format && MERGEABLE.includes(format);
+    });
+    if (usable.length === 0) {
+      setError(t('Please choose PDF, Word (.docx) or picture files (PNG, JPG, WebP).'));
       return;
     }
-    const skipped = files.filter((file) => !pdfs.includes(file)).map((file) => file.name);
+    const skipped = files.filter((file) => !usable.includes(file)).map((file) => file.name);
     setSkippedNote(
       skipped.length > 0
         ? t(
-            'Not added, because only PDF files can be merged: {names}. Convert can turn many other files into PDF first.',
+            'Not added, because only PDF, Word (.docx) and picture files can be merged: {names}. Convert can turn many other files into PDF first.',
             { names: skipped.join(', ') }
           )
         : ''
     );
 
-    const newEntries: QueuedPdf[] = pdfs.map((file) => ({
+    const newEntries: QueuedPdf[] = usable.map((file) => ({
       id: `${file.name}-${file.size}-${Math.random().toString(36).slice(2, 8)}`,
       file,
-      pageCount: null,
+      pdf: detectSourceFormat(file.name, file.type) === 'pdf' ? file : undefined,
     }));
+    const update = (id: string, change: Partial<QueuedPdf>) =>
+      setItems((prev) => prev.map((item) => (item.id === id ? { ...item, ...change } : item)));
 
     setItems((prev) => [...prev, ...newEntries]);
 
-    // Read page counts lazily without blocking UI
-    for (const entry of newEntries) {
+    // Read page counts and first pages lazily without blocking UI
+    for (const { id, file, pdf: ownPdf } of newEntries) {
+      let pdf = ownPdf;
+      if (!pdf) {
+        try {
+          const { blob, fileName, note } = await convertFiles([file], detectSourceFormat(file.name, file.type)!, 'pdf');
+          pdf = new File([blob], fileName, { type: 'application/pdf' });
+          update(id, { pdf, note });
+        } catch (err) {
+          const reason = errorText(err, t('"{name}" could not be turned into PDF.', { name: file.name }));
+          setItems((prev) => prev.filter((item) => item.id !== id));
+          setError((prev) => [prev, reason].filter(Boolean).join('\n'));
+          continue;
+        }
+      }
       try {
-        const count = await getPdfPageCount(entry.file);
-        setItems((prev) =>
-          prev.map((item) => (item.id === entry.id ? { ...item, pageCount: count } : item))
-        );
+        update(id, await readPdfCover(pdf));
       } catch {
-        // Ignore preview page count error; merge will report if corrupt
+        // Ignore preview error; merge will report if corrupt
       }
     }
   };
+
+  useEffect(() => {
+    if (initialFiles) void addFiles(initialFiles);
+  }, []);
 
   const handleLoadSamples = async () => {
     const [f1, f2] = await Promise.all([
@@ -99,7 +125,7 @@ export const MergeTool: React.FC<MergeToolProps> = ({ onBack }) => {
 
   const handleMerge = async () => {
     if (items.length < 2) {
-      setError(t('Add at least 2 PDF files to merge them together.'));
+      setError(t('Add at least 2 files to merge them together.'));
       return;
     }
     setProcessing(true);
@@ -110,7 +136,7 @@ export const MergeTool: React.FC<MergeToolProps> = ({ onBack }) => {
 
     try {
       const output = await mergePdfFiles(
-        items.map((i) => i.file),
+        items.flatMap((i) => i.pdf ?? []),
         (pct, msg) => {
           setProgress(pct);
           setStatusMsg(msg);
@@ -133,13 +159,15 @@ export const MergeTool: React.FC<MergeToolProps> = ({ onBack }) => {
     setStatusMsg('');
   };
 
+  const preparing = items.some(({ pdf }) => !pdf);
+
   const currentStep: 1 | 2 | 3 = result ? 3 : items.length > 0 ? 2 : 1;
 
   return (
     <section className="mx-auto max-w-4xl px-4 py-8 sm:px-6">
       <StepHeader
         title={t('Merge PDF')}
-        description={t('Combine multiple PDFs into one document. Reorder files using the arrows or drag rows.')}
+        description={t('Combine PDFs, Word files and pictures into one PDF. Reorder files using the arrows or drag rows.')}
         currentStep={currentStep}
         step2Label={t('Reorder & Merge')}
         onBack={onBack}
@@ -148,10 +176,10 @@ export const MergeTool: React.FC<MergeToolProps> = ({ onBack }) => {
       <div className="space-y-6">
         {items.length === 0 ? (
           <DropZone
-            accept=".pdf,application/pdf"
+            accept={ACCEPT}
             multiple
-            title={t('Drop PDF files here')}
-            subtitle={t('Select 2 or more PDF files to combine into a single document')}
+            title={t('Drop PDF, Word or picture files here')}
+            subtitle={t('Select 2 or more files to combine into a single PDF')}
             onFilesSelected={addFiles}
             sampleLabel={t('Try with 2 Sample PDFs')}
             onUseSample={handleLoadSamples}
@@ -177,12 +205,12 @@ export const MergeTool: React.FC<MergeToolProps> = ({ onBack }) => {
                   className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 transition-colors"
                 >
                   <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                  {t('Add More PDFs')}
+                  {t('Add More Files')}
                 </label>
                 <input
                   id={addMoreId}
                   type="file"
-                  accept=".pdf,application/pdf"
+                  accept={ACCEPT}
                   multiple
                   className="sr-only"
                   onChange={(e) => {
@@ -228,17 +256,26 @@ export const MergeTool: React.FC<MergeToolProps> = ({ onBack }) => {
                     });
                     setDragIndex(null);
                   }}
-                  className="flex items-center justify-between gap-3 py-3"
+                  className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1 py-3"
                 >
-                  <div className="flex min-w-0 items-center gap-3">
+                  <div className="flex min-w-0 flex-1 basis-56 items-center gap-3">
                     <span
                       className="cursor-grab text-slate-400 dark:text-slate-500"
                       aria-hidden="true"
                     >
                       <GripVertical className="h-4 w-4" />
                     </span>
-                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-rose-50 text-rose-600 dark:bg-rose-950/50 dark:text-rose-400">
-                      <FileText className="h-4 w-4" aria-hidden="true" />
+                    <span className="flex h-20 w-16 shrink-0 items-center justify-center rounded-md border border-slate-200 bg-slate-50 p-0.5 text-rose-600 dark:border-slate-700 dark:bg-slate-900 dark:text-rose-400">
+                      {item.picture ? (
+                        <img
+                          src={item.picture}
+                          alt={t('First page of {name}', { name: item.file.name })}
+                          draggable={false}
+                          className="max-h-full max-w-full"
+                        />
+                      ) : (
+                        <FileText className={`h-5 w-5 ${item.pdf ? '' : 'animate-pulse'}`} aria-hidden="true" />
+                      )}
                     </span>
                     <div className="min-w-0">
                       <div className="truncate text-sm font-semibold text-slate-900 dark:text-white">
@@ -246,7 +283,7 @@ export const MergeTool: React.FC<MergeToolProps> = ({ onBack }) => {
                       </div>
                       <div className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
                         {formatFileSize(item.file.size)}
-                        {item.pageCount !== null && (
+                        {item.pageCount !== undefined && (
                           <>
                             <span className="mx-1.5" aria-hidden="true">
                               ·
@@ -254,7 +291,9 @@ export const MergeTool: React.FC<MergeToolProps> = ({ onBack }) => {
                             {t(item.pageCount === 1 ? '{n} page' : '{n} pages', { n: item.pageCount })}
                           </>
                         )}
+                        {!item.pdf && ` · ${t('Turning it into PDF...')}`}
                       </div>
+                      {item.note && <p className="mt-0.5 text-xs text-amber-700 dark:text-amber-300">{item.note}</p>}
                     </div>
                   </div>
 
@@ -294,17 +333,19 @@ export const MergeTool: React.FC<MergeToolProps> = ({ onBack }) => {
             <div className="mt-6 flex flex-wrap items-center justify-between gap-4 border-t border-slate-100 pt-5 dark:border-slate-800">
               <div className="text-xs text-slate-500 dark:text-slate-400">
                 {items.length < 2
-                  ? t('Add at least 1 more PDF file to enable merging.')
-                  : t('Ready to combine {n} PDF files.', { n: items.length })}
+                  ? t('Add at least 1 more file to enable merging.')
+                  : preparing
+                    ? t('Turning your files into PDF...')
+                    : t('Ready to combine {n} files.', { n: items.length })}
               </div>
               <button
                 type="button"
                 onClick={handleMerge}
-                disabled={items.length < 2 || processing}
+                disabled={items.length < 2 || preparing || processing}
                 className="inline-flex items-center gap-2 rounded-lg bg-rose-600 px-6 py-3 text-sm font-semibold text-white hover:bg-rose-700 disabled:cursor-not-allowed disabled:opacity-50 transition-colors shadow-xs"
               >
                 <Layers className="h-4 w-4" aria-hidden="true" />
-                {t('Merge PDFs')}
+                {t('Merge into One PDF')}
               </button>
             </div>
           </fieldset>

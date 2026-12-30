@@ -14,13 +14,15 @@ import { errorText } from '../utils/errorText';
 import { t } from '../utils/i18n';
 
 interface WatermarkTabProps {
+  /** A finished PDF passed on by another tool. */
+  initialFile: File | null;
   onStepChange: (step: 1 | 2 | 3) => void;
 }
 
 const QUICK_WATERMARK_TEXTS = ['CONFIDENTIAL', 'DRAFT', 'INTERNAL USE', 'COPY'];
 
-export const WatermarkTab: React.FC<WatermarkTabProps> = ({ onStepChange }) => {
-  const [sourceFile, setSourceFile] = useState<File | null>(null);
+export const WatermarkTab: React.FC<WatermarkTabProps> = ({ initialFile, onStepChange }) => {
+  const [sourceFile, setSourceFile] = useState<File | null>(initialFile);
   const [text, setText] = useState<string>('CONFIDENTIAL');
   const [style, setStyle] = useState<WatermarkStyle>('diagonal');
   const [opacityPct, setOpacityPct] = useState<number>(25);

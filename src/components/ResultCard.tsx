@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -6,8 +6,12 @@ import {
   FileArchive,
   RotateCcw,
 } from 'lucide-react';
+import type { BatchEntry } from '../utils/batch';
+import { fitsLimit } from '../utils/compressionPresets';
 import { formatFileSize } from '../utils/formatters';
 import type { CompressionOutput, ConversionOutput } from '../utils/pdfEngine';
+import { BatchList } from './BatchList';
+import { ContinueWith } from './ContinueWith';
 import { ConvertResultPreview } from './ConvertResultPreview';
 import { t } from '../utils/i18n';
 
@@ -43,6 +47,7 @@ export const ResultCard: React.FC<ResultCardProps> = ({
   onReset,
   enableRichPreview = false,
 }) => {
+  const [chosen, setChosen] = useState<BatchEntry | null>(null);
   const downloadUrl = useMemo(() => {
     if (!result) return null;
     return URL.createObjectURL(result.blob);
@@ -120,7 +125,7 @@ export const ResultCard: React.FC<ResultCardProps> = ({
             <h3 className="text-base font-bold text-rose-900 dark:text-rose-200">
               {t('Could not complete operation')}
             </h3>
-            <p className="mt-1 text-sm text-rose-800 dark:text-rose-300">{error}</p>
+            <p className="mt-1 whitespace-pre-line break-words text-sm text-rose-800 dark:text-rose-300">{error}</p>
             <div className="mt-4">
               <button
                 type="button"
@@ -140,6 +145,15 @@ export const ResultCard: React.FC<ResultCardProps> = ({
   if (!result || !downloadUrl) return null;
 
   const isCompression = 'originalSize' in result;
+  // Of several files, the preview shows the one that was clicked, or else the first.
+  const finishedEntries = result.batch?.filter(({ output }) => output) ?? [];
+  const chosenEntry = finishedEntries.find((entry) => entry === chosen);
+  const shownEntry = chosenEntry ?? finishedEntries[0];
+  const shownResult = shownEntry?.output ?? result;
+  const limitChecks = (finishedEntries.length > 0 ? finishedEntries.map(({ output }) => output) : [result]).flatMap(
+    (output) => (output && 'limitMb' in output && output.limitMb ? [fitsLimit(output.compressedSize, output.limitMb)] : [])
+  );
+  const fitting = limitChecks.filter(Boolean).length;
   const hasMultipleDirectFiles = individualItems.length > 1;
   const totalDirectSize = individualItems.reduce((sum, item) => sum + item.blob.size, 0);
 
@@ -244,7 +258,11 @@ export const ResultCard: React.FC<ResultCardProps> = ({
       </div>
 
       {isCompression && (
-        <div className="mt-5 grid grid-cols-3 gap-4 border-t border-slate-100 pt-4 dark:border-slate-800">
+        <div
+          className={`mt-5 grid gap-4 border-t border-slate-100 pt-4 dark:border-slate-800 ${
+            result.limitMb ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-3'
+          }`}
+        >
           <div>
             <div className="text-xs text-slate-500 dark:text-slate-400">{t('Original Size')}</div>
             <div className="mt-0.5 font-mono text-base font-semibold tabular-nums text-slate-900 dark:text-white">
@@ -271,14 +289,42 @@ export const ResultCard: React.FC<ResultCardProps> = ({
                 : t('0% (Already minimal)')}
             </div>
           </div>
+          {result.limitMb !== undefined && (
+            <div data-testid="limit-result">
+              <div className="text-xs text-slate-500 dark:text-slate-400">{t('Your Limit')}</div>
+              <div
+                className={`mt-0.5 text-base font-bold ${
+                  fitting === limitChecks.length
+                    ? 'text-emerald-600 dark:text-emerald-400'
+                    : 'text-amber-600 dark:text-amber-400'
+                }`}
+              >
+                {limitChecks.length > 1
+                  ? t('{n} of {total} fit', { n: fitting, total: limitChecks.length })
+                  : fitting
+                    ? t('Fits')
+                    : t('Still too big')}
+              </div>
+            </div>
+          )}
         </div>
       )}
 
-      {result.note && (
-        <p className="mt-3 text-xs text-amber-700 dark:text-amber-300">{result.note}</p>
+      {result.batch && result.batch.length > 0 && (
+        <BatchList entries={result.batch} shown={shownEntry} onShow={setChosen} onDownload={triggerCleanDownload} />
       )}
 
-      {enableRichPreview && <ConvertResultPreview result={result} />}
+      {result.note && <p className="mt-3 text-xs text-amber-700 dark:text-amber-300">{result.note}</p>}
+      {shownResult.note && shownResult.note !== result.note && (
+        <p className="mt-3 text-xs text-amber-700 dark:text-amber-300">
+          <strong>{shownResult.fileName}: </strong>
+          {shownResult.note}
+        </p>
+      )}
+
+      <ContinueWith result={result} />
+
+      {enableRichPreview && <ConvertResultPreview result={shownResult} openNow={Boolean(chosenEntry)} />}
 
       {hasMultipleDirectFiles && (
         <div className="mt-5 border-t border-slate-100 pt-4 dark:border-slate-800">

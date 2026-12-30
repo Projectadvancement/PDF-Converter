@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type * as pdfjsLib from 'pdfjs-dist';
 import {
   Calendar,
@@ -39,8 +39,10 @@ import {
   shouldAutoRenderProtectPreview,
   trimCanvasToTransparentPng,
 } from '../utils/protectPdf';
+import { forgetSignature, loadSignature, type SavedSignature, saveSignature, toPngUrl } from '../utils/savedSignature';
 import { createSamplePdf } from '../utils/sampleGenerator';
 import { CleanTab } from './CleanTab';
+import { ContinueWith } from './ContinueWith';
 import { DropZone } from './DropZone';
 import { PageNumbersTab } from './PageNumbersTab';
 import { RedactTab } from './RedactTab';
@@ -50,6 +52,8 @@ import { errorText } from '../utils/errorText';
 import { t } from '../utils/i18n';
 
 interface ProtectToolProps {
+  /** A finished PDF passed on by another tool. */
+  initialFiles?: File[];
   onBack: () => void;
 }
 
@@ -74,6 +78,9 @@ const INK_COLORS: Array<{ id: string; label: string; hex: string }> = [
   { id: 'red', label: t('Red'), hex: '#DC2626' },
 ];
 
+const FORGET_BUTTON =
+  'rounded-md px-2 py-1 text-xs font-semibold text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/40';
+
 function releaseCanvas(canvas: HTMLCanvasElement | null) {
   if (!canvas) return;
   canvas.width = 0;
@@ -92,14 +99,19 @@ function triggerCleanDownload(blob: Blob, fileName: string) {
   window.setTimeout(() => URL.revokeObjectURL(tempUrl), 60_000);
 }
 
-export const ProtectTool: React.FC<ProtectToolProps> = ({ onBack }) => {
+export const ProtectTool: React.FC<ProtectToolProps> = ({ initialFiles, onBack }) => {
   const [activeSubTab, setActiveSubTab] = useState<ProtectSubTab>('sign-stamp');
   const [extraTabStep, setExtraTabStep] = useState<1 | 2 | 3>(1);
   const [creatorTab, setCreatorTab] = useState<StampCreatorTab>('draw');
   const [inkHex, setInkHex] = useState<string>(INK_COLORS[0].hex);
 
   // Source PDF (kept strictly in RAM)
-  const [sourceFile, setSourceFile] = useState<File | null>(null);
+  const [sourceFile, setSourceFile] = useState<File | null>(initialFiles?.[0] ?? null);
+  /**
+   * The passed-on file opens in every sub-tab until something is done with it. After that it must not come
+   * back: someone who has just covered names in it could take the uncovered file for the finished one.
+   */
+  const [passedOnFile, setPassedOnFile] = useState(sourceFile);
   const [totalPages, setTotalPages] = useState<number>(0);
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [pageLoading, setPageLoading] = useState<boolean>(false);
@@ -131,6 +143,20 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ onBack }) => {
     aspectRatio: number;
     previewUrl: string;
   } | null>(null);
+
+  // Stored on this device only after the box was ticked. One that is already stored stays until it is forgotten.
+  const [savedSignature, setSavedSignature] = useState<SavedSignature | null>(loadSignature);
+  const savedSignatureUrl = useMemo(() => savedSignature && toPngUrl(savedSignature.pngBytes), [savedSignature]);
+  const [remember, setRemember] = useState(false);
+  const rememberSignature = (signature: SavedSignature) => {
+    setRemember(false);
+    if (saveSignature(signature)) setSavedSignature(signature);
+    else setError(t('This signature could not be remembered. The picture is too big, or your browser does not allow it.'));
+  };
+  const handleForgetSignature = () => {
+    forgetSignature();
+    setSavedSignature(null);
+  };
 
   // Date & Custom Text Stamp
   const [customStampText, setCustomStampText] = useState<string>('');
@@ -626,6 +652,7 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ onBack }) => {
 
     setStamps((prev) => [...prev, next]);
     setSelectedStampId(id);
+    if (remember) rememberSignature({ pngBytes: blobCopy, aspectRatio });
   };
 
   const handlePlaceDrawnSignature = async () => {
@@ -828,6 +855,15 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ onBack }) => {
     }
   };
 
+  const dropPassedOnFile = useCallback(() => setPassedOnFile(null), []);
+  const handleExtraTabStep = useCallback((step: 1 | 2 | 3) => {
+    setExtraTabStep(step);
+    if (step !== 2) setPassedOnFile(null);
+  }, []);
+  useEffect(() => {
+    if (activeSubTab === 'sign-stamp' && (!sourceFile || stamps.length > 0)) setPassedOnFile(null);
+  }, [activeSubTab, sourceFile, stamps]);
+
   const todayFormatted = formatTodayStampText();
   const currentStep: 1 | 2 | 3 = protectedResult ? 3 : sourceFile ? 2 : 1;
   const currentPageStamps = stamps.filter((s) => s.pageNumber === currentPage);
@@ -837,6 +873,7 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ onBack }) => {
     if (activeSubTab === 'sign-stamp') {
       handleResetAll();
     }
+    if (nextTab === 'sign-stamp') setSourceFile(passedOnFile);
     setExtraTabStep(1);
     setActiveSubTab(nextTab);
   };
@@ -905,24 +942,29 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ onBack }) => {
 
         <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 dark:text-slate-400">
           <Lock className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
-          {t('RAM-only · Files never saved')}
+          {savedSignature ? t('Files never saved · Signature remembered on this device') : t('RAM-only · Files never saved')}
+          {savedSignature && (
+            <button type="button" onClick={handleForgetSignature} className={FORGET_BUTTON}>
+              {t('Forget')}
+            </button>
+          )}
         </span>
       </div>
 
       {activeSubTab === 'watermark' && (
-        <WatermarkTab onStepChange={setExtraTabStep} />
+        <WatermarkTab initialFile={passedOnFile} onStepChange={handleExtraTabStep} />
       )}
 
       {activeSubTab === 'page-numbers' && (
-        <PageNumbersTab onStepChange={setExtraTabStep} />
+        <PageNumbersTab initialFile={passedOnFile} onStepChange={handleExtraTabStep} />
       )}
 
       {activeSubTab === 'redact' && (
-        <RedactTab onStepChange={setExtraTabStep} />
+        <RedactTab initialFile={passedOnFile} onStepChange={handleExtraTabStep} onMarked={dropPassedOnFile} />
       )}
 
       {activeSubTab === 'clean' && (
-        <CleanTab onStepChange={setExtraTabStep} />
+        <CleanTab initialFile={passedOnFile} onStepChange={handleExtraTabStep} />
       )}
 
       {activeSubTab === 'sign-stamp' && (
@@ -1019,6 +1061,8 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ onBack }) => {
             <p className="mt-3 text-xs text-amber-700 dark:text-amber-300">{protectedResult.note}</p>
           )}
 
+          <ContinueWith result={protectedResult} />
+
           {/* Result Preview with 25 MB / 50 Pages Lag-Protection Limit */}
           <div className="mt-5 border-t border-slate-100 pt-4 dark:border-slate-800">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
@@ -1102,6 +1146,35 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ onBack }) => {
               <h2 className="text-sm font-bold text-slate-900 dark:text-white">
                 {t('Create Signature or Stamp')}
               </h2>
+
+              {savedSignature && savedSignatureUrl && (
+                <div
+                  data-testid="saved-signature"
+                  className="mt-3 space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-2.5 dark:border-slate-700 dark:bg-slate-900"
+                >
+                  <div className="flex items-center justify-between gap-2 text-xs font-semibold text-slate-600 dark:text-slate-300">
+                    {t('Your signature, saved on this device')}
+                    <button type="button" onClick={handleForgetSignature} className={FORGET_BUTTON}>
+                      {t('Forget')}
+                    </button>
+                  </div>
+                  <div className="rounded-md bg-white p-2">
+                    <img
+                      src={savedSignatureUrl}
+                      alt={t('Your signature, saved on this device')}
+                      className="mx-auto max-h-16 max-w-full object-contain"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => placeImageStampOnPage(savedSignature.pngBytes, savedSignature.aspectRatio, t('Signature'))}
+                    className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-rose-600 px-3 py-2 text-xs font-semibold text-white hover:bg-rose-700 transition-colors"
+                  >
+                    <PenLine className="h-3.5 w-3.5" aria-hidden="true" />
+                    {t('Place Signature on Page {page}', { page: currentPage })}
+                  </button>
+                </div>
+              )}
 
               {/* Creator Type Tabs */}
               <div
@@ -1296,7 +1369,7 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ onBack }) => {
                       {uploadedSig ? t('Replace Signature PNG') : t('Choose Transparent PNG')}
                     </span>
                     <span className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                      {t('Kept in RAM only — never saved to disk')}
+                      {remember ? t('Will be saved on this device') : t('Kept in RAM only — never saved to disk')}
                     </span>
                     <input
                       type="file"
@@ -1323,6 +1396,32 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ onBack }) => {
                     </div>
                   )}
                 </div>
+              )}
+
+              {creatorTab !== 'text' && !savedSignature && (
+                <label className="mt-3 flex cursor-pointer items-start gap-2 border-t border-slate-100 pt-3 text-xs dark:border-slate-800">
+                  <input
+                    type="checkbox"
+                    checked={remember}
+                    onChange={(e) => {
+                      setRemember(e.target.checked);
+                      // Ticked after placing one: that is the signature they mean.
+                      const placed = stamps.findLast(({ kind }) => kind === 'signature');
+                      if (e.target.checked && placed?.pngBytes) {
+                        rememberSignature({ pngBytes: placed.pngBytes, aspectRatio: placed.aspectRatio });
+                      }
+                    }}
+                    className="mt-0.5 h-4 w-4 shrink-0 accent-rose-600"
+                  />
+                  <span>
+                    <span className="font-semibold text-slate-700 dark:text-slate-200">
+                      {t('Remember my signature on this device')}
+                    </span>
+                    <span className="mt-0.5 block text-slate-500 dark:text-slate-400">
+                      {t('It is never sent anywhere. Leave this off on a shared computer: anyone who opens the app here could use it.')}
+                    </span>
+                  </span>
+                </label>
               )}
 
               {/* Tab 4: Date / Custom Text Stamp */}

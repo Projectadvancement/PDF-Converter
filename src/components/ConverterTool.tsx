@@ -4,20 +4,19 @@ import {
   Cpu,
   Crown,
   FileArchive,
-  FileText,
   Images,
   Leaf,
   RefreshCw,
   Sparkles,
-  Trash2,
   Zap,
 } from 'lucide-react';
 import {
   detectSourceFormat,
   type DocumentQualityTier,
   FORMAT_META,
-  formatFileSize,
   getAvailableTargets,
+  getSharedTargets,
+  isImageFormat,
   type ImageOutputMode,
   type SourceFormat,
   type TargetFormat,
@@ -35,11 +34,15 @@ import {
 } from '../utils/sampleGenerator';
 import { DropZone } from './DropZone';
 import { ResultCard } from './ResultCard';
+import { SelectedFiles } from './SelectedFiles';
 import { StepHeader } from './StepHeader';
+import { runBatch } from '../utils/batch';
 import { errorText } from '../utils/errorText';
 import { t } from '../utils/i18n';
 
 interface ConverterToolProps {
+  /** Finished PDFs passed on by another tool. */
+  initialFiles?: File[];
   initialFrom?: SourceFormat;
   initialTo?: TargetFormat;
   onBack: () => void;
@@ -59,9 +62,13 @@ const SOURCE_OPTIONS: SourceFormat[] = [
   'webp',
 ];
 
+/** Only for files that were accepted, so their format is known. */
+const formatOf = (file: File) => detectSourceFormat(file.name, file.type)!;
+
 export const ConverterTool: React.FC<ConverterToolProps> = ({
   initialFrom = 'pdf',
   initialTo = 'png',
+  initialFiles,
   onBack,
 }) => {
   const [fromFormat, setFromFormat] = useState<SourceFormat>(initialFrom);
@@ -84,7 +91,8 @@ export const ConverterTool: React.FC<ConverterToolProps> = ({
     setToFormat(allowed.includes(initialTo) ? initialTo : allowed[0]);
   }, [initialFrom, initialTo]);
 
-  const availableTargets = getAvailableTargets(fromFormat);
+  const formats = files.length > 0 ? files.map(formatOf) : [fromFormat];
+  const availableTargets = getSharedTargets(formats);
 
   const handleFromChange = (nextFrom: SourceFormat) => {
     setFromFormat(nextFrom);
@@ -97,12 +105,24 @@ export const ConverterTool: React.FC<ConverterToolProps> = ({
     setError(null);
   };
 
-  const handleFilesSelected = (picked: File[]) => {
+  const handleFilesSelected = (picked: File[], already: File[] = []) => {
     setError(null);
     setResult(null);
 
-    const firstDetected = detectSourceFormat(picked[0].name, picked[0].type);
-    if (!firstDetected) {
+    // Files go together as long as there is a format that all of them can become.
+    const accepted = [...already];
+    const formats = already.map(formatOf);
+    const skipped: string[] = [];
+    for (const file of picked) {
+      const format = detectSourceFormat(file.name, file.type);
+      if (format && getSharedTargets([...formats, format]).length > 0) {
+        accepted.push(file);
+        formats.push(format);
+      } else {
+        skipped.push(file.name);
+      }
+    }
+    if (accepted.length === 0) {
       setError(
         t(
           'Unsupported file type for "{name}". Supported formats: PDF, DOCX, PowerPoint (.pptx), Excel (.xlsx, .xls), CSV, Markdown (.md), TXT, PNG, JPG, and WebP.',
@@ -112,34 +132,29 @@ export const ConverterTool: React.FC<ConverterToolProps> = ({
       return;
     }
 
-    const targets = getAvailableTargets(firstDetected);
-    setFromFormat(firstDetected);
+    const targets = getSharedTargets(formats);
+    setFromFormat(formats[0]);
     if (!targets.includes(toFormat)) {
       setToFormat(targets[0]);
     }
-
-    const isImage = firstDetected === 'png' || firstDetected === 'jpg' || firstDetected === 'webp';
-    const accepted = isImage
-      ? picked.filter((f) => {
-          const fmt = detectSourceFormat(f.name, f.type);
-          return fmt === 'png' || fmt === 'jpg' || fmt === 'webp';
-        })
-      : [picked[0]];
     setFiles(accepted);
     setSkippedNote(
-      accepted.length === picked.length
-        ? ''
-        : isImage
-          ? t('Only the images were added. Convert other files separately.')
-          : t('Only "{name}" was added. Documents are converted one at a time.', { name: picked[0].name })
+      skipped.length > 0
+        ? t('Not added, because they cannot become the same format as the others: {names}. Convert them separately.', {
+            names: skipped.join(', '),
+          })
+        : ''
     );
   };
 
-  const isPdfToImage =
-    fromFormat === 'pdf' && (toFormat === 'png' || toFormat === 'jpg');
-  const isImageToImage =
-    (fromFormat === 'png' || fromFormat === 'jpg' || fromFormat === 'webp') &&
-    (toFormat === 'png' || toFormat === 'jpg');
+  // After the effect above, so that the format of the file itself counts.
+  useEffect(() => {
+    if (initialFiles) handleFilesSelected(initialFiles);
+  }, []);
+
+  const isToImage = toFormat === 'png' || toFormat === 'jpg';
+  // Pictures belong together, in one PDF. All other files are converted one by one.
+  const isBatch = files.length > 1 && !formats.every(isImageFormat);
 
   const handleConvert = async () => {
     if (files.length === 0) return;
@@ -150,21 +165,23 @@ export const ConverterTool: React.FC<ConverterToolProps> = ({
     setResult(null);
 
     try {
-      const out = await convertFiles(
-        files,
-        fromFormat,
-        toFormat,
-        {
-          imagePageSize,
-          imageOutputMode,
-          documentTier,
-        },
-        (pct, msg) => {
-          setProgress(pct);
-          setStatusMsg(msg);
-        }
+      const options = { imagePageSize, imageOutputMode, documentTier };
+      const report = (pct: number, msg: string) => {
+        setProgress(pct);
+        setStatusMsg(msg);
+      };
+      setResult(
+        isBatch
+          ? await runBatch(
+              files,
+              // Pictures come back loose, so that they do not end up in a ZIP inside the ZIP.
+              (file, onProgress) =>
+                convertFiles([file], formatOf(file), toFormat, { ...options, imageOutputMode: 'individual' }, onProgress),
+              { zipName: 'converted-files.zip', zipPictures: imageOutputMode === 'zip' },
+              report
+            )
+          : await convertFiles(files, fromFormat, toFormat, options, report)
       );
-      setResult(out);
     } catch (err) {
       setError(errorText(err, t('Conversion failed.')));
     } finally {
@@ -174,6 +191,7 @@ export const ConverterTool: React.FC<ConverterToolProps> = ({
 
   const handleReset = () => {
     setFiles([]);
+    setSkippedNote('');
     setResult(null);
     setError(null);
     setProgress(0);
@@ -182,9 +200,7 @@ export const ConverterTool: React.FC<ConverterToolProps> = ({
 
   const acceptAll = SOURCE_OPTIONS.map((format) => FORMAT_META[format].accept).join(',');
 
-  const isImageToPdf =
-    (fromFormat === 'png' || fromFormat === 'jpg' || fromFormat === 'webp') &&
-    toFormat === 'pdf';
+  const isImageToPdf = formats.some(isImageFormat) && toFormat === 'pdf';
 
   const currentStep: 1 | 2 | 3 = result ? 3 : files.length > 0 ? 2 : 1;
 
@@ -379,10 +395,10 @@ export const ConverterTool: React.FC<ConverterToolProps> = ({
             </div>
           </fieldset>
 
-          {(isPdfToImage || isImageToImage) && (
+          {isToImage && (
             <fieldset>
               <legend className="text-xs font-semibold text-slate-600 dark:text-slate-300">
-                {isImageToImage ? t('Multiple Image Output') : t('Multi-Page Image Output')}
+                {formats.includes('pdf') ? t('Multi-Page Image Output') : t('Multiple Image Output')}
               </legend>
               <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2 md:max-w-lg">
                 <button
@@ -454,9 +470,9 @@ export const ConverterTool: React.FC<ConverterToolProps> = ({
             <DropZone
               accept={acceptAll}
               multiple
-              title={t('Drop your {type} or any supported file', { type: FORMAT_META[fromFormat].extension.toUpperCase() })}
+              title={t('Drop your {type} or any supported files', { type: FORMAT_META[fromFormat].extension.toUpperCase() })}
               subtitle={t('Accepts PDF, DOCX, PowerPoint (.pptx), Excel (.xlsx, .xls, .csv), Markdown (.md), TXT, PNG, JPG, and WebP — auto-detects on drop')}
-              onFilesSelected={handleFilesSelected}
+              onFilesSelected={(picked) => handleFilesSelected(picked)}
             />
 
             {/* Quick Local Sample Loaders */}
@@ -505,60 +521,23 @@ export const ConverterTool: React.FC<ConverterToolProps> = ({
             disabled={processing}
             className="min-w-0 rounded-xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-[#131A26]"
           >
-            {/* Loaded File Summary */}
-            <div className="flex items-center justify-between gap-3 border-b border-slate-100 pb-4 dark:border-slate-800">
-              <div>
-                <h2 className="text-base font-bold text-slate-900 dark:text-white">
-                  {files.length === 1 ? t('Selected File') : t('Selected {n} Images', { n: files.length })}
-                </h2>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  {t('Detected source format: {format}', { format: FORMAT_META[fromFormat].label })}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={handleReset}
-                className="rounded-lg px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
-              >
-                {t('Change File')}
-              </button>
-            </div>
+            <SelectedFiles
+              files={files}
+              subtitle={t('Detected source format: {format}', {
+                format: [...new Set(formats)].map((format) => FORMAT_META[format].label).join(', '),
+              })}
+              accept={acceptAll}
+              skippedNote={skippedNote}
+              onAdd={(more) => handleFilesSelected(more, files)}
+              onRemove={(idx) => handleFilesSelected([], files.filter((_, i) => i !== idx))}
+              onReset={handleReset}
+            />
 
-            <ul className="mt-3 divide-y divide-slate-100 dark:divide-slate-800">
-              {files.map((f, idx) => (
-                <li key={`${f.name}-${idx}`} className="flex items-center justify-between py-2.5">
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-400">
-                      <FileText className="h-4 w-4" aria-hidden="true" />
-                    </div>
-                    <div className="min-w-0">
-                      <div className="truncate text-sm font-semibold text-slate-900 dark:text-white">
-                        {f.name}
-                      </div>
-                      <div className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-                        {formatFileSize(f.size)}
-                      </div>
-                    </div>
-                  </div>
-                  {files.length > 1 && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setFiles((prev) => prev.filter((_, i) => i !== idx));
-                        setResult(null);
-                      }}
-                      aria-label={t('Remove {name}', { name: f.name })}
-                      className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/40 dark:hover:text-rose-400"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
-                  )}
-                </li>
-              ))}
-            </ul>
-            {skippedNote && (
-              <p role="status" className="mt-2 text-xs text-amber-700 dark:text-amber-300">
-                {skippedNote}
+            {files.length > 1 && (isBatch || isImageToPdf) && (
+              <p className="mt-2 text-xs text-slate-600 dark:text-slate-300">
+                {isBatch
+                  ? t('Each file is converted on its own. You can download them one by one or all together.')
+                  : t('All pictures go into one PDF, in this order.')}
               </p>
             )}
 
