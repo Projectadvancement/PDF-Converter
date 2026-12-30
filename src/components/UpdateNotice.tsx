@@ -3,7 +3,7 @@ import { RefreshCw } from 'lucide-react';
 import { t } from '../utils/i18n';
 import { RichText } from './RichText';
 
-/** Shown when the installed app opens. Agree is the only way out, on purpose. */
+/** Shown when the installed app or the website opens. Agree is the only way out, on purpose. */
 export function UpdateNotice({ onAgree }: { onAgree: (neverShowAgain: boolean) => void }) {
   const [understood, setUnderstood] = useState(false);
 
@@ -33,7 +33,7 @@ export function UpdateNotice({ onAgree }: { onAgree: (neverShowAgain: boolean) =
 
         <div id="update-notice-text">
           <p className="mt-4 text-sm text-slate-600 dark:text-slate-300">
-            <RichText text={t('This app never checks for updates by itself, whether you are online or offline. To look for a new version, press the **Update** button at the top of the app.')} />
+            <RichText text={t('PDF Converter never checks for updates by itself, whether you are online or offline. To look for a new version, press the **Update** button at the top of the screen.')} />
           </p>
           <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-900/70 dark:bg-amber-950 dark:text-amber-200">
             <RichText text={t('**You need to check for updates manually.** Until you do, you stay on the version you have now.')} />
