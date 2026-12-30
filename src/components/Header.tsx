@@ -140,7 +140,7 @@ export const Header: React.FC<HeaderProps> = ({
                 <rect x="184" y="286" width="112" height="22" rx="11" fill="#94A3B8" />
                 <rect x="184" y="330" width="84" height="22" rx="11" fill="#CBD5E1" />
               </svg>
-              <span className="text-base font-bold tracking-tight sm:text-lg text-slate-900 dark:text-white">
+              <span className="max-[379px]:sr-only text-base font-bold tracking-tight sm:text-lg text-slate-900 dark:text-white">
                 PDF Converter
               </span>
             </button>
@@ -240,33 +240,33 @@ export const Header: React.FC<HeaderProps> = ({
               )}
             </button>
 
-            {isStandalone ? (
-              <button
-                type="button"
-                data-testid="pwa-update-button"
-                onClick={() => void swUpdate.checkForUpdate()}
-                disabled={swUpdate.isChecking}
-                aria-label={
-                  swUpdate.updateAvailable
-                    ? t('Update app (new update available)')
-                    : t('Check for app updates')
-                }
-                className="relative inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 sm:px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 transition-colors whitespace-nowrap shrink-0"
-              >
-                <RefreshCw
-                  className={`h-3.5 w-3.5 ${swUpdate.isChecking ? 'animate-spin' : ''}`}
+            <button
+              type="button"
+              data-testid="pwa-update-button"
+              onClick={() => void swUpdate.checkForUpdate()}
+              disabled={swUpdate.isChecking}
+              aria-label={
+                swUpdate.updateAvailable
+                  ? t('Update app (new update available)')
+                  : t('Check for app updates')
+              }
+              className="relative inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 sm:px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 transition-colors whitespace-nowrap shrink-0"
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${swUpdate.isChecking ? 'animate-spin' : ''}`}
+                aria-hidden="true"
+              />
+              <span className="hidden sm:inline">{t('Update')}</span>
+              {swUpdate.updateAvailable && (
+                <span
+                  data-testid="update-indicator-dot"
                   aria-hidden="true"
+                  className="h-2 w-2 rounded-full bg-rose-600 ring-2 ring-white dark:bg-rose-400 dark:ring-slate-800"
                 />
-                <span className="hidden sm:inline">{t('Update')}</span>
-                {swUpdate.updateAvailable && (
-                  <span
-                    data-testid="update-indicator-dot"
-                    aria-hidden="true"
-                    className="h-2 w-2 rounded-full bg-rose-600 ring-2 ring-white dark:bg-rose-400 dark:ring-slate-800"
-                  />
-                )}
-              </button>
-            ) : !isInstalled ? (
+              )}
+            </button>
+
+            {!isStandalone && (!isInstalled ? (
               <button
                 type="button"
                 onClick={handleInstallClick}
@@ -281,7 +281,7 @@ export const Header: React.FC<HeaderProps> = ({
                 <Check className="h-3.5 w-3.5" aria-hidden="true" />
                 <span className="sr-only sm:not-sr-only">{t('Installed')}</span>
               </span>
-            )}
+            ))}
           </div>
         </div>
 
@@ -310,8 +310,8 @@ export const Header: React.FC<HeaderProps> = ({
         </nav>
       </header>
 
-      {/* Update Status Toast (Installed App mode only) */}
-      {isStandalone && swUpdate.notice && (
+      {/* Update Status Toast */}
+      {swUpdate.notice && (
         <div
           role="status"
           aria-live="polite"
@@ -339,8 +339,8 @@ export const Header: React.FC<HeaderProps> = ({
         </div>
       )}
 
-      {/* Update Confirmation Modal (Installed App mode only) */}
-      {isStandalone && swUpdate.showConfirmModal && (
+      {/* Update Confirmation Modal */}
+      {swUpdate.showConfirmModal && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
           role="dialog"
@@ -383,7 +383,7 @@ export const Header: React.FC<HeaderProps> = ({
               </p>
             ) : (
               <p className="mt-4 text-sm text-slate-600 dark:text-slate-300">
-                <RichText text={t('Do you want to update to the new version now? Choosing **Agree** will apply the update and reload the app. Choosing **Ignore** keeps you on your current installed version.')} />
+                <RichText text={t('Do you want to update to the new version now? Choosing **Agree** will apply the update and reload the app. Choosing **Ignore** keeps you on your current version.')} />
               </p>
             )}
 
