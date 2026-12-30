@@ -64,6 +64,9 @@ export const Header: React.FC<HeaderProps> = ({
   const [showInstallHelp, setShowInstallHelp] = useState(false);
   const [showShareModal, setShowShareModal] = useState(false);
 
+  // In narrow laptop windows the tab's extra Install button leaves no room for these words.
+  const tightLabel = isStandalone ? '' : 'lg:max-[1119px]:sr-only';
+
   const { showConfirmModal, isUpdating, ignoreUpdate } = swUpdate;
   const isDialogOpen = showInstallHelp || showShareModal || (showConfirmModal && !isUpdating);
   useEffect(() => {
@@ -117,9 +120,10 @@ export const Header: React.FC<HeaderProps> = ({
   return (
     <>
       <header className="sticky top-0 z-40 border-b border-slate-200 bg-white/95 backdrop-blur-sm dark:border-slate-800 dark:bg-[#0F1520]/95">
-        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-2 px-4 sm:gap-4 sm:px-6 xl:gap-8">
+        {/* Browser tabs use the full width, with equal side zones to keep the menu centred. The installed app stays compact. */}
+        <div className={`mx-auto flex h-16 items-center justify-between gap-2 px-4 sm:gap-4 sm:px-6 xl:gap-8 ${isStandalone ? 'max-w-6xl' : ''}`}>
           {/* Zone 1: Brand + Live Offline Readiness */}
-          <div className="flex items-center gap-3 shrink-0">
+          <div className={`flex items-center gap-3 shrink-0 ${isStandalone ? '' : 'lg:flex-1'}`}>
             <button
               type="button"
               onClick={() => onNavigate('home')}
@@ -204,7 +208,7 @@ export const Header: React.FC<HeaderProps> = ({
           </nav>
 
           {/* Zone 3: Share, Theme, Install App */}
-          <div className="flex items-center gap-2 shrink-0">
+          <div className={`flex items-center gap-2 shrink-0 ${isStandalone ? '' : 'lg:flex-1 lg:justify-end'}`}>
             <button
               type="button"
               onClick={handleShareClick}
@@ -217,12 +221,12 @@ export const Header: React.FC<HeaderProps> = ({
                     className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400"
                     aria-hidden="true"
                   />
-                  <span className="sr-only sm:not-sr-only">{t('Copied Link')}</span>
+                  <span className={`sr-only sm:not-sr-only ${tightLabel}`}>{t('Copied Link')}</span>
                 </>
               ) : (
                 <>
                   <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span className="hidden sm:inline">{t('Share App')}</span>
+                  <span className={`hidden sm:inline ${tightLabel}`}>{t('Share App')}</span>
                 </>
               )}
             </button>
@@ -256,7 +260,7 @@ export const Header: React.FC<HeaderProps> = ({
                 className={`h-3.5 w-3.5 ${swUpdate.isChecking ? 'animate-spin' : ''}`}
                 aria-hidden="true"
               />
-              <span className="hidden sm:inline">{t('Update')}</span>
+              <span className={`hidden sm:inline ${tightLabel}`}>{t('Update')}</span>
               {swUpdate.updateAvailable && (
                 <span
                   data-testid="update-indicator-dot"
