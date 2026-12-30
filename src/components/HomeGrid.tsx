@@ -1,22 +1,32 @@
 import React from 'react';
 import {
   ArrowRight,
+  Combine,
+  EyeOff,
   FileImage,
+  FilePenLine,
   FileSignature,
-  FileText,
+  FileType,
+  Images,
   Layers,
   Lock,
+  MailCheck,
   Minimize2,
   RefreshCw,
   Scissors,
+  Signature,
   WifiOff,
 } from 'lucide-react';
 import type { SourceFormat, TargetFormat } from '../utils/formatters';
 import type { ActiveTool } from './Header';
 import { t } from '../utils/i18n';
 
+export type ConvertPreset = { from: SourceFormat; to: TargetFormat };
+/** A place inside a tool that opens right away. */
+export type ToolStart = 'size-limit' | 'redact';
+
 interface HomeGridProps {
-  onSelectTool: (tool: ActiveTool, preset?: { from: SourceFormat; to: TargetFormat }) => void;
+  onSelectTool: (tool: ActiveTool, preset?: ConvertPreset, start?: ToolStart) => void;
 }
 
 const MAIN_TOOLS: Array<{
@@ -74,56 +84,78 @@ const MAIN_TOOLS: Array<{
   },
 ];
 
-const QUICK_CONVERSIONS: Array<{
+const POPULAR_TASKS: Array<{
   label: string;
   sublabel: string;
-  from: SourceFormat;
-  to: TargetFormat;
   icon: React.ComponentType<{ className?: string }>;
+  tool: ActiveTool;
+  preset?: ConvertPreset;
+  start?: ToolStart;
 }> = [
   {
-    label: t('PDF to PNG / JPG'),
-    sublabel: t('Download single image or ZIP'),
-    from: 'pdf',
-    to: 'png',
+    label: t('Word to PDF'),
+    sublabel: t('Keeps the page layout'),
+    icon: FileType,
+    tool: 'convert',
+    preset: { from: 'docx', to: 'pdf' },
+  },
+  {
+    label: t('PDF to Word'),
+    sublabel: t('Edit the text again'),
+    icon: FilePenLine,
+    tool: 'convert',
+    preset: { from: 'pdf', to: 'docx' },
+  },
+  {
+    label: t('Photos to PDF'),
+    sublabel: t('JPG, PNG or WebP'),
+    icon: Images,
+    tool: 'convert',
+    preset: { from: 'jpg', to: 'pdf' },
+  },
+  {
+    label: t('PDF to Photos'),
+    sublabel: t('Save pages as PNG or JPG'),
     icon: FileImage,
+    tool: 'convert',
+    preset: { from: 'pdf', to: 'png' },
   },
   {
-    label: t('JPG / PNG / WebP to PDF'),
-    sublabel: t('A4 or Fit to Image'),
-    from: 'png',
-    to: 'pdf',
-    icon: FileText,
+    label: t('Combine Files'),
+    sublabel: t('PDFs, Word files and photos'),
+    icon: Combine,
+    tool: 'merge',
   },
   {
-    label: t('PDF to Word (.docx)'),
-    sublabel: t('Structured paragraphs'),
-    from: 'pdf',
-    to: 'docx',
-    icon: FileText,
+    label: t('Pick or Remove Pages'),
+    sublabel: t('Reorder and rotate them too'),
+    icon: Scissors,
+    tool: 'split',
   },
   {
-    label: t('PDF to TXT / Markdown'),
-    sublabel: t('Preserves line breaks'),
-    from: 'pdf',
-    to: 'md',
-    icon: FileText,
+    label: t('Shrink for Email'),
+    sublabel: t('Aim for a size, such as 5 MB'),
+    icon: MailCheck,
+    tool: 'compress',
+    start: 'size-limit',
   },
   {
-    label: t('Word (.docx) to PDF'),
-    sublabel: t('Paginated A4 layout'),
-    from: 'docx',
-    to: 'pdf',
-    icon: FileText,
+    label: t('Sign a PDF'),
+    sublabel: t('Draw, type or add a picture'),
+    icon: Signature,
+    tool: 'protect',
   },
   {
-    label: t('Markdown / TXT to DOCX'),
-    sublabel: t('Real Word output'),
-    from: 'md',
-    to: 'docx',
-    icon: FileText,
+    label: t('Hide Private Details'),
+    sublabel: t('Black out names and numbers'),
+    icon: EyeOff,
+    tool: 'protect',
+    start: 'redact',
   },
 ];
+
+/** Each tool has one color on the whole page. */
+const colorOf = (id: ActiveTool) => MAIN_TOOLS.find((tool) => tool.id === id)?.iconBg;
 
 export const HomeGrid: React.FC<HomeGridProps> = ({ onSelectTool }) => {
   return (
@@ -190,42 +222,40 @@ export const HomeGrid: React.FC<HomeGridProps> = ({ onSelectTool }) => {
         })}
       </div>
 
-      {/* Popular Direct Conversions */}
+      {/* Popular Tasks */}
       <div className="mt-12 border-t border-slate-200 pt-10 dark:border-slate-800">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-base font-bold text-slate-900 dark:text-white">
-            {t('Popular Format Conversions')}
+            {t('Popular Tasks')}
           </h2>
           <button
             type="button"
             onClick={() => onSelectTool('convert')}
             className="text-xs font-semibold text-rose-600 hover:text-rose-700 dark:text-rose-400 dark:hover:text-rose-300"
           >
-            {t('Open Full Converter →')}
+            {t('See All Conversions →')}
           </button>
         </div>
 
         <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {QUICK_CONVERSIONS.map((item) => {
+          {POPULAR_TASKS.map((item) => {
             const Icon = item.icon;
             return (
               <button
                 key={item.label}
                 type="button"
-                onClick={() =>
-                  onSelectTool('convert', { from: item.from, to: item.to })
-                }
+                onClick={() => onSelectTool(item.tool, item.preset, item.start)}
                 className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3.5 text-left hover:border-slate-300 hover:bg-slate-50/70 dark:border-slate-800 dark:bg-[#131A26] dark:hover:border-slate-700 dark:hover:bg-slate-800/40 transition-colors"
               >
                 <div className="flex items-center gap-3 min-w-0">
-                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-                    <Icon className="h-4 w-4" aria-hidden="true" />
+                  <div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-lg ${colorOf(item.tool)}`}>
+                    <Icon className="h-5 w-5" aria-hidden="true" />
                   </div>
                   <div className="min-w-0">
                     <div className="truncate text-sm font-semibold text-slate-900 dark:text-white">
                       {item.label}
                     </div>
-                    <div className="truncate text-xs text-slate-500 dark:text-slate-400">
+                    <div className="text-xs text-slate-500 dark:text-slate-400">
                       {item.sublabel}
                     </div>
                   </div>

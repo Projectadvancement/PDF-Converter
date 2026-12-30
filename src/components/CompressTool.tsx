@@ -25,15 +25,17 @@ import { t } from '../utils/i18n';
 interface CompressToolProps {
   /** Finished PDFs passed on by another tool. */
   initialFiles?: File[];
+  /** Opens with the size limit switched on. */
+  startWithLimit?: boolean;
   onBack: () => void;
 }
 
-export const CompressTool: React.FC<CompressToolProps> = ({ initialFiles, onBack }) => {
+export const CompressTool: React.FC<CompressToolProps> = ({ initialFiles, startWithLimit = false, onBack }) => {
   const [files, setFiles] = useState<File[]>([]);
   const [pageCounts, setPageCounts] = useState<Map<File, number>>(new Map());
   const [skippedNote, setSkippedNote] = useState('');
   const [level, setLevel] = useState<CompressionLevel>(DEFAULT_COMPRESSION_LEVEL);
-  const [hasLimit, setHasLimit] = useState(false);
+  const [hasLimit, setHasLimit] = useState(startWithLimit);
   const [limitText, setLimitText] = useState('5');
   const [processing, setProcessing] = useState(false);
   const [progress, setProgress] = useState(0);

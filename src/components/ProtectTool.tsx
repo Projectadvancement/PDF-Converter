@@ -54,6 +54,8 @@ import { t } from '../utils/i18n';
 interface ProtectToolProps {
   /** A finished PDF passed on by another tool. */
   initialFiles?: File[];
+  /** Opens on Redact instead of Sign. */
+  startWithRedact?: boolean;
   onBack: () => void;
 }
 
@@ -99,8 +101,8 @@ function triggerCleanDownload(blob: Blob, fileName: string) {
   window.setTimeout(() => URL.revokeObjectURL(tempUrl), 60_000);
 }
 
-export const ProtectTool: React.FC<ProtectToolProps> = ({ initialFiles, onBack }) => {
-  const [activeSubTab, setActiveSubTab] = useState<ProtectSubTab>('sign-stamp');
+export const ProtectTool: React.FC<ProtectToolProps> = ({ initialFiles, startWithRedact = false, onBack }) => {
+  const [activeSubTab, setActiveSubTab] = useState<ProtectSubTab>(startWithRedact ? 'redact' : 'sign-stamp');
   const [extraTabStep, setExtraTabStep] = useState<1 | 2 | 3>(1);
   const [creatorTab, setCreatorTab] = useState<StampCreatorTab>('draw');
   const [inkHex, setInkHex] = useState<string>(INK_COLORS[0].hex);
