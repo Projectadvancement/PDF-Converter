@@ -21,6 +21,7 @@ export const FilePreview: React.FC<FilePreviewProps> = ({ file, onClose }) => {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [shown, setShown] = useState<ConversionOutput | null>(null);
   const [error, setError] = useState('');
+  const [zoom, setZoom] = useState(100);
   const format = detectSourceFormat(file.name, file.type)!;
   const isCut = file.size > MAX_TEXT_BYTES && ['csv', 'txt', 'md'].includes(format);
 
@@ -49,14 +50,35 @@ export const FilePreview: React.FC<FilePreviewProps> = ({ file, onClose }) => {
       aria-labelledby={titleId}
       data-testid="file-preview"
       onClose={onClose}
-      onClick={(e) => e.target === e.currentTarget && close()}
-      className="m-auto w-[calc(100%-1.5rem)] max-w-3xl rounded-xl border border-slate-200 bg-white text-slate-900 shadow-xl backdrop:bg-slate-950/60 dark:border-slate-800 dark:bg-slate-900 dark:text-white"
+      // Not on click: that also fires when someone drags the slider and lets go outside the window.
+      onMouseDown={(e) => e.target === e.currentTarget && close()}
+      className="group m-auto max-h-[calc(100dvh-1.5rem)] flex-col open:flex w-[calc(100%-1.5rem)] max-w-3xl rounded-xl border border-slate-200 bg-white text-slate-900 shadow-xl backdrop:bg-slate-950/60 dark:border-slate-800 dark:bg-slate-900 dark:text-white"
     >
-      <div className="p-4 sm:p-5">
-        <div className="flex items-center justify-between gap-3">
-          <h2 id={titleId} className="min-w-0 truncate text-base font-bold" title={file.name}>
+      <div className="flex min-h-0 flex-col p-4 sm:p-5">
+        <div className="flex items-center gap-3">
+          <h2 id={titleId} className="min-w-0 flex-1 truncate text-base font-bold" title={file.name}>
             {file.name}
           </h2>
+          <div className="hidden shrink-0 items-center gap-2 group-has-[canvas,img]:flex">
+            <input
+              type="range"
+              min={50}
+              max={200}
+              value={zoom}
+              onChange={(e) => setZoom(Number(e.target.value))}
+              aria-label={t('Zoom')}
+              className="h-2 w-16 sm:w-[90px] cursor-pointer accent-rose-600"
+            />
+            <button
+              type="button"
+              onClick={() => setZoom(100)}
+              aria-label={`${zoom}%, ${t('Reset zoom to fit width')}`}
+              title={t('Reset zoom to fit width')}
+              className="w-10 rounded-md text-right text-xs font-semibold text-slate-600 tabular-nums hover:text-rose-600 dark:text-slate-300 dark:hover:text-rose-400"
+            >
+              {zoom}%
+            </button>
+          </div>
           <button
             type="button"
             onClick={close}
@@ -73,7 +95,7 @@ export const FilePreview: React.FC<FilePreviewProps> = ({ file, onClose }) => {
                 {t('This file is long, so only its beginning is shown here.')}
               </p>
             )}
-            <ConvertResultPreview result={shown} inWindow />
+            <ConvertResultPreview result={shown} zoom={zoom / 100} />
           </>
         ) : (
           <p

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type * as pdfjsLib from 'pdfjs-dist';
 import mammoth from 'mammoth';
 import * as XLSX from 'xlsx';
@@ -15,8 +15,8 @@ interface ConvertResultPreviewProps {
   result: ConversionOutput;
   /** Someone asked for this file by hand, so it opens right away. */
   openNow?: boolean;
-  /** Fills the window of FilePreview, which has its own title and close button. */
-  inWindow?: boolean;
+  /** For the window of FilePreview, which has its own title, zoom and close button. 1 is the size that fits. */
+  zoom?: number;
 }
 
 type PreviewKind = 'pdf' | 'image' | 'excel' | 'docx' | 'text' | 'none';
@@ -34,6 +34,13 @@ interface ActiveThumb {
 
 const THUMBS_PER_PAGE = 8;
 const MAX_EXCEL_PREVIEW_ROWS = 25;
+const MAX_PDF_SCALE = 1.75;
+/** Phones refuse bigger drawings. */
+const MAX_CANVAS_PIXELS = 16_000_000;
+/** Both sides of the p-2 around a page. */
+const WINDOW_PADDING = 16;
+/** The size must not depend on what is inside, or the window would jump while someone zooms. */
+const WINDOW_AREA = 'h-dvh min-h-40 overflow-auto overscroll-contain @container-size [scrollbar-gutter:stable]';
 
 function detectPreviewKind(result: ConversionOutput): PreviewKind {
   const lower = result.fileName.toLowerCase();
@@ -80,8 +87,9 @@ function getOrientationLabel(w: number, h: number): string {
   return t('Square');
 }
 
-export const ConvertResultPreview: React.FC<ConvertResultPreviewProps> = ({ result, openNow, inWindow }) => {
+export const ConvertResultPreview: React.FC<ConvertResultPreviewProps> = ({ result, openNow, zoom }) => {
   const kind = detectPreviewKind(result);
+  const inWindow = zoom !== undefined;
   // Split's ZIP holds one PDF per page: the viewer opens only the one on show.
   const pdfFiles = kind === 'pdf' ? result.zippedFiles : undefined;
   // Showing a big PDF needs its whole size in memory again, so that waits until someone asks for it.
@@ -113,6 +121,33 @@ export const ConvertResultPreview: React.FC<ConvertResultPreviewProps> = ({ resu
   const [pdfPageMeta, setPdfPageMeta] = useState<{ w: number; h: number } | null>(null);
   const [pdfError, setPdfError] = useState<string | null>(null);
   const [pdfDocReadyTick, setPdfDocReadyTick] = useState<number>(0);
+  const drawnPageRef = useRef('');
+  // While the slider moves, the page is only stretched. It is drawn sharp again once the slider rests.
+  const [drawnZoom, setDrawnZoom] = useState(zoom);
+  useEffect(() => {
+    const timer = setTimeout(() => setDrawnZoom(zoom), 150);
+    return () => clearTimeout(timer);
+  }, [zoom]);
+
+  // Zooming keeps the middle in view, and on a page also the line at the top.
+  const pageAreaRef = useRef<HTMLDivElement | null>(null);
+  const lastZoomRef = useRef(zoom);
+  const exactScrollRef = useRef({ left: 0, top: 0 });
+  useLayoutEffect(() => {
+    const area = pageAreaRef.current;
+    const grown = (zoom ?? 1) / (lastZoomRef.current ?? 1);
+    lastZoomRef.current = zoom;
+    if (!area || grown === 1) return;
+    const middleX = area.clientWidth / 2 - WINDOW_PADDING / 2;
+    const middleY = kind === 'image' ? area.clientHeight / 2 - WINDOW_PADDING / 2 : 0;
+    // Browsers cut off fractions of a pixel, which would add up while the slider moves.
+    const exact = exactScrollRef.current;
+    const left = Math.abs(area.scrollLeft - exact.left) < 1 ? exact.left : area.scrollLeft;
+    const top = Math.abs(area.scrollTop - exact.top) < 1 ? exact.top : area.scrollTop;
+    exactScrollRef.current = { left: (left + middleX) * grown - middleX, top: (top + middleY) * grown - middleY };
+    area.scrollTo(exactScrollRef.current);
+  }, [zoom, kind]);
+
   const pdfFile = pdfFiles?.[pdfPageNum - 1];
   const pdfBlob = pdfFile?.blob ?? result.blob;
 
@@ -193,8 +228,12 @@ export const ConvertResultPreview: React.FC<ConvertResultPreviewProps> = ({ resu
 
     let cancelled = false;
     let activeRenderTask: pdfjsLib.RenderTask | null = null;
-    canvas.parentElement?.scrollTo(0, 0);
-    setPdfRendering(true);
+    // Drawing the same page again, only sharper, goes unnoticed.
+    const pageKey = `${pdfDocReadyTick}/${pdfPageNum}`;
+    if (drawnPageRef.current !== pageKey) {
+      canvas.parentElement?.scrollTo({ top: 0 });
+      setPdfRendering(true);
+    }
     setPdfError(null);
 
     const renderPage = async () => {
@@ -209,26 +248,41 @@ export const ConvertResultPreview: React.FC<ConvertResultPreviewProps> = ({ resu
         const baseViewport = page.getViewport({ scale: 1 });
         const fitScale = Math.min(1.75, Math.max(0.75, 680 / Math.max(1, baseViewport.width)));
         const dpr = Math.min(window.devicePixelRatio || 1, 2);
-        const viewport = page.getViewport({ scale: fitScale * dpr });
+        const { width, height } = baseViewport;
+        const scale = drawnZoom
+          ? Math.min(
+              Math.min(MAX_PDF_SCALE, (canvas.parentElement!.clientWidth - WINDOW_PADDING) / width) * drawnZoom * dpr,
+              Math.sqrt(MAX_CANVAS_PIXELS / (width * height))
+            )
+          : fitScale * dpr;
+        const viewport = page.getViewport({ scale });
 
-        canvas.width = Math.max(1, Math.round(viewport.width));
-        canvas.height = Math.max(1, Math.round(viewport.height));
-        const ctx = canvas.getContext('2d', { alpha: false });
-        if (!ctx) throw new Error(t('Canvas 2D context unavailable.'));
+        // Drawn apart first, because the old picture would vanish until the new one is ready.
+        const drawing = document.createElement('canvas');
+        drawing.width = Math.max(1, Math.round(viewport.width));
+        drawing.height = Math.max(1, Math.round(viewport.height));
+        const ctx = drawing.getContext('2d', { alpha: false });
+        const shownCtx = canvas.getContext('2d', { alpha: false });
+        if (!ctx || !shownCtx) throw new Error(t('Canvas 2D context unavailable.'));
 
         ctx.fillStyle = '#FFFFFF';
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.fillRect(0, 0, drawing.width, drawing.height);
 
-        activeRenderTask = page.render({ canvas, canvasContext: ctx, viewport });
+        activeRenderTask = page.render({ canvas: drawing, canvasContext: ctx, viewport });
         await activeRenderTask.promise;
 
         if (!cancelled) {
+          canvas.width = drawing.width;
+          canvas.height = drawing.height;
+          shownCtx.drawImage(drawing, 0, 0);
+          drawnPageRef.current = pageKey;
           setPdfPageMeta({
             w: Math.round(baseViewport.width),
             h: Math.round(baseViewport.height),
           });
           setPdfRendering(false);
         }
+        drawing.width = 0;
         page.cleanup();
       } catch (err) {
         if (cancelled) return;
@@ -252,7 +306,7 @@ export const ConvertResultPreview: React.FC<ConvertResultPreviewProps> = ({ resu
         }
       }
     };
-  }, [kind, isOpen, pdfPageNum, pdfDocReadyTick]);
+  }, [kind, isOpen, pdfPageNum, pdfDocReadyTick, drawnZoom]);
 
   // ---------------- Image Preview State ----------------
   const [imageSources, setImageSources] = useState<ImageEntrySource[]>([]);
@@ -479,7 +533,7 @@ export const ConvertResultPreview: React.FC<ConvertResultPreviewProps> = ({ resu
   return (
     <div
       data-testid="result-preview"
-      className={inWindow ? '' : 'mt-4 border-t border-slate-100 pt-4 dark:border-slate-800'}
+      className={inWindow ? 'flex min-h-0 flex-col' : 'mt-4 border-t border-slate-100 pt-4 dark:border-slate-800'}
     >
       <div className={inWindow ? 'hidden' : 'flex flex-wrap items-center justify-between gap-2'}>
         <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-slate-600 dark:text-slate-300">
@@ -517,10 +571,14 @@ export const ConvertResultPreview: React.FC<ConvertResultPreviewProps> = ({ resu
       </div>
 
       {isOpen && (
-        <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-700 dark:bg-slate-900/70">
+        <div
+          className={`mt-3 rounded-lg border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-700 dark:bg-slate-900/70 ${
+            inWindow ? 'flex min-h-0 flex-col' : ''
+          }`}
+        >
           {/* 1. PDF Canvas Page-by-Page Preview */}
           {kind === 'pdf' && (
-            <div>
+            <div className={inWindow ? 'flex min-h-0 flex-col' : ''}>
               <div
                 className={`mb-2.5 items-center justify-between gap-2 ${pdfError && pdfTotalPages === 1 ? 'hidden' : 'flex'}`}
               >
@@ -554,8 +612,9 @@ export const ConvertResultPreview: React.FC<ConvertResultPreviewProps> = ({ resu
                 </div>
               ) : (
                 <div
-                  className={`relative flex min-h-[160px] items-center justify-center rounded-md bg-slate-100 p-2 dark:bg-slate-950 ${
-                    inWindow ? 'max-h-[calc(100dvh-11rem)] overflow-auto overscroll-contain' : ''
+                  ref={pageAreaRef}
+                  className={`relative flex min-h-[160px] rounded-md bg-slate-100 p-2 dark:bg-slate-950 ${
+                    inWindow ? WINDOW_AREA : ''
                   }`}
                 >
                   {(pdfLoading || pdfRendering) && (
@@ -569,7 +628,12 @@ export const ConvertResultPreview: React.FC<ConvertResultPreviewProps> = ({ resu
                   <canvas
                     ref={canvasRef}
                     data-testid="pdf-preview-canvas"
-                    className={`${inWindow ? 'm-auto' : 'max-h-[420px]'} max-w-full rounded border border-slate-200 bg-white shadow-xs dark:border-slate-700`}
+                    style={
+                      inWindow && pdfPageMeta
+                        ? { width: `calc(min(100cqw, ${pdfPageMeta.w * MAX_PDF_SCALE}px) * ${zoom})` }
+                        : undefined
+                    }
+                    className={`${inWindow ? 'shrink-0' : 'max-h-[420px] max-w-full'} m-auto rounded border border-slate-200 bg-white shadow-xs dark:border-slate-700`}
                   />
                 </div>
               )}
@@ -578,7 +642,7 @@ export const ConvertResultPreview: React.FC<ConvertResultPreviewProps> = ({ resu
 
           {/* 2. PNG / JPG Image Preview (Single, Direct Multiple, or ZIP) */}
           {kind === 'image' && (
-            <div>
+            <div className={inWindow ? 'flex min-h-0 flex-col' : ''}>
               {imageSources.length > 1 && (
                 <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
                   <button
@@ -622,7 +686,12 @@ export const ConvertResultPreview: React.FC<ConvertResultPreviewProps> = ({ resu
                   {t('Loading image preview...')}
                 </div>
               ) : (
-                <div className="flex items-center justify-center rounded-md bg-white p-2 dark:bg-slate-950">
+                <div
+                  ref={pageAreaRef}
+                  className={`flex rounded-md bg-white p-2 dark:bg-slate-950 ${
+                    inWindow ? WINDOW_AREA : ''
+                  }`}
+                >
                   <img
                     src={activeImageUrl}
                     alt={t('{name} preview', { name: imageSources[activeImageIdx]?.name || result.fileName })}
@@ -633,7 +702,15 @@ export const ConvertResultPreview: React.FC<ConvertResultPreviewProps> = ({ resu
                       });
                     }}
                     onError={() => setImageError(t('Could not load image preview.'))}
-                    className={`${inWindow ? 'max-h-[calc(100dvh-9rem)]' : 'max-h-80'} max-w-full rounded object-contain`}
+                    style={
+                      inWindow && imageDims
+                        ? {
+                            width: `calc(min(100cqw, 100cqh * ${imageDims.w / imageDims.h}, ${imageDims.w}px) * ${zoom})`,
+                            maxWidth: 'none',
+                          }
+                        : undefined
+                    }
+                    className={`${inWindow ? 'shrink-0' : 'max-h-80 object-contain'} m-auto max-w-full rounded`}
                   />
                 </div>
               )}
