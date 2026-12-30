@@ -13,11 +13,14 @@ test('the update notice stays off once chosen, until a new installation turns it
     setItem: (key: string, value: string) => saved.set(key, value),
     removeItem: (key: string) => saved.delete(key),
   });
-  assert.equal(isUpdateNoticeOff(), false);
-  setUpdateNoticeOff(true);
-  assert.equal(isUpdateNoticeOff(), true);
-  setUpdateNoticeOff(false);
-  assert.equal(isUpdateNoticeOff(), false);
+  assert.equal(isUpdateNoticeOff('app'), false);
+  setUpdateNoticeOff('app', true);
+  assert.equal(isUpdateNoticeOff('app'), true);
+  assert.equal(isUpdateNoticeOff('website'), false);
+  setUpdateNoticeOff('website', true);
+  setUpdateNoticeOff('app', false);
+  assert.equal(isUpdateNoticeOff('app'), false);
+  assert.equal(isUpdateNoticeOff('website'), true);
 });
 
 test('blocked storage does not break the update notice', () => {
@@ -26,7 +29,7 @@ test('blocked storage does not break the update notice', () => {
     setItem() { throw new Error('blocked'); },
     removeItem() { throw new Error('blocked'); },
   });
-  setUpdateNoticeOff(true);
-  setUpdateNoticeOff(false);
-  assert.equal(isUpdateNoticeOff(), false);
+  setUpdateNoticeOff('app', true);
+  setUpdateNoticeOff('app', false);
+  assert.equal(isUpdateNoticeOff('app'), false);
 });

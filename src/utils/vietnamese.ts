@@ -55,8 +55,8 @@ export const VIETNAMESE = {
   Ignore: 'Bỏ qua',
   'You Decide When to Update': 'Bạn quyết định khi nào cập nhật',
   'PDF Converter runs fully on your device': 'PDF Converter chạy hoàn toàn trên máy của bạn',
-  'This app never checks for updates by itself, whether you are online or offline. To look for a new version, press the **Update** button at the top of the app.':
-    'Ứng dụng không bao giờ tự kiểm tra bản cập nhật, dù bạn có mạng hay không. Để tìm phiên bản mới, hãy bấm nút **Cập nhật** ở phía trên ứng dụng.',
+  'PDF Converter never checks for updates by itself, whether you are online or offline. To look for a new version, press the **Update** button at the top of the screen.':
+    'PDF Converter không bao giờ tự kiểm tra bản cập nhật, dù bạn có mạng hay không. Để tìm phiên bản mới, hãy bấm nút **Cập nhật** ở phía trên màn hình.',
   '**You need to check for updates manually.** Until you do, you stay on the version you have now.':
     '**Bạn cần tự kiểm tra bản cập nhật.** Nếu chưa cập nhật, bạn vẫn dùng phiên bản hiện tại.',
   "I understand. I'll check for updates myself.": 'Tôi đã hiểu và sẽ tự kiểm tra bản cập nhật.',
