@@ -39,6 +39,8 @@ export default defineConfig(() => {
           display: 'standalone',
           start_url: './?app=1',
           scope: basePath,
+          // Puts the installed app in the computer's "Open with" list for PDFs.
+          file_handlers: [{action: './?app=1', accept: {'application/pdf': ['.pdf']}}],
           icons: [
             {
               src: `${basePath}pwa-192x192.png`,
