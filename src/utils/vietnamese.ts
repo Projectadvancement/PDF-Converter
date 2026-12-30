@@ -205,7 +205,6 @@ export const VIETNAMESE = {
   Landscape: 'Ngang',
   Portrait: 'Dọc',
   Square: 'Vuông',
-  'Unable to preview PDF.': 'Không xem trước được tệp PDF này.',
   'Could not render PDF page preview.': 'Không hiển thị được trang này.',
   'Could not load image preview.': 'Không tải được ảnh xem trước.',
   'Could not decode generated image preview.': 'Không hiển thị được ảnh xem trước.',
@@ -225,6 +224,7 @@ export const VIETNAMESE = {
   'No rows available to preview.': 'Không có hàng nào để xem trước.',
   'Loading document preview...': 'Đang tải tài liệu...',
   '… (preview truncated; download file for full content)': '… (chỉ hiện phần đầu; tải tệp về để xem đầy đủ)',
+  'This file is long, so only its beginning is shown here.': 'Tệp này dài nên ở đây chỉ hiện phần đầu.',
   'No readable text content found to preview.': 'Không có nội dung chữ để xem trước.',
 
   // ---- Compress
