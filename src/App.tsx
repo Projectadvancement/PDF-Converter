@@ -12,7 +12,7 @@ import type { SourceFormat, TargetFormat } from './utils/formatters';
 import { RichText } from './components/RichText';
 import { UpdateNotice } from './components/UpdateNotice';
 import { t } from './utils/i18n';
-import { isUpdateNoticeOff, setUpdateNoticeOff } from './utils/updateNotice';
+import { type NoticePlace, isUpdateNoticeOff, setUpdateNoticeOff } from './utils/updateNotice';
 
 // Browsers can block storage (strict privacy settings, embedded pages). The app must still open.
 function readSavedTheme(): string | null {
@@ -46,11 +46,12 @@ export default function App() {
     return window.matchMedia('(prefers-color-scheme: dark)').matches;
   });
 
-  const [updateNoticeClosed, setUpdateNoticeClosed] = useState(false);
+  const [updateNoticeClosedIn, setUpdateNoticeClosedIn] = useState<NoticePlace | null>(null);
   const { offlineReady, isOnline, swUpdate } = useOfflineStatus();
   const pwa = usePWAInstall();
-  // Not only read at the start: installing turns the open tab into the app window.
-  const showUpdateNotice = pwa.isStandalone && !updateNoticeClosed && !isUpdateNoticeOff();
+  // Installing can turn the open tab into the app window, which then shows its own notice.
+  const noticePlace: NoticePlace = pwa.isStandalone ? 'app' : 'website';
+  const showUpdateNotice = updateNoticeClosedIn !== noticePlace && !isUpdateNoticeOff(noticePlace);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -95,8 +96,8 @@ export default function App() {
     {showUpdateNotice && (
       <UpdateNotice
         onAgree={(neverShowAgain) => {
-          if (neverShowAgain) setUpdateNoticeOff(true);
-          setUpdateNoticeClosed(true);
+          if (neverShowAgain) setUpdateNoticeOff(noticePlace, true);
+          setUpdateNoticeClosedIn(noticePlace);
         }}
       />
     )}
