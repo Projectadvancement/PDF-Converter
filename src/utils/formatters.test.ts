@@ -19,6 +19,8 @@ import {
   limitRenderScale,
   normalizePreviewText,
   parseHexRgbColor,
+  formatPageRanges,
+  arrangePages,
   parsePageRanges,
   parseSpreadsheetCellValue,
   readTextFile,
@@ -35,7 +37,25 @@ test('formatFileSize formats bytes, KB, and MB cleanly', () => {
 
 test('parsePageRanges parses single pages and ranges accurately', () => {
   assert.deepEqual(parsePageRanges('1-3, 5', 6), { pages: [1, 2, 3, 5] });
-  assert.deepEqual(parsePageRanges('4, 2-3, 2', 5), { pages: [2, 3, 4] });
+  assert.deepEqual(parsePageRanges('4, 2-3, 2', 5), { pages: [4, 2, 3] });
+});
+
+test('formatPageRanges keeps the order, and parsePageRanges reads it back the same', () => {
+  for (const [pages, text] of [
+    [[1, 2, 3, 5], '1-3, 5'],
+    [[3, 1, 2, 10], '3, 1-2, 10'],
+    [[4, 3, 2, 1], '4, 3, 2, 1'],
+    [[], ''],
+  ] as [number[], string][]) {
+    assert.equal(formatPageRanges(pages), text);
+    if (text) assert.deepEqual(parsePageRanges(text, 10), { pages });
+  }
+});
+
+test('arrangePages leaves the pages that were not chosen where they are', () => {
+  assert.deepEqual(arrangePages([3, 1, 2], 5), [3, 1, 2, 4, 5]);
+  assert.deepEqual(arrangePages([5, 1], 5), [5, 2, 3, 4, 1]);
+  assert.deepEqual(arrangePages([], 3), [1, 2, 3]);
 });
 
 test('parsePageRanges rejects invalid or out-of-bounds input', () => {

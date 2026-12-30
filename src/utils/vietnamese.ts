@@ -104,7 +104,7 @@ export const VIETNAMESE = {
 
   // ---- Home page
   'Merge PDF': 'Gộp PDF',
-  'Combine and reorder multiple PDFs into one clean file.': 'Ghép nhiều tệp PDF thành một, theo thứ tự bạn muốn.',
+  'Combine PDFs, Word files and photos into one clean PDF.': 'Ghép PDF, tệp Word và ảnh thành một tệp PDF, theo thứ tự bạn muốn.',
   'Open Merge Tool': 'Mở công cụ Gộp',
   'Split PDF': 'Tách PDF',
   'Extract, delete, or rotate pages visually or by range.': 'Lấy ra, bỏ bớt hoặc xoay trang bằng cách bấm chọn hay nhập số trang.',
@@ -160,7 +160,6 @@ export const VIETNAMESE = {
   'Try with Sample PDF': 'Thử với PDF mẫu',
   'Please select a valid PDF (.pdf) file.': 'Vui lòng chọn một tệp PDF (.pdf).',
   'Please choose a valid PDF (.pdf) file.': 'Vui lòng chọn một tệp PDF (.pdf).',
-  'Please select valid PDF (.pdf) files.': 'Vui lòng chọn các tệp PDF (.pdf).',
   'Processing locally...': 'Đang xử lý trên máy...',
   'Could not complete operation': 'Chưa thực hiện được',
   'Clear / Try Another File': 'Thử tệp khác',
@@ -180,6 +179,27 @@ export const VIETNAMESE = {
   'Extracted Output Preview': 'Xem trước nội dung',
   'Rendered Image Preview': 'Xem trước hình ảnh',
   'Rendered page {page}': 'Hình trang {page}',
+
+  // ---- Passing a finished PDF on to another tool
+  'Continue with': 'Làm tiếp với',
+  'More protection': 'Bảo vệ thêm',
+  'This file opens there right away. To keep this version too, download it first.':
+    'Tệp này sẽ mở ngay trong công cụ bạn chọn. Nếu muốn giữ cả bản này, hãy tải về trước.',
+
+  'These {n} files open there right away. To keep these versions too, download them first.':
+    '{n} tệp này sẽ mở ngay trong công cụ bạn chọn. Nếu muốn giữ cả các bản này, hãy tải về trước.',
+
+  // ---- Opened with the installed app
+  '{n} PDFs are open': 'Đã mở {n} tệp PDF',
+  'What do you want to do?': 'Bạn muốn làm gì?',
+
+  // ---- Several files at once
+  'File {n} of {total}': 'Tệp {n} / {total}',
+  'This file could not be used.': 'Không xử lý được tệp này.',
+  'Selected {n} Files': 'Đã chọn {n} tệp',
+  'Add More Files': 'Thêm tệp',
+  'Download {name}': 'Tải {name}',
+  '{n} of {total} fit': '{n} / {total} tệp đạt',
 
   // ---- Result preview
   Landscape: 'Ngang',
@@ -213,7 +233,8 @@ export const VIETNAMESE = {
   'Reduce PDF file size locally on your device. See original vs. compressed size before downloading.':
     'Giảm dung lượng PDF ngay trên máy. Bạn xem được dung lượng trước và sau khi nén rồi mới tải về.',
   'Pick Compression Level': 'Chọn mức nén',
-  'Drop a PDF file to compress': 'Kéo thả tệp PDF cần nén vào đây',
+  'Drop one or more PDF files to compress': 'Kéo thả một hoặc nhiều tệp PDF cần nén vào đây',
+  'Not added, because these are not PDF files: {names}.': 'Chưa thêm các tệp sau, vì không phải PDF: {names}.',
   'Choose Gentle, Balanced, Strong, or Compact compression with instant size comparison':
     'Có bốn mức nén: Nhẹ, Cân bằng, Mạnh và Tối đa',
   'Try with Sample Image PDF': 'Thử với PDF ảnh mẫu',
@@ -228,34 +249,55 @@ export const VIETNAMESE = {
   Compact: 'Tối đa',
   'Smallest readable size (~125 DPI)': 'Nhỏ nhất mà vẫn đọc được (~125 DPI)',
 
+  'Under a size limit': 'Dưới mức dung lượng bạn cần',
+  'For email and upload limits. The app keeps the best quality that fits.':
+    'Dùng khi email hoặc trang web giới hạn dung lượng. Ứng dụng sẽ giữ chất lượng tốt nhất có thể.',
+  '{n} MB': '{n} MB',
+  'Other:': 'Khác:',
+  'Enter a size in MB, for example 5.': 'Hãy nhập dung lượng theo MB, ví dụ 5.',
+  'Your Limit': 'Mức bạn cần',
+  Fits: 'Đạt',
+  'Still too big': 'Chưa đạt',
+  'This PDF was already under {limit}, so nothing was changed.': 'Tệp PDF này vốn đã dưới {limit} nên được giữ nguyên.',
+  'This PDF cannot get under {limit}. This is as close as the app gets: {size}. Splitting it into parts can help.':
+    'Không thể nén tệp PDF này xuống dưới {limit}. Mức gần nhất ứng dụng làm được là {size}. Bạn có thể tách tệp thành nhiều phần.',
+  'To get under {limit}, pictures are less sharp than with Compact. Check below that you can still read everything.':
+    'Để xuống dưới {limit}, hình ảnh kém nét hơn mức Tối đa. Hãy xem lại bên dưới để chắc là vẫn đọc được.',
+  'Got under {limit} with this level: {level}.': 'Đã xuống dưới {limit} với mức nén: {level}.',
+  'Reading page {page} of {total}...': 'Đang đọc trang {page} / {total}...',
+
   // ---- Merge
-  'Not added, because only PDF files can be merged: {names}. Convert can turn many other files into PDF first.':
-    'Chưa thêm các tệp sau, vì chỉ gộp được tệp PDF: {names}. Bạn có thể dùng công cụ Chuyển đổi để đổi chúng sang PDF trước.',
-  'Add at least 2 PDF files to merge them together.': 'Hãy thêm ít nhất 2 tệp PDF để gộp.',
+  'Not added, because only PDF, Word (.docx) and picture files can be merged: {names}. Convert can turn many other files into PDF first.':
+    'Chưa thêm các tệp sau, vì chỉ gộp được PDF, Word (.docx) và ảnh: {names}. Công cụ Chuyển đổi có thể đổi nhiều loại tệp khác sang PDF trước.',
+  'Please choose PDF, Word (.docx) or picture files (PNG, JPG, WebP).': 'Hãy chọn tệp PDF, Word (.docx) hoặc ảnh (PNG, JPG, WebP).',
+  '"{name}" could not be turned into PDF.': 'Không chuyển được "{name}" sang PDF.',
+  'Turning it into PDF...': 'Đang chuyển sang PDF...',
+  'Turning your files into PDF...': 'Đang chuyển các tệp sang PDF...',
+  'First page of {name}': 'Trang đầu của {name}',
+  'Add at least 2 files to merge them together.': 'Hãy thêm ít nhất 2 tệp để gộp.',
   'Starting merge...': 'Bắt đầu gộp...',
   'Failed to merge PDF files.': 'Không gộp được các tệp PDF này.',
-  'Combine multiple PDFs into one document. Reorder files using the arrows or drag rows.':
-    'Ghép nhiều tệp PDF thành một. Dùng mũi tên hoặc kéo từng dòng để đổi thứ tự.',
+  'Combine PDFs, Word files and pictures into one PDF. Reorder files using the arrows or drag rows.':
+    'Ghép PDF, tệp Word và ảnh thành một tệp PDF. Dùng mũi tên hoặc kéo từng dòng để đổi thứ tự.',
   'Reorder & Merge': 'Sắp xếp và gộp',
-  'Drop PDF files here': 'Kéo thả các tệp PDF vào đây',
-  'Select 2 or more PDF files to combine into a single document': 'Chọn từ 2 tệp PDF trở lên để ghép thành một',
+  'Drop PDF, Word or picture files here': 'Kéo thả tệp PDF, Word hoặc ảnh vào đây',
+  'Select 2 or more files to combine into a single PDF': 'Chọn từ 2 tệp trở lên để ghép thành một PDF',
   'Try with 2 Sample PDFs': 'Thử với 2 PDF mẫu',
   'Files to Merge ({n})': 'Các tệp cần gộp ({n})',
   'Top-to-bottom order determines page order in the merged PDF.': 'Tệp ở trên sẽ nằm trước trong PDF sau khi gộp.',
-  'Add More PDFs': 'Thêm PDF',
   'Move {name} up': 'Đưa {name} lên trên',
   'Move {name} down': 'Đưa {name} xuống dưới',
-  'Add at least 1 more PDF file to enable merging.': 'Thêm ít nhất 1 tệp PDF nữa để gộp.',
-  'Ready to combine {n} PDF files.': 'Sẵn sàng gộp {n} tệp PDF.',
-  'Merge PDFs': 'Gộp PDF',
+  'Add at least 1 more file to enable merging.': 'Thêm ít nhất 1 tệp nữa để gộp.',
+  'Ready to combine {n} files.': 'Sẵn sàng gộp {n} tệp.',
+  'Merge into One PDF': 'Gộp thành một PDF',
 
   // ---- Split
   'Failed to read PDF pages.': 'Không đọc được các trang của tệp PDF này.',
   'Preparing pages...': 'Đang chuẩn bị các trang...',
   'Failed to split PDF.': 'Không tách được tệp PDF này.',
   'Split, Rotate & Delete PDF Pages': 'Tách, xoay và bỏ trang PDF',
-  'Click page thumbnails to keep or exclude them, rotate pages, or enter ranges like 1-3, 5.':
-    'Bấm vào hình trang để giữ hoặc bỏ trang đó, xoay trang, hoặc nhập số trang như 1-3, 5.',
+  'Click pages to keep or exclude them, drag them into a new order, rotate them, or enter ranges like 1-3, 5.':
+    'Bấm vào hình trang để giữ hoặc bỏ trang đó, kéo để đổi thứ tự, xoay trang, hoặc nhập số trang như 1-3, 5.',
   'Select & Rotate Pages': 'Chọn và xoay trang',
   'Drop a PDF to split or organize pages': 'Kéo thả tệp PDF cần tách vào đây',
   'Visual page thumbnails let you extract ranges, delete unwanted pages, or rotate pages':
@@ -275,7 +317,14 @@ export const VIETNAMESE = {
   Rotate: 'Xoay',
   'Save as 1 PDF': 'Lưu thành 1 PDF',
   'Separate PDFs (ZIP)': 'Mỗi trang một PDF (ZIP)',
-  'Split {n} Pages (ZIP)': 'Tách {n} trang (ZIP)',
+  'Every {n} pages (ZIP)': 'Cứ {n} trang một PDF (ZIP)',
+  'Pages in each PDF:': 'Số trang trong mỗi PDF:',
+  'Split into {n} PDFs (ZIP)': 'Tách thành {n} PDF (ZIP)',
+  'Drag a page, or use its arrows, to change the order. The new file follows this order.':
+    'Kéo một trang, hoặc dùng mũi tên của trang đó, để đổi thứ tự. Tệp mới sẽ theo đúng thứ tự này.',
+  'Original order': 'Thứ tự ban đầu',
+  'Move page {page} earlier': 'Đưa trang {page} lên trước',
+  'Move page {page} later': 'Đưa trang {page} ra sau',
   'Extract {n} Selected Page': 'Lấy {n} trang đã chọn',
   'Extract {n} Selected Pages': 'Lấy {n} trang đã chọn',
   'The document has no pages.': 'Tài liệu này không có trang nào.',
@@ -299,8 +348,11 @@ export const VIETNAMESE = {
   'WebP Image (.webp)': 'Ảnh WebP (.webp)',
   'Unsupported file type for "{name}". Supported formats: PDF, DOCX, PowerPoint (.pptx), Excel (.xlsx, .xls), CSV, Markdown (.md), TXT, PNG, JPG, and WebP.':
     'Ứng dụng chưa hỗ trợ loại tệp của "{name}". Các định dạng dùng được: PDF, DOCX, PowerPoint (.pptx), Excel (.xlsx, .xls), CSV, Markdown (.md), TXT, PNG, JPG và WebP.',
-  'Only the images were added. Convert other files separately.': 'Chỉ thêm các tệp ảnh. Hãy chuyển đổi riêng những tệp còn lại.',
-  'Only "{name}" was added. Documents are converted one at a time.': 'Chỉ thêm "{name}". Mỗi lần chỉ chuyển đổi được một tài liệu.',
+  'Not added, because they cannot become the same format as the others: {names}. Convert them separately.':
+    'Chưa thêm các tệp sau, vì không chuyển được sang cùng định dạng với các tệp kia: {names}. Hãy chuyển đổi riêng.',
+  'Each file is converted on its own. You can download them one by one or all together.':
+    'Mỗi tệp được chuyển đổi riêng. Bạn có thể tải từng tệp hoặc tải tất cả cùng lúc.',
+  'All pictures go into one PDF, in this order.': 'Tất cả ảnh sẽ nằm trong một tệp PDF, theo thứ tự này.',
   'Starting conversion...': 'Bắt đầu chuyển đổi...',
   'Conversion failed.': 'Không chuyển đổi được tệp này.',
   'Convert PDFs, Word (.docx), PowerPoint (.pptx), Excel (.xlsx, .xls, .csv), Markdown, plain text, and images completely offline.':
@@ -323,7 +375,7 @@ export const VIETNAMESE = {
   'Save .{ext} files directly right away': 'Tải thẳng các tệp .{ext}',
   'ZIP Archive (.zip)': 'Tệp nén ZIP (.zip)',
   'Bundle all pages in one .zip file': 'Gom tất cả vào một tệp .zip',
-  'Drop your {type} or any supported file': 'Kéo thả tệp {type} hoặc tệp khác vào đây',
+  'Drop your {type} or any supported files': 'Kéo thả tệp {type} hoặc các tệp khác vào đây',
   'Accepts PDF, DOCX, PowerPoint (.pptx), Excel (.xlsx, .xls, .csv), Markdown (.md), TXT, PNG, JPG, and WebP — auto-detects on drop':
     'Nhận PDF, DOCX, PowerPoint (.pptx), Excel (.xlsx, .xls, .csv), Markdown (.md), TXT, PNG, JPG và WebP — tự nhận ra loại tệp',
   'No file handy? Test offline with a locally generated sample:': 'Chưa có tệp? Hãy thử với một tệp mẫu:',
@@ -332,7 +384,6 @@ export const VIETNAMESE = {
   'Sample PNG Image': 'Ảnh PNG mẫu',
   'Sample Scanned PDF': 'PDF quét mẫu',
   'Selected File': 'Tệp đã chọn',
-  'Selected {n} Images': 'Đã chọn {n} ảnh',
   'Detected source format: {format}': 'Loại tệp: {format}',
   'Convert To': 'Chuyển sang',
   'PDF Page Size': 'Khổ trang PDF',
@@ -418,6 +469,15 @@ export const VIETNAMESE = {
   'Replace Signature PNG': 'Đổi ảnh chữ ký',
   'Choose Transparent PNG': 'Chọn ảnh PNG nền trong suốt',
   'Kept in RAM only — never saved to disk': 'Chỉ dùng tạm, không lưu lại',
+  'Will be saved on this device': 'Sẽ được lưu trên thiết bị này',
+  'Remember my signature on this device': 'Nhớ chữ ký của tôi trên thiết bị này',
+  'It is never sent anywhere. Leave this off on a shared computer: anyone who opens the app here could use it.':
+    'Chữ ký không bị gửi đi đâu cả. Đừng bật trên máy dùng chung, vì ai mở ứng dụng ở đây cũng có thể dùng chữ ký này.',
+  'Your signature, saved on this device': 'Chữ ký của bạn, đã lưu trên thiết bị này',
+  Forget: 'Xóa chữ ký',
+  'Files never saved · Signature remembered on this device': 'Không lưu tệp · Chữ ký đã lưu trên thiết bị này',
+  'This signature could not be remembered. The picture is too big, or your browser does not allow it.':
+    'Không lưu được chữ ký này. Hình quá lớn, hoặc trình duyệt không cho phép.',
   'Place PNG on Page {page}': 'Đặt ảnh lên trang {page}',
   "Add Today's Date ({date})": 'Thêm ngày hôm nay ({date})',
   'Custom Text Stamp': 'Dòng chữ tự nhập',
@@ -657,7 +717,6 @@ export const VIETNAMESE = {
   'Place at least one signature, date, or text stamp before saving.': 'Hãy đặt ít nhất một chữ ký, ngày tháng hoặc dòng chữ trước khi lưu.',
   'Draw, search, or detect at least one redaction box before applying.': 'Hãy vẽ hoặc tìm để có ít nhất một ô che trước.',
   'No valid pages selected for redaction.': 'Chưa có trang hợp lệ nào để che.',
-  'Select at least 2 PDF files to merge.': 'Hãy chọn ít nhất 2 tệp PDF để gộp.',
   'Select at least one page to keep or extract.': 'Hãy chọn ít nhất một trang để giữ lại.',
   'No valid pages selected.': 'Chưa có trang hợp lệ nào được chọn.',
   'Choose at least one file to convert.': 'Hãy chọn ít nhất một tệp để chuyển đổi.',

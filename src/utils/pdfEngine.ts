@@ -38,6 +38,7 @@ import {
   type DocumentTierProfile,
   emuToPdfPoints,
   formatConvertedImageFileName,
+  formatFileSize,
   formatPageImageFileName,
   getDocumentTierProfile,
   getImageToPdfPlan,
@@ -68,8 +69,12 @@ import {
 import {
   type CompressionLevel,
   type CompressionPreset,
+  LIMIT_STEPS,
   chooseBestCompressedCandidate,
+  findGentlestFit,
+  fitsLimit,
   getCompressionPreset,
+  safeLimitBytes,
 } from './compressionPresets';
 import { type ShownSizes, measurePictures, shrinkPdf } from './pdfShrink';
 import { copyAttachments, copyBookmarks, copyPagesInto, hasAttachments } from './copyPages';
@@ -91,8 +96,9 @@ import {
   sheetToDisplayedRows,
   splitColumns,
 } from './spreadsheetCells';
+import type { BatchEntry } from './batch';
 import { outOfMemoryText } from './errorText';
-import { t } from './i18n';
+import { isVietnamese, t } from './i18n';
 import { zipFiles } from './zipFiles';
 
 export class ScannedPdfError extends Error {
@@ -130,6 +136,8 @@ export interface ConversionOutput {
   previewText?: string;
   previewImageUrls?: string[];
   individualFiles?: IndividualFileOutput[];
+  /** When several files went in: each of them with its result, or with the reason why there is none. */
+  batch?: BatchEntry[];
 }
 
 export interface CompressionOutput extends ConversionOutput {
@@ -137,6 +145,8 @@ export interface CompressionOutput extends ConversionOutput {
   compressedSize: number;
   savedBytes: number;
   savedPercent: number;
+  /** The size limit that was asked for. */
+  limitMb?: number;
 }
 
 export type { CompressionLevel };
@@ -146,6 +156,8 @@ export interface SplitOptions {
   selectedPages: number[];
   rotations: Record<number, number>;
   mode: 'extract-single' | 'split-zip';
+  /** For split-zip: how many pages go into each PDF. */
+  pagesPerFile?: number;
 }
 
 export interface ConvertOptions {
@@ -219,6 +231,45 @@ export async function getPdfPageCount(file: File): Promise<number> {
   return count;
 }
 
+async function drawThumbnail(pdfDoc: pdfjsLib.PDFDocumentProxy, pageNumber: number): Promise<PageThumbnail> {
+  const page = await pdfDoc.getPage(pageNumber);
+  const baseViewport = page.getViewport({ scale: 1 });
+  const targetWidth = 220;
+  const scale = Math.min(0.65, targetWidth / Math.max(1, baseViewport.width));
+  const viewport = page.getViewport({ scale });
+
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(viewport.width));
+  canvas.height = Math.max(1, Math.round(viewport.height));
+  const ctx = canvas.getContext('2d', { alpha: false });
+  if (!ctx) throw new Error(t('Could not initialize 2D canvas context.'));
+
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  await page.render({ canvas, canvasContext: ctx, viewport }).promise;
+  const dataUrl = canvas.toDataURL('image/jpeg', 0.72);
+
+  releaseCanvas(canvas);
+  page.cleanup();
+  return {
+    pageNumber,
+    dataUrl,
+    width: Math.round(baseViewport.width),
+    height: Math.round(baseViewport.height),
+  };
+}
+
+/** The page count and a small picture of the first page. */
+export async function readPdfCover(file: File): Promise<{ pageCount: number; picture: string }> {
+  const pdfDoc = await loadPdfJsDocument(file);
+  try {
+    return { pageCount: pdfDoc.numPages, picture: (await drawThumbnail(pdfDoc, 1)).dataUrl };
+  } finally {
+    await closePdfJsDocument(pdfDoc);
+  }
+}
+
 export async function renderPdfThumbnails(
   file: File,
   onProgress?: (pct: number, thumb: PageThumbnail, total: number) => void
@@ -229,33 +280,8 @@ export async function renderPdfThumbnails(
 
   try {
     for (let i = 1; i <= total; i++) {
-      const page = await pdfDoc.getPage(i);
-      const baseViewport = page.getViewport({ scale: 1 });
-      const targetWidth = 220;
-      const scale = Math.min(0.65, targetWidth / Math.max(1, baseViewport.width));
-      const viewport = page.getViewport({ scale });
-
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.max(1, Math.round(viewport.width));
-      canvas.height = Math.max(1, Math.round(viewport.height));
-      const ctx = canvas.getContext('2d', { alpha: false });
-      if (!ctx) throw new Error(t('Could not initialize 2D canvas context.'));
-
-      ctx.fillStyle = '#FFFFFF';
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-      await page.render({ canvas, canvasContext: ctx, viewport }).promise;
-      const dataUrl = canvas.toDataURL('image/jpeg', 0.72);
-      const thumb: PageThumbnail = {
-        pageNumber: i,
-        dataUrl,
-        width: Math.round(baseViewport.width),
-        height: Math.round(baseViewport.height),
-      };
+      const thumb = await drawThumbnail(pdfDoc, i);
       thumbs.push(thumb);
-
-      releaseCanvas(canvas);
-      page.cleanup();
       onProgress?.(Math.round((i / total) * 100), thumb, total);
       await yieldToMain();
     }
@@ -271,7 +297,7 @@ export async function mergePdfFiles(
   onProgress?: (pct: number, msg: string) => void
 ): Promise<ConversionOutput> {
   if (files.length < 2) {
-    throw new Error(t('Select at least 2 PDF files to merge.'));
+    throw new Error(t('Add at least 2 files to merge them together.'));
   }
   const merged = await PDFDocument.create();
   let totalPages = 0;
@@ -334,25 +360,35 @@ export async function splitOrModifyPdf(
       .filter(Boolean)
       .join(' ') || undefined;
 
-  if (options.mode === 'split-zip' && validPages.length > 1) {
-    const zipped: { fileName: string; blob: Blob }[] = [];
-    for (let i = 0; i < validPages.length; i++) {
-      const pageNum = validPages[i];
+  const pagesPerFile = options.pagesPerFile ?? 1;
+  if (options.mode === 'split-zip' && validPages.length > pagesPerFile) {
+    const zipped: ConversionOutput[] = [];
+    for (let i = 0; i < validPages.length; i += pagesPerFile) {
+      const part = validPages.slice(i, i + pagesPerFile);
       onProgress?.(
         Math.round(20 + (i / validPages.length) * 70),
-        t('Extracting page {page}...', { page: pageNum })
+        t('Extracting page {page}...', { page: part[0] })
       );
-      const singleDoc = await PDFDocument.create();
-      const [copied] = await copyPagesInto(singleDoc, srcDoc, [pageNum - 1]);
-      const extraRot = options.rotations[pageNum] ?? 0;
-      if (extraRot !== 0) {
-        const current = copied.getRotation().angle;
-        copied.setRotation(degrees((current + extraRot) % 360));
-      }
-      singleDoc.addPage(copied);
+      const partDoc = await PDFDocument.create();
+      const indices = part.map((page) => page - 1);
+      const copiedPages = await copyPagesInto(partDoc, srcDoc, indices);
+      if (pagesPerFile > 1) copyBookmarks(partDoc, srcDoc, copiedPages, indices);
+      copiedPages.forEach((copied, at) => {
+        const extraRot = options.rotations[part[at]] ?? 0;
+        if (extraRot !== 0) {
+          const current = copied.getRotation().angle;
+          copied.setRotation(degrees((current + extraRot) % 360));
+        }
+        partDoc.addPage(copied);
+      });
       zipped.push({
-        fileName: `${baseName}-page-${String(pageNum).padStart(3, '0')}.pdf`,
-        blob: await savePdf(singleDoc),
+        fileName:
+          pagesPerFile > 1
+            ? `${baseName}-part-${String(zipped.length + 1).padStart(3, '0')}.pdf`
+            : `${baseName}-page-${String(part[0]).padStart(3, '0')}.pdf`,
+        blob: await savePdf(partDoc),
+        mimeType: 'application/pdf',
+        pageCount: part.length,
       });
       await yieldToMain();
     }
@@ -366,6 +402,7 @@ export async function splitOrModifyPdf(
       mimeType: 'application/zip',
       isZip: true,
       zippedFiles: zipped,
+      batch: pagesPerFile > 1 ? zipped.map((output) => ({ sourceName: file.name, output })) : undefined,
       pageCount: validPages.length,
       note,
     };
@@ -404,27 +441,83 @@ export async function splitOrModifyPdf(
   };
 }
 
+interface PdfContents {
+  total: number;
+  hasText: boolean;
+  hasDrawing: boolean;
+  sizes: ShownSizes;
+}
+
+/** Compresses at one level, or with a `limitMb` at the best quality that gets the file under it. */
 export async function compressPdfFile(
   file: File,
   level: CompressionLevel,
-  onProgress?: (pct: number, msg: string) => void
+  onProgress?: (pct: number, msg: string) => void,
+  limitMb?: number
 ): Promise<CompressionOutput> {
-  const originalSize = file.size;
-  const baseName = stripExtension(file.name);
-  const preset = getCompressionPreset(level);
+  if (limitMb === undefined) {
+    const contents = await inspectPdf(file, onProgress);
+    return compressInspectedPdf(file, contents, getCompressionPreset(level), onProgress);
+  }
 
-  let pdfJsDoc = await loadPdfJsDocument(file);
+  const limit = t('{n} MB', { n: String(limitMb).replace('.', isVietnamese ? ',' : '.') });
+  const limitBytes = safeLimitBytes(limitMb);
+  if (file.size <= limitBytes) {
+    return {
+      blob: file.slice(0, file.size, 'application/pdf'),
+      fileName: `${stripExtension(file.name)}-compressed.pdf`,
+      mimeType: 'application/pdf',
+      pageCount: await getPdfPageCount(file),
+      originalSize: file.size,
+      compressedSize: file.size,
+      savedBytes: 0,
+      savedPercent: 0,
+      limitMb,
+      note: t('This PDF was already under {limit}, so nothing was changed.', { limit }),
+    };
+  }
+
+  const contents = await inspectPdf(file, onProgress);
+  let shown = 40;
+  const attempt = (step: number, attempts: number, asPictures: boolean) =>
+    compressInspectedPdf(
+      file,
+      contents,
+      LIMIT_STEPS[step],
+      // Each try takes a third of what is left of the bar. The rare fourth and fifth never move it back.
+      (pct, msg) => onProgress?.((shown = Math.max(shown, Math.round(40 + ((attempts + (pct - 40) / 60) / 3) * 59))), msg),
+      asPictures
+    );
+  const keepsText = contents.hasText || contents.hasDrawing;
+  let { step, output } = await findGentlestFit(limitBytes, (at, attempts) => attempt(at, attempts, !keepsText));
+  // Only when nothing else fits does the text go, and only if that does get the file under the limit.
+  for (const last of [LIMIT_STEPS.length - 2, LIMIT_STEPS.length - 1]) {
+    if (!keepsText || output.compressedSize <= limitBytes) break;
+    const pictures = await attempt(last, 2, true);
+    if (pictures.compressedSize <= limitBytes) [step, output] = [last, pictures];
+  }
+
+  const note = !fitsLimit(output.compressedSize, limitMb)
+    ? t('This PDF cannot get under {limit}. This is as close as the app gets: {size}. Splitting it into parts can help.', {
+        limit,
+        size: formatFileSize(output.compressedSize),
+      })
+    : step === LIMIT_STEPS.length - 1
+      ? t('To get under {limit}, pictures are less sharp than with Compact. Check below that you can still read everything.', { limit })
+      : t('Got under {limit} with this level: {level}.', { limit, level: LIMIT_STEPS[step].title.replace(/ \(.*/, '') });
+  return { ...output, limitMb, note: [note, output.note].filter(Boolean).join(' ') };
+}
+
+async function inspectPdf(file: File, onProgress?: (pct: number, msg: string) => void): Promise<PdfContents> {
+  const pdfJsDoc = await loadPdfJsDocument(file);
   const total = pdfJsDoc.numPages;
-  const pageMessage = (i: number) =>
-    t('Compressing page {page} of {total} (~{dpi} DPI)...', { page: i, total, dpi: preset.dpi });
   let hasText = false;
   let hasDrawing = false;
-  let rasterBlob: Blob | null = null;
   const sizes: ShownSizes = new Map();
 
   try {
     for (let i = 1; i <= total; i++) {
-      onProgress?.(Math.round(5 + ((i - 1) / total) * 35), pageMessage(i));
+      onProgress?.(Math.round(5 + ((i - 1) / total) * 35), t('Reading page {page} of {total}...', { page: i, total }));
       const page = await pdfJsDoc.getPage(i);
       hasText ||= (await page.getAnnotations()).length > 0 || (await page.getTextContent()).items.some(
         (item) => 'str' in item && item.str.trim() !== ''
@@ -434,9 +527,25 @@ export async function compressPdfFile(
       await yieldToMain();
     }
   } finally {
-    // Closed in between, so that a big file is not in memory twice.
+    // Closed before the compressing, so that a big file is not in memory twice.
     await closePdfJsDocument(pdfJsDoc);
   }
+  return { total, hasText, hasDrawing, sizes };
+}
+
+async function compressInspectedPdf(
+  file: File,
+  { total, hasText, hasDrawing, sizes }: PdfContents,
+  preset: CompressionPreset,
+  onProgress?: (pct: number, msg: string) => void,
+  /** Set when aiming for a size limit, which decides by itself when pages may become pictures. */
+  asPictures?: boolean
+): Promise<CompressionOutput> {
+  const originalSize = file.size;
+  const baseName = stripExtension(file.name);
+  const pageMessage = (i: number) =>
+    t('Compressing page {page} of {total} (~{dpi} DPI)...', { page: i, total, dpi: preset.dpi });
+  let rasterBlob: Blob | null = null;
 
   // A locked file cannot be changed; the picture version or the original is used instead.
   const shrunk = await shrinkPdf(file, sizes, preset, (done, count) =>
@@ -446,10 +555,11 @@ export async function compressPdfFile(
   // Turning pages into pictures loses the text, links and forms, and drawings get blurry, so only the strongest
   // level tries that with them.
   const losesDetail = hasText || hasDrawing;
-  if (!losesDetail || level === 'compact' || !shrunk) {
+  const allowsPictures = asPictures ?? (!losesDetail || preset.id === 'compact');
+  if (allowsPictures || !shrunk) {
     const sizeToBeat = Math.min(originalSize, shrunk?.blob.size ?? Infinity);
     let pictures: PDFDocument | null;
-    pdfJsDoc = await loadPdfJsDocument(file);
+    const pdfJsDoc = await loadPdfJsDocument(file);
     try {
       pictures = await buildPicturePdf(pdfJsDoc, preset, sizeToBeat, (i) => onProgress?.(Math.round(65 + ((i - 1) / total) * 30), pageMessage(i)));
     } finally {
@@ -469,7 +579,7 @@ export async function compressPdfFile(
     originalSize,
     rasterSize: rasterBlob?.size ?? Infinity,
     repackedSize: shrunk?.blob.size ?? Infinity,
-    losesDetail,
+    losesDetail: losesDetail && !asPictures,
   });
   const note =
     decision.kind === 'raster'
@@ -487,7 +597,7 @@ export async function compressPdfFile(
         : t('Preserved your original PDF size — this file is already tightly packed and cannot be made smaller without inflating size.');
   // Many full fonts or detailed drawings: only pages as pictures can be much smaller.
   const hint =
-    losesDetail && level !== 'compact' && shrunk && decision.savedPercent < 10
+    losesDetail && !allowsPictures && asPictures === undefined && shrunk && decision.savedPercent < 10
       ? t('If you need a smaller file, try Compact.')
       : undefined;
   const signatureNote =

@@ -4,8 +4,13 @@ import {
   COMPRESSION_PRESETS,
   DEFAULT_COMPRESSION_LEVEL,
   PDF_BASE_DPI,
+  LIMIT_STEPS,
   chooseBestCompressedCandidate,
+  findGentlestFit,
+  fitsLimit,
   getCompressionPreset,
+  parseSizeLimit,
+  safeLimitBytes,
 } from './compressionPresets';
 
 test('COMPRESSION_PRESETS exposes the 4 required presets with Balanced as default', () => {
@@ -131,4 +136,27 @@ test('chooseBestCompressedCandidate never returns a larger file even if repacked
     savedPercent: 0,
     usedLosslessFallback: true,
   });
+});
+
+test('a size limit is read with a point or a comma, and nonsense is refused', () => {
+  assert.deepEqual(['5', ' 2,5 ', '0.5', '.5'].map(parseSizeLimit), [5, 2.5, 0.5, 0.5]);
+  for (const text of ['', '0', '-3', '5 MB', '1.2.3', 'abc', '1e3']) assert.equal(parseSizeLimit(text), undefined, text);
+});
+
+test('what the app aims for always counts as fitting', () => {
+  assert.ok(fitsLimit(safeLimitBytes(5), 5));
+  assert.ok(!fitsLimit(5.01 * 1024 * 1024, 5));
+});
+
+test('a size limit takes the gentlest step that fits, in at most three tries', async () => {
+  const sizes = [90, 70, 50, 30, 10];
+  const find = async (limit: number) => {
+    let tries = 0;
+    const { step } = await findGentlestFit(limit, async (at) => (tries++, { compressedSize: sizes[at] }));
+    assert.ok(tries <= 3);
+    return step;
+  };
+  assert.equal(sizes.length, LIMIT_STEPS.length);
+  assert.deepEqual(await Promise.all([95, 90, 75, 50, 49, 10].map(find)), [0, 0, 1, 2, 3, 4]);
+  assert.equal(await find(5), 4); // Nothing fits: the smallest there is.
 });

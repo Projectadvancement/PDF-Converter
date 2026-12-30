@@ -111,6 +111,15 @@ const FORMAT_BY_MIME_TYPE = new Map<string, SourceFormat>([
   ['image/webp', 'webp'],
 ]);
 
+export const isImageFormat = (format: SourceFormat) => format === 'png' || format === 'jpg' || format === 'webp';
+
+/** What several files can all be turned into. Pictures among themselves can always become the same things. */
+export function getSharedTargets(formats: SourceFormat[]): TargetFormat[] {
+  const targets = getAvailableTargets(formats[0]);
+  if (formats.every(isImageFormat)) return targets;
+  return targets.filter((target) => formats.every((format) => getAvailableTargets(format).includes(target)));
+}
+
 export function detectSourceFormat(fileName: string, mimeType = ''): SourceFormat | null {
   // The name goes first: Windows with Excel installed reports .csv files as old Excel files.
   const extension = fileName.toLowerCase().trim().split('.').pop() ?? '';
@@ -201,7 +210,25 @@ export function parsePageRanges(
     };
   }
 
-  return { pages: Array.from(selected).sort((a, b) => a - b) };
+  return { pages: Array.from(selected) };
+}
+
+/** Writes pages the way they are typed, in their order: [3, 1, 2, 5] becomes "3, 1-2, 5". */
+export function formatPageRanges(pages: number[]): string {
+  const ranges: [number, number][] = [];
+  for (const page of pages) {
+    const last = ranges.at(-1);
+    if (last && page === last[1] + 1) last[1] = page;
+    else ranges.push([page, page]);
+  }
+  return ranges.map(([start, end]) => (start === end ? `${start}` : `${start}-${end}`)).join(', ');
+}
+
+/** All pages in order, except that the chosen ones swap places until they stand in the order they were chosen in. */
+export function arrangePages(chosen: number[], totalPages: number): number[] {
+  const isChosen = new Set(chosen);
+  let next = 0;
+  return Array.from({ length: totalPages }, (_, i) => (isChosen.has(i + 1) ? chosen[next++] : i + 1));
 }
 
 export interface TextItemCoord {
@@ -1465,15 +1492,15 @@ export function formatConvertedImageFileName(
   ext: 'png' | 'jpg',
   usedNames?: Set<string>
 ): string {
-  const base = stripExtension(originalName) || 'image';
-  let candidate = `${base}.${ext}`;
-  if (!usedNames) {
-    return candidate;
-  }
-  let suffix = 2;
-  while (usedNames.has(candidate.toLowerCase())) {
-    candidate = `${base}-${suffix}.${ext}`;
-    suffix += 1;
+  return uniqueFileName(`${stripExtension(originalName) || 'image'}.${ext}`, usedNames ?? new Set());
+}
+
+/** The name itself, or with -2, -3... when it was already used. */
+export function uniqueFileName(fileName: string, usedNames: Set<string>): string {
+  const base = stripExtension(fileName);
+  let candidate = fileName;
+  for (let n = 2; usedNames.has(candidate.toLowerCase()); n++) {
+    candidate = `${base}-${n}${fileName.slice(base.length)}`;
   }
   usedNames.add(candidate.toLowerCase());
   return candidate;
