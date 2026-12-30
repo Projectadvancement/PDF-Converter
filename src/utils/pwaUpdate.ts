@@ -10,7 +10,9 @@ export const UPDATE_CHECK_FAILED_MESSAGE =
 export const UP_TO_DATE_MESSAGE = 'You are on the latest version.';
 
 export const PINNED_CACHE_NAME = 'pinned-app-cache';
-export const WEBSITE_CACHE_NAME = 'website-live-cache';
+// Renamed in upload 18: the old 'website-live-cache' can hold a version without an Update button in
+// browser tabs, and saved copies are now kept until someone presses Update.
+export const WEBSITE_CACHE_NAME = 'website-saved-cache';
 export const UPDATE_CHECK_HEADER = 'x-sw-update-check';
 
 export type UpdateCheckOutcome = 'offline' | 'check-failed' | 'up-to-date' | 'update-ready';

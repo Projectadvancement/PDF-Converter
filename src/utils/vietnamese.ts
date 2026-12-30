@@ -50,9 +50,17 @@ export const VIETNAMESE = {
     'Đang tải phiên bản mới. Nếu mạng chậm, việc này có thể mất vài phút. Tải xong, ứng dụng sẽ tự mở lại.',
   '**Files open in this window will be closed.** Download anything you still need before you press Agree.':
     '**Các tệp đang mở trong cửa sổ này sẽ bị đóng.** Hãy tải về các tệp bạn cần giữ lại trước khi bấm **Đồng ý**.',
-  'Do you want to update to the new version now? Choosing **Agree** will apply the update and reload the app. Choosing **Ignore** keeps you on your current installed version.':
+  'Do you want to update to the new version now? Choosing **Agree** will apply the update and reload the app. Choosing **Ignore** keeps you on your current version.':
     'Bạn có muốn cập nhật ngay không? Chọn **Đồng ý** để cập nhật và mở lại ứng dụng. Chọn **Bỏ qua** để tiếp tục dùng phiên bản hiện tại.',
   Ignore: 'Bỏ qua',
+  'You Decide When to Update': 'Bạn quyết định khi nào cập nhật',
+  'PDF Converter runs fully on your device': 'PDF Converter chạy hoàn toàn trên máy của bạn',
+  'This app never checks for updates by itself, whether you are online or offline. To look for a new version, press the **Update** button at the top of the app.':
+    'Ứng dụng không bao giờ tự kiểm tra bản cập nhật, dù bạn có mạng hay không. Để tìm phiên bản mới, hãy bấm nút **Cập nhật** ở phía trên ứng dụng.',
+  '**You need to check for updates manually.** Until you do, you stay on the version you have now.':
+    '**Bạn cần tự kiểm tra bản cập nhật.** Nếu chưa cập nhật, bạn vẫn dùng phiên bản hiện tại.',
+  "I understand. I'll check for updates myself.": 'Tôi đã hiểu và sẽ tự kiểm tra bản cập nhật.',
+  'Tick this box and this message will not appear again.': 'Đánh dấu ô này để không hiện lại thông báo.',
   'Updating...': 'Đang cập nhật...',
   Agree: 'Đồng ý',
   'Install PDF Converter on Your Laptop': 'Cài PDF Converter vào máy của bạn',

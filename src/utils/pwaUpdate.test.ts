@@ -14,7 +14,7 @@ import {
 
 test('cache names distinguish pinned installed cache from website live cache', () => {
   assert.equal(PINNED_CACHE_NAME, 'pinned-app-cache');
-  assert.equal(WEBSITE_CACHE_NAME, 'website-live-cache');
+  assert.equal(WEBSITE_CACHE_NAME, 'website-saved-cache');
 });
 
 test('detectStandaloneMode returns true for standalone, iOS standalone, or ?app=1 URL', () => {
