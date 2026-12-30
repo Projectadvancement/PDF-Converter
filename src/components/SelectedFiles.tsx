@@ -1,7 +1,8 @@
-import React, { useId } from 'react';
-import { FileText, Plus, Trash2 } from 'lucide-react';
+import React, { useId, useState } from 'react';
+import { Eye, FileText, Plus, Trash2 } from 'lucide-react';
 import { formatFileSize } from '../utils/formatters';
 import { t } from '../utils/i18n';
+import { FilePreview } from './FilePreview';
 
 interface SelectedFilesProps {
   files: File[];
@@ -26,6 +27,7 @@ export const SelectedFiles: React.FC<SelectedFilesProps> = ({
   onReset,
 }) => {
   const addMoreId = useId();
+  const [previewed, setPreviewed] = useState<File | null>(null);
   return (
     <>
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4 dark:border-slate-800">
@@ -82,20 +84,32 @@ export const SelectedFiles: React.FC<SelectedFilesProps> = ({
                   </div>
                 </div>
               </div>
-              {files.length > 1 && (
+              <div className="flex shrink-0 items-center gap-1">
                 <button
                   type="button"
-                  onClick={() => onRemove(idx)}
-                  aria-label={t('Remove {name}', { name: file.name })}
-                  className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/40 dark:hover:text-rose-400"
+                  onClick={() => setPreviewed(file)}
+                  aria-label={t('Preview {name}', { name: file.name })}
+                  title={t('Show Preview')}
+                  className="rounded-lg p-1.5 text-slate-400 hover:bg-indigo-50 hover:text-indigo-600 dark:hover:bg-indigo-950/60 dark:hover:text-indigo-400"
                 >
-                  <Trash2 className="h-4 w-4" />
+                  <Eye className="h-4 w-4" aria-hidden="true" />
                 </button>
-              )}
+                {files.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => onRemove(idx)}
+                    aria-label={t('Remove {name}', { name: file.name })}
+                    className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/40 dark:hover:text-rose-400"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </button>
+                )}
+              </div>
             </li>
           );
         })}
       </ul>
+      {previewed && <FilePreview file={previewed} onClose={() => setPreviewed(null)} />}
       {skippedNote && (
         <p role="status" className="mt-2 break-words text-xs text-amber-700 dark:text-amber-300">
           {skippedNote}

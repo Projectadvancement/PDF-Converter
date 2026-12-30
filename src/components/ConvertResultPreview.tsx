@@ -8,12 +8,15 @@ import { openPdf } from '../utils/openPdf';
 import type { ConversionOutput } from '../utils/pdfEngine';
 import { PROTECT_PREVIEW_MAX_BYTES } from '../utils/protectPdf';
 import { errorText } from '../utils/errorText';
+import { describePdfError } from '../utils/loadPdf';
 import { t } from '../utils/i18n';
 
 interface ConvertResultPreviewProps {
   result: ConversionOutput;
   /** Someone asked for this file by hand, so it opens right away. */
   openNow?: boolean;
+  /** Fills the window of FilePreview, which has its own title and close button. */
+  inWindow?: boolean;
 }
 
 type PreviewKind = 'pdf' | 'image' | 'excel' | 'docx' | 'text' | 'none';
@@ -77,13 +80,14 @@ function getOrientationLabel(w: number, h: number): string {
   return t('Square');
 }
 
-export const ConvertResultPreview: React.FC<ConvertResultPreviewProps> = ({ result, openNow }) => {
+export const ConvertResultPreview: React.FC<ConvertResultPreviewProps> = ({ result, openNow, inWindow }) => {
   const kind = detectPreviewKind(result);
   // Split's ZIP holds one PDF per page: the viewer opens only the one on show.
   const pdfFiles = kind === 'pdf' ? result.zippedFiles : undefined;
   // Showing a big PDF needs its whole size in memory again, so that waits until someone asks for it.
   const startsOpen =
     openNow ||
+    inWindow ||
     (!(kind === 'pdf' && (pdfFiles?.[0] ?? result).blob.size > PROTECT_PREVIEW_MAX_BYTES) &&
     getDefaultPreviewOpen(
       result.mimeType,
@@ -151,7 +155,7 @@ export const ConvertResultPreview: React.FC<ConvertResultPreviewProps> = ({ resu
         setPdfDocReadyTick((t) => t + 1);
       } catch (err) {
         if (!cancelled) {
-          setPdfError(errorText(err, t('Unable to preview PDF.')));
+          setPdfError(describePdfError(err, pdfFile?.fileName ?? result.fileName));
           setPdfLoading(false);
         }
       }
@@ -189,6 +193,7 @@ export const ConvertResultPreview: React.FC<ConvertResultPreviewProps> = ({ resu
 
     let cancelled = false;
     let activeRenderTask: pdfjsLib.RenderTask | null = null;
+    canvas.parentElement?.scrollTo(0, 0);
     setPdfRendering(true);
     setPdfError(null);
 
@@ -474,9 +479,9 @@ export const ConvertResultPreview: React.FC<ConvertResultPreviewProps> = ({ resu
   return (
     <div
       data-testid="result-preview"
-      className="mt-4 border-t border-slate-100 pt-4 dark:border-slate-800"
+      className={inWindow ? '' : 'mt-4 border-t border-slate-100 pt-4 dark:border-slate-800'}
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className={inWindow ? 'hidden' : 'flex flex-wrap items-center justify-between gap-2'}>
         <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-slate-600 dark:text-slate-300">
           <span>{t('Result Preview')}</span>
           {kind === 'pdf' && pdfPageMeta && isOpen && (
@@ -516,7 +521,9 @@ export const ConvertResultPreview: React.FC<ConvertResultPreviewProps> = ({ resu
           {/* 1. PDF Canvas Page-by-Page Preview */}
           {kind === 'pdf' && (
             <div>
-              <div className="mb-2.5 flex items-center justify-between gap-2">
+              <div
+                className={`mb-2.5 items-center justify-between gap-2 ${pdfError && pdfTotalPages === 1 ? 'hidden' : 'flex'}`}
+              >
                 <button
                   type="button"
                   onClick={() => setPdfPageNum((p) => Math.max(1, p - 1))}
@@ -546,7 +553,11 @@ export const ConvertResultPreview: React.FC<ConvertResultPreviewProps> = ({ resu
                   {pdfError}
                 </div>
               ) : (
-                <div className="relative flex min-h-[160px] items-center justify-center rounded-md bg-slate-100 p-2 dark:bg-slate-950">
+                <div
+                  className={`relative flex min-h-[160px] items-center justify-center rounded-md bg-slate-100 p-2 dark:bg-slate-950 ${
+                    inWindow ? 'max-h-[calc(100dvh-11rem)] overflow-auto overscroll-contain' : ''
+                  }`}
+                >
                   {(pdfLoading || pdfRendering) && (
                     <div className="absolute inset-0 z-10 flex items-center justify-center bg-white/60 dark:bg-slate-950/60">
                       <span className="inline-flex items-center gap-1.5 rounded-md bg-white px-2.5 py-1 text-xs font-medium text-slate-600 shadow-xs dark:bg-slate-800 dark:text-slate-300">
@@ -558,7 +569,7 @@ export const ConvertResultPreview: React.FC<ConvertResultPreviewProps> = ({ resu
                   <canvas
                     ref={canvasRef}
                     data-testid="pdf-preview-canvas"
-                    className="max-h-[420px] max-w-full rounded border border-slate-200 bg-white shadow-xs dark:border-slate-700"
+                    className={`${inWindow ? 'm-auto' : 'max-h-[420px]'} max-w-full rounded border border-slate-200 bg-white shadow-xs dark:border-slate-700`}
                   />
                 </div>
               )}
@@ -621,7 +632,8 @@ export const ConvertResultPreview: React.FC<ConvertResultPreviewProps> = ({ resu
                         h: e.currentTarget.naturalHeight,
                       });
                     }}
-                    className="max-h-80 max-w-full rounded object-contain"
+                    onError={() => setImageError(t('Could not load image preview.'))}
+                    className={`${inWindow ? 'max-h-[calc(100dvh-9rem)]' : 'max-h-80'} max-w-full rounded object-contain`}
                   />
                 </div>
               )}
