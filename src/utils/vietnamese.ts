@@ -581,6 +581,7 @@ export const VIETNAMESE = {
   'Clear / Redact Another File': 'Làm tệp khác',
   '{n} redaction on this page': '{n} ô che trên trang này',
   '{n} redactions on this page': '{n} ô che trên trang này',
+  Zoom: 'Thu phóng',
   'Zoom out': 'Thu nhỏ',
   'Reset zoom to fit width': 'Đưa về vừa chiều ngang',
   Fit: 'Vừa',
