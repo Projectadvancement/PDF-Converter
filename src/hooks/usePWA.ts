@@ -12,12 +12,14 @@ import {
   UPDATE_CHECK_HEADER,
   UPDATE_FAILED_MESSAGE,
   UP_TO_DATE_MESSAGE,
+  WEBSITE_CACHE_NAME,
   detectStandaloneMode,
   extractAppShellAssetsFromHtml,
   hasServerVersionChanged,
   resolveUpdateCheckOutcome,
 } from '../utils/pwaUpdate';
 import { t } from '../utils/i18n';
+import { setUpdateNoticeOff } from '../utils/updateNotice';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -70,6 +72,11 @@ function giveUpAfter<T>(timeoutMs: number, work: Promise<T>): Promise<T> {
   ]);
 }
 
+/** The installed app and browser tabs each keep their own saved copy, so updating one leaves the other alone. */
+function savedCopyName(): string {
+  return detectStandaloneMode() ? PINNED_CACHE_NAME : WEBSITE_CACHE_NAME;
+}
+
 function waitForInstallingWorker(
   worker: ServiceWorker | null | undefined,
   timeoutMs = 10000
@@ -100,6 +107,7 @@ function waitForInstallingWorker(
 async function requestSwRefreshPinnedCache(
   worker: ServiceWorker | null | undefined,
   extraUrls: string[],
+  cacheName: string,
   timeoutMs = UPDATE_TIMEOUT_MS
 ): Promise<boolean> {
   if (!worker || typeof worker.postMessage !== 'function' || typeof MessageChannel === 'undefined') {
@@ -124,14 +132,14 @@ async function requestSwRefreshPinnedCache(
     };
 
     try {
-      worker.postMessage({ type: 'REFRESH_PINNED_CACHE', extraUrls }, [channel.port2]);
+      worker.postMessage({ type: 'REFRESH_PINNED_CACHE', extraUrls, cacheName }, [channel.port2]);
     } catch {
       finish(false);
     }
   });
 }
 
-/** Compares the installed app with the website. Null when the website cannot be reached. */
+/** Compares the saved copy with the website. Null when the website cannot be reached. */
 async function checkServerVersion(
   scope = new URL(import.meta.env.BASE_URL || '/', window.location.origin).href
 ): Promise<{ changed: boolean; liveAssetUrls: string[] } | null> {
@@ -148,11 +156,11 @@ async function checkServerVersion(
     if (!liveResp.ok) return null;
     const liveHtml = await liveResp.text();
     const liveAssetUrls = extractAppShellAssetsFromHtml(liveHtml, indexUrl);
-    if (typeof caches === 'undefined' || !(await caches.has(PINNED_CACHE_NAME))) {
+    if (typeof caches === 'undefined' || !(await caches.has(savedCopyName()))) {
       return { changed: false, liveAssetUrls };
     }
 
-    const pinnedCache = await caches.open(PINNED_CACHE_NAME);
+    const pinnedCache = await caches.open(savedCopyName());
     const pinnedIndexResp = await pinnedCache.match(indexUrl);
     const pinnedKeys = await pinnedCache.keys();
     // After an update in another window, the saved copy is new but this window still runs the old version.
@@ -172,10 +180,11 @@ async function checkServerVersion(
   }
 }
 
-/** Puts the newest version in the installed app's saved copy. False when it could not be downloaded completely. */
+/** Puts the newest version in a saved copy. False when it could not be downloaded completely. */
 async function saveNewestVersion(
   reg: ServiceWorkerRegistration | null | undefined,
-  extraUrls: string[]
+  extraUrls: string[],
+  cacheName: string
 ): Promise<boolean> {
   // The new version may still be downloading, or may have failed to: this starts it again.
   try {
@@ -191,7 +200,7 @@ async function saveNewestVersion(
     reg?.waiting ??
     reg?.active ??
     ('serviceWorker' in navigator ? navigator.serviceWorker.controller : null);
-  return requestSwRefreshPinnedCache(targetWorker, extraUrls);
+  return requestSwRefreshPinnedCache(targetWorker, extraUrls, cacheName);
 }
 
 export function usePWAInstall(): PWAInstallState {
@@ -248,10 +257,12 @@ export function usePWAInstall(): PWAInstallState {
       setIsInstalled(true);
       setInstallIntent(false);
       setDeferredPrompt(null);
+      // Uninstalling can leave this choice behind, and a new installation starts fresh.
+      setUpdateNoticeOff(false);
       // The saved copy is from the first visit to the website, which can be many versions ago.
       void navigator.serviceWorker?.ready.then(async (reg) => {
-        // Left waiting, it would show the red dot although the app is already up to date.
-        if (await saveNewestVersion(reg, [])) reg.waiting?.postMessage({ type: 'SKIP_WAITING' });
+        // Left waiting, Update would offer a version that the app already has.
+        if (await saveNewestVersion(reg, [], PINNED_CACHE_NAME)) reg.waiting?.postMessage({ type: 'SKIP_WAITING' });
       });
     };
 
@@ -319,9 +330,7 @@ export function useOfflineStatus() {
   const [notice, setNotice] = useState<UpdateNotice>(null);
 
   const registrationRef = useRef<ServiceWorkerRegistration | null>(null);
-  const observedRegsRef = useRef<WeakSet<ServiceWorkerRegistration>>(new WeakSet());
   const updateSWRef = useRef<((reloadPage?: boolean) => Promise<void>) | null>(null);
-  const needRefreshRef = useRef(false);
   const userAgreedRef = useRef(false);
   const reloadedRef = useRef(false);
   const noticeTimerRef = useRef<number | null>(null);
@@ -369,28 +378,6 @@ export function useOfflineStatus() {
       if (reg.active && active) {
         setOfflineReady(true);
       }
-      if (reg.waiting && active) {
-        needRefreshRef.current = true;
-        setUpdateAvailable(true);
-      }
-      if (observedRegsRef.current.has(reg) || typeof reg.addEventListener !== 'function') {
-        return;
-      }
-      observedRegsRef.current.add(reg);
-      reg.addEventListener('updatefound', () => {
-        const installing = reg.installing;
-        if (!installing || typeof installing.addEventListener !== 'function') return;
-        installing.addEventListener('statechange', () => {
-          if (
-            active &&
-            installing.state === 'installed' &&
-            navigator.serviceWorker?.controller
-          ) {
-            needRefreshRef.current = true;
-            setUpdateAvailable(true);
-          }
-        });
-      });
     };
 
     const handleControllerChange = () => {
@@ -404,12 +391,6 @@ export function useOfflineStatus() {
         immediate: true,
         onOfflineReady() {
           if (active) setOfflineReady(true);
-        },
-        onNeedRefresh() {
-          if (active) {
-            needRefreshRef.current = true;
-            setUpdateAvailable(true);
-          }
         },
         onNeedReload() {
           // Never auto-reload unless the user explicitly confirmed via Agree
@@ -451,13 +432,6 @@ export function useOfflineStatus() {
       }
     } catch {
       // Ignore if SW registration is unavailable
-    }
-
-    // A new version found earlier is no longer "waiting" once the app was closed, so look again.
-    if (detectStandaloneMode()) {
-      void checkServerVersion().then((live) => {
-        if (active && live?.changed) setUpdateAvailable(true);
-      });
     }
 
     return () => {
@@ -511,12 +485,11 @@ export function useOfflineStatus() {
           await waitForInstallingWorker(reg.installing);
         }
       }
-      needRefreshRef.current = Boolean(reg?.waiting);
 
       const outcome = resolveUpdateCheckOutcome({
         isOnline: typeof navigator !== 'undefined' ? navigator.onLine : true,
         registration: reg,
-        needRefreshSignal: needRefreshRef.current,
+        needRefreshSignal: Boolean(reg?.waiting),
         serverUpdateDetected: live && live.changed,
       });
 
@@ -555,8 +528,8 @@ export function useOfflineStatus() {
       reg = (await navigator.serviceWorker.getRegistration().catch(() => undefined)) ?? null;
     }
 
-    // Download new app assets into pinned-app-cache ONLY after explicit Agree
-    if (!(await saveNewestVersion(reg, liveAssetUrlsRef.current))) {
+    // Download new app assets into the saved copy ONLY after explicit Agree
+    if (!(await saveNewestVersion(reg, liveAssetUrlsRef.current, savedCopyName()))) {
       userAgreedRef.current = false;
       setIsUpdating(false);
       setShowConfirmModal(false);
