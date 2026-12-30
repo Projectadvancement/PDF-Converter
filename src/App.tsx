@@ -4,12 +4,11 @@ import { CompressTool } from './components/CompressTool';
 import { ContinueContext, OpenedFiles } from './components/ContinueWith';
 import { ConverterTool } from './components/ConverterTool';
 import { type ActiveTool, Header } from './components/Header';
-import { HomeGrid } from './components/HomeGrid';
+import { type ConvertPreset, HomeGrid, type ToolStart } from './components/HomeGrid';
 import { MergeTool } from './components/MergeTool';
 import { ProtectTool } from './components/ProtectTool';
 import { SplitTool } from './components/SplitTool';
 import { useOfflineStatus, usePWAInstall } from './hooks/usePWA';
-import type { SourceFormat, TargetFormat } from './utils/formatters';
 import { RichText } from './components/RichText';
 import { UpdateNotice } from './components/UpdateNotice';
 import { t } from './utils/i18n';
@@ -41,10 +40,8 @@ function saveTheme(theme: 'dark' | 'light') {
 
 export default function App() {
   const [activeTool, setActiveTool] = useState<ActiveTool>('home');
-  const [convertPreset, setConvertPreset] = useState<{
-    from: SourceFormat;
-    to: TargetFormat;
-  }>({ from: 'pdf', to: 'png' });
+  const [convertPreset, setConvertPreset] = useState<ConvertPreset>({ from: 'pdf', to: 'png' });
+  const [toolStart, setToolStart] = useState<ToolStart>();
   // Files that one tool passes on to the next. The id gives the next tool a fresh start, even if it is the same one.
   const [passedOn, setPassedOn] = useState<{ id: number; files: File[] } | null>(null);
 
@@ -103,14 +100,12 @@ export default function App() {
     };
   }, []);
 
-  const handleSelectTool = (
-    tool: ActiveTool,
-    preset?: { from: SourceFormat; to: TargetFormat }
-  ) => {
+  const handleSelectTool = (tool: ActiveTool, preset?: ConvertPreset, start?: ToolStart) => {
     if (preset) {
       setConvertPreset(preset);
     }
     if (tool !== activeTool) setPassedOn(null);
+    setToolStart(start);
     setActiveTool(tool);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -120,6 +115,7 @@ export default function App() {
       activeTool,
       continueWith: (tool: ActiveTool, files: File[]) => {
         setPassedOn((prev) => ({ id: (prev?.id ?? 0) + 1, files }));
+        setToolStart(undefined);
         setActiveTool(tool);
         window.scrollTo({ top: 0, behavior: 'smooth' });
       },
@@ -204,7 +200,7 @@ export default function App() {
           {activeTool === 'home' && <HomeGrid onSelectTool={handleSelectTool} />}
           {activeTool === 'merge' && <MergeTool {...toolProps} />}
           {activeTool === 'split' && <SplitTool {...toolProps} />}
-          {activeTool === 'compress' && <CompressTool {...toolProps} />}
+          {activeTool === 'compress' && <CompressTool {...toolProps} startWithLimit={toolStart === 'size-limit'} />}
           {activeTool === 'convert' && (
             <ConverterTool
               {...toolProps}
@@ -212,7 +208,7 @@ export default function App() {
               initialTo={convertPreset.to}
             />
           )}
-          {activeTool === 'protect' && <ProtectTool {...toolProps} />}
+          {activeTool === 'protect' && <ProtectTool {...toolProps} startWithRedact={toolStart === 'redact'} />}
         </div>
       </ContinueContext.Provider>
 
