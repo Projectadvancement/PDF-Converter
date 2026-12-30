@@ -195,35 +195,28 @@ async function writeSnapshotToCache(
   );
 }
 
-/** Whether another app window is open. It keeps running the old version, so it still needs the old files. */
-async function hasOtherAppWindow(): Promise<boolean> {
+/** Whether another window uses the same saved copy. It keeps running the old version, so it still needs the old files. */
+async function hasOtherWindow(isApp: boolean): Promise<boolean> {
   const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-  return windows.filter((client) => urlHasAppParam(client.url)).length > 1;
+  return windows.filter((client) => urlHasAppParam(client.url) === isApp).length > 1;
 }
 
 self.addEventListener('install', (event) => {
   // Never call self.skipWaiting() automatically so active sessions stay untouched
   event.waitUntil(
     (async () => {
-      const urls = getManifestAssetUrls();
-
-      const hasPinned = await caches.has(PINNED_CACHE_NAME);
+      // Someone who already has a saved copy keeps it: nothing is downloaded until they press Update.
       const pinnedCache = await caches.open(PINNED_CACHE_NAME);
-      const existingPinnedKeys = hasPinned ? await pinnedCache.keys() : [];
-      const needsPinnedSnapshot = existingPinnedKeys.length === 0;
+      const websiteCache = await caches.open(WEBSITE_CACHE_NAME);
+      const needsPinned = (await pinnedCache.keys()).length === 0;
+      const needsWebsite = (await websiteCache.keys()).length === 0;
+      if (!needsPinned && !needsWebsite) return;
 
       // If this fails, the install fails and the browser tries again on the next visit. The site
       // itself keeps working, but must not claim to be ready for offline use.
-      const fetchedEntries = await fetchSnapshotAssets(urls);
-
-      // Snapshot into pinned-app-cache ONLY if it does not exist yet or is empty
-      if (needsPinnedSnapshot) {
-        await writeSnapshotToCache(pinnedCache, fetchedEntries);
-      }
-
-      // Refresh website live cache independently
-      const websiteCache = await caches.open(WEBSITE_CACHE_NAME);
-      await writeSnapshotToCache(websiteCache, fetchedEntries);
+      const fetchedEntries = await fetchSnapshotAssets(getManifestAssetUrls());
+      if (needsPinned) await writeSnapshotToCache(pinnedCache, fetchedEntries);
+      if (needsWebsite) await writeSnapshotToCache(websiteCache, fetchedEntries);
     })()
   );
 });
@@ -231,7 +224,7 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     (async () => {
-      // Remove legacy caches only; NEVER delete pinned-app-cache or website-live-cache
+      // Remove legacy caches only; NEVER delete the two saved copies
       const names = await caches.keys();
       await Promise.all(
         names
@@ -243,25 +236,26 @@ self.addEventListener('activate', (event) => {
   );
 });
 
-async function handleInstalledAppRequest(request: Request): Promise<Response> {
-  const pinnedCache = await caches.open(PINNED_CACHE_NAME);
+/** The saved copy comes first, online too. The internet is only used for something that was never saved. */
+async function serveSavedCopy(cacheName: string, request: Request): Promise<Response> {
+  const savedCache = await caches.open(cacheName);
   const indexUrl = new URL('index.html', self.registration.scope).href;
 
   if (request.mode === 'navigate') {
     const cachedNav =
-      (await pinnedCache.match(request)) ?? (await pinnedCache.match(indexUrl));
+      (await savedCache.match(request)) ?? (await savedCache.match(indexUrl));
     if (cachedNav) {
       return cachedNav;
     }
 
     const networkNav = await fetch(request);
     if (networkNav && networkNav.ok && networkNav.type === 'basic') {
-      await pinnedCache.put(indexUrl, networkNav.clone());
+      await savedCache.put(indexUrl, networkNav.clone());
     }
     return networkNav;
   }
 
-  const cachedAsset = await pinnedCache.match(request);
+  const cachedAsset = await savedCache.match(request);
   if (cachedAsset) {
     return cachedAsset;
   }
@@ -269,36 +263,9 @@ async function handleInstalledAppRequest(request: Request): Promise<Response> {
   // Only reached on cache miss (e.g. un-manifested dev asset)
   const networkAsset = await fetch(request);
   if (networkAsset && networkAsset.ok && networkAsset.type === 'basic') {
-    await pinnedCache.put(request, networkAsset.clone());
+    await savedCache.put(request, networkAsset.clone());
   }
   return networkAsset;
-}
-
-async function handleWebsiteRequest(request: Request): Promise<Response> {
-  const websiteCache = await caches.open(WEBSITE_CACHE_NAME);
-  const indexUrl = new URL('index.html', self.registration.scope).href;
-
-  try {
-    const networkResp =
-      request.mode === 'navigate'
-        ? await fetch(request.url, { cache: 'no-cache' })
-        : await fetch(request);
-    if (networkResp && networkResp.ok && networkResp.type === 'basic') {
-      const targetKey = request.mode === 'navigate' ? indexUrl : request;
-      await websiteCache.put(targetKey, networkResp.clone());
-    }
-    return networkResp;
-  } catch {
-    if (request.mode === 'navigate') {
-      const fallback =
-        (await websiteCache.match(request)) ?? (await websiteCache.match(indexUrl));
-      if (fallback) return fallback;
-    } else {
-      const cached = await websiteCache.match(request);
-      if (cached) return cached;
-    }
-    return new Response('Offline', { status: 503, statusText: 'Offline' });
-  }
 }
 
 self.addEventListener('fetch', (event) => {
@@ -327,17 +294,13 @@ self.addEventListener('fetch', (event) => {
         referrerUrl: request.referrer,
       });
 
-      if (isInstalled) {
-        return handleInstalledAppRequest(request);
-      }
-
-      return handleWebsiteRequest(request);
+      return serveSavedCopy(isInstalled ? PINNED_CACHE_NAME : WEBSITE_CACHE_NAME, request);
     })()
   );
 });
 
 self.addEventListener('message', (event) => {
-  const payload = event.data as { type?: string; extraUrls?: string[] } | null;
+  const payload = event.data as { type?: string; extraUrls?: string[]; cacheName?: string } | null;
   if (!payload || typeof payload.type !== 'string') return;
 
   if (payload.type === 'SKIP_WAITING') {
@@ -352,10 +315,11 @@ self.addEventListener('message', (event) => {
         try {
           const extra = Array.isArray(payload.extraUrls) ? payload.extraUrls : [];
           const urls = getManifestAssetUrls(extra);
-          const pinnedCache = await caches.open(PINNED_CACHE_NAME);
+          const isApp = payload.cacheName !== WEBSITE_CACHE_NAME;
+          const savedCache = await caches.open(isApp ? PINNED_CACHE_NAME : WEBSITE_CACHE_NAME);
           const fetchedEntries = await fetchSnapshotAssets(urls);
           // Old files that stay behind are removed by the next update.
-          await writeSnapshotToCache(pinnedCache, fetchedEntries, await hasOtherAppWindow());
+          await writeSnapshotToCache(savedCache, fetchedEntries, await hasOtherWindow(isApp));
           replyPort?.postMessage({ ok: true });
         } catch (err) {
           replyPort?.postMessage({

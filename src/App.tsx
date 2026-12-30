@@ -10,7 +10,9 @@ import { SplitTool } from './components/SplitTool';
 import { useOfflineStatus, usePWAInstall } from './hooks/usePWA';
 import type { SourceFormat, TargetFormat } from './utils/formatters';
 import { RichText } from './components/RichText';
+import { UpdateNotice } from './components/UpdateNotice';
 import { t } from './utils/i18n';
+import { isUpdateNoticeOff, setUpdateNoticeOff } from './utils/updateNotice';
 
 // Browsers can block storage (strict privacy settings, embedded pages). The app must still open.
 function readSavedTheme(): string | null {
@@ -44,8 +46,11 @@ export default function App() {
     return window.matchMedia('(prefers-color-scheme: dark)').matches;
   });
 
+  const [updateNoticeClosed, setUpdateNoticeClosed] = useState(false);
   const { offlineReady, isOnline, swUpdate } = useOfflineStatus();
   const pwa = usePWAInstall();
+  // Not only read at the start: installing turns the open tab into the app window.
+  const showUpdateNotice = pwa.isStandalone && !updateNoticeClosed && !isUpdateNoticeOff();
 
   useEffect(() => {
     const root = document.documentElement;
@@ -86,7 +91,19 @@ export default function App() {
   };
 
   return (
-    <div className="flex min-h-screen flex-col bg-slate-50 text-slate-900 dark:bg-[#0B0F17] dark:text-slate-100">
+    <>
+    {showUpdateNotice && (
+      <UpdateNotice
+        onAgree={(neverShowAgain) => {
+          if (neverShowAgain) setUpdateNoticeOff(true);
+          setUpdateNoticeClosed(true);
+        }}
+      />
+    )}
+    <div
+      inert={showUpdateNotice}
+      className="flex min-h-screen flex-col bg-slate-50 text-slate-900 dark:bg-[#0B0F17] dark:text-slate-100"
+    >
       <Header
         activeTool={activeTool}
         onNavigate={(tool) => handleSelectTool(tool)}
@@ -164,5 +181,6 @@ export default function App() {
         {t('PDF Converter · 100% client-side PDF & document tools · Runs independently and locally in your browser')}
       </footer>
     </div>
+    </>
   );
 }
