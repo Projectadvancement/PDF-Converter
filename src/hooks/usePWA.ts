@@ -258,7 +258,7 @@ export function usePWAInstall(): PWAInstallState {
       setInstallIntent(false);
       setDeferredPrompt(null);
       // Uninstalling can leave this choice behind, and a new installation starts fresh.
-      setUpdateNoticeOff(false);
+      setUpdateNoticeOff('app', false);
       // The saved copy is from the first visit to the website, which can be many versions ago.
       void navigator.serviceWorker?.ready.then(async (reg) => {
         // Left waiting, Update would offer a version that the app already has.
