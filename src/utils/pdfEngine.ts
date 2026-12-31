@@ -82,6 +82,7 @@ import { readWordDocument } from './docxRead';
 import { renderWordToPdf } from './docxToPdf';
 import { readSlides } from './pptxRead';
 import { readSheetsForPdf } from './xlsxRead';
+import { isRenamed } from './renameFile';
 import { brokenSignatureNote, describePdfError, isSigned, loadPdfForEditing, savePdf } from './loadPdf';
 import { openPdf } from './openPdf';
 import { getPageText } from './pageText';
@@ -465,7 +466,7 @@ export async function compressPdfFile(
   if (file.size <= limitBytes) {
     return {
       blob: file.slice(0, file.size, 'application/pdf'),
-      fileName: `${stripExtension(file.name)}-compressed.pdf`,
+      fileName: `${stripExtension(file.name)}${isRenamed(file) ? '' : '-compressed'}.pdf`,
       mimeType: 'application/pdf',
       pageCount: await getPdfPageCount(file),
       originalSize: file.size,
@@ -615,7 +616,7 @@ async function compressInspectedPdf(
 
   return {
     blob: finalBlob,
-    fileName: `${baseName}-compressed.pdf`,
+    fileName: `${baseName}${isRenamed(file) ? '' : '-compressed'}.pdf`,
     mimeType: 'application/pdf',
     pageCount: total,
     originalSize,
@@ -1856,7 +1857,7 @@ export async function convertFiles(
     onProgress?.(100, t('Done'));
     return {
       blob,
-      fileName: files.length > 1 ? `${baseName}-images.pdf` : `${baseName}.pdf`,
+      fileName: files.length > 1 && !isRenamed(primary) ? `${baseName}-images.pdf` : `${baseName}.pdf`,
       mimeType: 'application/pdf',
       pageCount: files.length,
     };
