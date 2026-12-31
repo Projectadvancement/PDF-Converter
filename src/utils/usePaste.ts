@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { t } from './i18n';
 
-const TEXT_BOX = 'textarea, input:not([type=file], [type=checkbox], [type=radio], [type=range])';
+export const TEXT_BOX = 'textarea, input:not([type=file], [type=checkbox], [type=radio], [type=range])';
 
 /**
  * Pictures and files that were copied somewhere and pasted with Ctrl + V go to the file input with this id.

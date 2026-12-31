@@ -173,6 +173,11 @@ export const VIETNAMESE = {
   'New file:': 'Tệp mới:',
   'Preview page {page}': 'Xem trang {page}',
   Undo: 'Hoàn tác',
+  'Removed by mistake?': 'Lỡ tay xóa?',
+  Cancel: 'Hủy',
+  'Your PDF is still opening. This starts by itself as soon as it is open.':
+    'Tệp PDF còn đang mở. Khi mở xong, ứng dụng sẽ tự tìm ngay.',
+  'Looking through the PDF...': 'Đang tìm trong tệp PDF...',
   'Try with Sample PDF': 'Thử với PDF mẫu',
   'Please select a valid PDF (.pdf) file.': 'Vui lòng chọn một tệp PDF (.pdf).',
   'Please choose a valid PDF (.pdf) file.': 'Vui lòng chọn một tệp PDF (.pdf).',

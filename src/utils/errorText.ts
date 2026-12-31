@@ -1,5 +1,8 @@
 import { t } from './i18n';
 
+/** Thrown into a job that the person stopped, so that it ends at its next step. */
+export class JobStopped extends Error {}
+
 export const outOfMemoryText = () =>
   t('This is too much for the memory of this device. Close other tabs and apps, use fewer or smaller files, or try on a computer.');
 

@@ -60,6 +60,14 @@ export async function savePdf(doc: PDFDocument): Promise<Blob> {
   await doc.flush();
   const writer = PDFStreamWriter.forContext(doc.context, 50) as unknown as {
     computeBufferSize(): Promise<{ header: Part; indirectObjects: [PDFRef, PDFObject][]; trailer: Part }>;
+    shouldWaitForTick(count: number): boolean;
+  };
+  // pdf-lib misses nearly all its own rests, which froze the page, and Cancel with it, for seconds in a big file.
+  let rested = performance.now();
+  writer.shouldWaitForTick = () => {
+    if (performance.now() - rested < 50) return false;
+    rested = performance.now();
+    return true;
   };
   type Part = Pick<PDFObject, 'sizeInBytes' | 'copyBytesInto'>;
   const { header, indirectObjects, trailer } = await writer.computeBufferSize();

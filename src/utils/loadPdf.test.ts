@@ -45,3 +45,16 @@ test('savePdf writes the same file as pdf-lib, also when it is longer than one p
   assert.ok(Buffer.from(await blob.arrayBuffer()).equals(await doc.save()));
   assert.equal(isSigned(await loadPdfForEditing(asFile(await doc.save(), 'signed.pdf'))), true);
 });
+
+test('savePdf rests while it writes a big file, so that Cancel can answer', async () => {
+  const doc = await PDFDocument.create();
+  doc.addPage();
+  // A stream more or less must not matter: pdf-lib's own count of its rests went wrong there.
+  doc.context.register(doc.context.stream('one'));
+  for (let i = 0; i < 40000; i++) doc.context.register(doc.context.obj({ Number: i, Text: `Item ${i * 7919}` }));
+  let rests = 0;
+  const timer = setInterval(() => rests++, 1);
+  await savePdf(doc);
+  clearInterval(timer);
+  assert.ok(rests > 2, `rested ${rests} times`);
+});

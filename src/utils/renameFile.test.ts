@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { ConversionOutput } from './pdfEngine';
-import { isRenamed, renameFile, renameResult } from './renameFile';
+import { isRenamed, renameFile, renameResult, resultToFile } from './renameFile';
 
 const file = (name: string) => new File(['x'], name);
 const pdf = (fileName: string): ConversionOutput => ({ blob: new Blob([fileName]), fileName, mimeType: 'application/pdf' });
@@ -41,4 +41,29 @@ test('renameResult names finished results after the new name', async () => {
   const photos = [file('p.jpg'), file('q.jpg')];
   assert.equal((await renameResult(pdf('p-images.pdf'), photos, 0, 'Trip.jpg'))?.fileName, 'Trip.pdf');
   assert.equal((await renameResult(pdf('p-images.pdf'), photos, 1, 'Trip.jpg'))?.fileName, 'p-images.pdf');
+});
+
+test('renaming one of several files renames only its own pictures', async () => {
+  const files = [file('a.pdf'), file('b.pdf'), file('bad.pdf')];
+  const from = [['a-1.png', 0], ['a-2.png', 0], ['b-1.png', 1]] as const;
+  const pictures = from.map(([fileName, fileIndex], i) => ({ ...pdf(fileName), pageNumber: i + 1, fileIndex }));
+  const batch = [{ sourceName: 'bad.pdf', error: 'bad' }];
+  const loose = { ...pdf('a-1.png'), individualFiles: pictures, batch };
+  const names = (list?: { fileName: string }[]) => list?.map(({ fileName }) => fileName);
+  assert.deepEqual(names((await renameResult(loose, files, 0, 'Trip.pdf'))?.individualFiles), ['Trip-1.png', 'Trip-2.png', 'b-1.png']);
+  assert.equal((await renameResult(loose, files, 0, 'Trip.pdf'))?.fileName, 'Trip-1.png');
+  assert.deepEqual(names((await renameResult(loose, files, 1, 'a.pdf'))?.individualFiles), ['a-1.png', 'a-2.png', 'a-1-2.png']);
+  assert.equal((await renameResult(loose, files, 2, 'z.pdf'))?.batch?.[0].sourceName, 'z.pdf');
+
+  const zip = { ...pdf('converted-files.zip'), isZip: true, zippedFiles: pictures, batch };
+  const zipped = await renameResult(zip, files, 1, 'Sea.pdf');
+  assert.deepEqual([zipped?.fileName, names(zipped?.zippedFiles)], ['converted-files.zip', ['a-1.png', 'a-2.png', 'Sea-1.png']]);
+  assert.match(await zipped!.blob.text(), /Sea-1\.png/);
+});
+
+test('a typed name still counts as typed in the next tool, the names from the app do not', () => {
+  renameFile(file('a.pdf'), 'Signed');
+  assert.ok(isRenamed(resultToFile(pdf('Signed.pdf'))));
+  assert.ok(!isRenamed(resultToFile(pdf('a-compressed.pdf'))));
+  assert.ok(!isRenamed(file('Signed.pdf')));
 });

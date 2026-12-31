@@ -1,10 +1,11 @@
 import { type Dispatch, type SetStateAction, useState } from 'react';
-import { cleanName } from './renameFile';
+import { cleanName, isRenamed } from './renameFile';
 
 /** A typed name for the result of one file. The file itself stays the same, so that nothing has to be opened again. */
 export function useNewName<T extends { fileName: string }>(file: File | null, setResult: Dispatch<SetStateAction<T | null>>) {
   const [renamed, setRenamed] = useState<{ file: File; name: string } | null>(null);
-  const newName = renamed?.file === file ? renamed?.name : undefined;
+  // A name typed in another tool came along with the file.
+  const newName = renamed && renamed.file === file ? renamed.name : file && isRenamed(file) ? file.name : undefined;
   return {
     shownName: newName ?? file?.name ?? '',
     /** The result under the typed name, if there is one. */

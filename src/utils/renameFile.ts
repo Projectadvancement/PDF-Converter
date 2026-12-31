@@ -3,6 +3,7 @@ import type { ConversionOutput } from './pdfEngine';
 import { zipFiles } from './zipFiles';
 
 const renamed = new WeakSet<File>();
+const typedNames = new Set<string>();
 
 /** Results of a file that was named by hand get exactly that name, without "-compressed" and the like. */
 export const isRenamed = (file: File) => renamed.has(file);
@@ -15,7 +16,9 @@ export function cleanName(oldName: string, typed: string): string | undefined {
   if (ending && name.toLowerCase().endsWith(ending.toLowerCase())) name = name.slice(0, -ending.length);
   // Windows refuses these in file names, and drops dots and spaces at the end.
   name = name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 150).replace(/[. ]+$/, '');
-  return name && name !== base ? name + ending : undefined;
+  if (!name || name === base) return undefined;
+  typedNames.add(name);
+  return name + ending;
 }
 
 /** The same file under a typed name. Undefined if nothing usable was typed. */
@@ -25,6 +28,13 @@ export function renameFile(file: File, typed: string): File | undefined {
   const result = new File([file], name, { type: file.type, lastModified: file.lastModified });
   renamed.add(result);
   return result;
+}
+
+/** A finished PDF as a file for another tool, where a typed name still counts as typed. */
+export function resultToFile({ blob, fileName }: { blob: Blob; fileName: string }): File {
+  const file = new File([blob], fileName, { type: 'application/pdf' });
+  if (typedNames.has(stripExtension(fileName))) renamed.add(file);
+  return file;
 }
 
 /**
@@ -56,6 +66,23 @@ export async function renameResult(
     const outputs = batch.flatMap(({ output }) => output ?? []);
     if (!result.isZip) return { ...result, fileName: outputs[0].fileName, batch };
     return { ...result, blob: await zipFiles(outputs), zippedFiles: outputs, batch };
+  }
+
+  const pictures = result.individualFiles ?? result.zippedFiles;
+  if (files.length > 1 && pictures) {
+    const isFromFile = ({ fileIndex }: { fileIndex?: number }) => fileIndex === index;
+    const used = new Set(pictures.flatMap((picture) => (isFromFile(picture) ? [] : picture.fileName.toLowerCase())));
+    const next = pictures.map((picture) =>
+      isFromFile(picture) ? { ...picture, fileName: uniqueFileName(swap(picture.fileName), used) } : picture
+    );
+    // The batch only lists the files that failed.
+    const batch = pictures.some(isFromFile)
+      ? result.batch
+      : result.batch?.map((entry) => (entry.sourceName === files[index].name ? { ...entry, sourceName: newName } : entry));
+    if (!result.isZip) return { ...result, fileName: next[0].fileName, individualFiles: next as typeof result.individualFiles, batch };
+    // Only a ZIP of photos is named after the first of them.
+    const fileName = index === 0 && !result.batch ? swap(result.fileName) : result.fileName;
+    return { ...result, fileName, blob: await zipFiles(next), zippedFiles: next, batch };
   }
 
   if (files.length > 1) {

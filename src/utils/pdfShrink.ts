@@ -217,26 +217,30 @@ export async function shrinkPdf(
     );
   });
   let changedPictures = 0;
-  const worker = pictures.length > 0 ? createPdfWorker() : undefined;
-  for (const [at, [ref, picture]] of pictures.entries()) {
-    onPicture?.(at + 1, pictures.length);
-    const [width, height] = ['Width', 'Height'].map((key) => (picture.dict.lookup(name(key)) as PDFNumber).asNumber());
-    const shown = sizes.get(`${width}x${height}`);
-    const wanted = shown ? Math.max((shown[0] * dpi) / width, (shown[1] * dpi) / height) : 1;
-    const drawn = await redrawAsJpeg(doc, picture, wanted < 0.8 ? wanted : 1, jpegQuality, worker).catch(() => null);
-    // Saving a JPEG again costs a little quality, so it has to be worth it.
-    if (!drawn || drawn.bytes.length > picture.contents.length * 0.85) continue;
-    const dict = picture.dict.clone(context);
-    for (const key of ['DecodeParms', 'Decode', 'Metadata', 'Alternates', 'Intent']) dict.delete(name(key));
-    dict.set(name('Filter'), name('DCTDecode'));
-    dict.set(name('ColorSpace'), name('DeviceRGB'));
-    dict.set(name('BitsPerComponent'), PDFNumber.of(8));
-    dict.set(name('Width'), PDFNumber.of(drawn.width));
-    dict.set(name('Height'), PDFNumber.of(drawn.height));
-    context.assign(ref, PDFRawStream.of(dict, drawn.bytes));
-    changedPictures++;
+  let worker: PDFWorker | undefined;
+  try {
+    for (const [at, [ref, picture]] of pictures.entries()) {
+      onPicture?.(at + 1, pictures.length);
+      worker ??= createPdfWorker();
+      const [width, height] = ['Width', 'Height'].map((key) => (picture.dict.lookup(name(key)) as PDFNumber).asNumber());
+      const shown = sizes.get(`${width}x${height}`);
+      const wanted = shown ? Math.max((shown[0] * dpi) / width, (shown[1] * dpi) / height) : 1;
+      const drawn = await redrawAsJpeg(doc, picture, wanted < 0.8 ? wanted : 1, jpegQuality, worker).catch(() => null);
+      // Saving a JPEG again costs a little quality, so it has to be worth it.
+      if (!drawn || drawn.bytes.length > picture.contents.length * 0.85) continue;
+      const dict = picture.dict.clone(context);
+      for (const key of ['DecodeParms', 'Decode', 'Metadata', 'Alternates', 'Intent']) dict.delete(name(key));
+      dict.set(name('Filter'), name('DCTDecode'));
+      dict.set(name('ColorSpace'), name('DeviceRGB'));
+      dict.set(name('BitsPerComponent'), PDFNumber.of(8));
+      dict.set(name('Width'), PDFNumber.of(drawn.width));
+      dict.set(name('Height'), PDFNumber.of(drawn.height));
+      context.assign(ref, PDFRawStream.of(dict, drawn.bytes));
+      changedPictures++;
+    }
+  } finally {
+    worker?.destroy();
   }
-  worker?.destroy();
 
   for (const [ref, object] of context.enumerateIndirectObjects()) {
     if (!(object instanceof PDFRawStream)) continue;

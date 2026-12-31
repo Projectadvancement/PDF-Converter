@@ -50,14 +50,15 @@ export async function runBatch(
   }
 
   if (outputs.every(isPicture)) {
-    const pictures = outputs
-      .flatMap((output) => output.individualFiles ?? [{ ...output, pageNumber: 1 }])
-      .map(({ blob, fileName, mimeType, pageNumber }) => ({
+    const pictures = entries.flatMap(({ output }, fileIndex) =>
+      (output?.individualFiles ?? (output ? [{ ...output, pageNumber: 1 }] : [])).map(({ blob, fileName, mimeType, pageNumber }) => ({
         blob,
         fileName: uniqueFileName(fileName, usedNames),
         mimeType,
         pageNumber,
-      }));
+        fileIndex,
+      }))
+    );
     const zip = zipPictures && pictures.length > 1;
     return {
       blob: zip ? await zipFiles(pictures) : pictures[0].blob,

@@ -98,7 +98,7 @@ import {
   splitColumns,
 } from './spreadsheetCells';
 import type { BatchEntry } from './batch';
-import { outOfMemoryText } from './errorText';
+import { JobStopped, outOfMemoryText } from './errorText';
 import { isVietnamese, t } from './i18n';
 import { zipFiles } from './zipFiles';
 
@@ -123,6 +123,8 @@ export interface IndividualFileOutput {
   blob: Blob;
   mimeType: string;
   pageNumber: number;
+  /** When several files went in: which of them this picture came from. */
+  fileIndex?: number;
 }
 
 export interface ConversionOutput {
@@ -131,7 +133,7 @@ export interface ConversionOutput {
   mimeType: string;
   isZip?: boolean;
   /** The pictures or PDFs inside the ZIP, so that a preview does not have to unpack them again. */
-  zippedFiles?: { fileName: string; blob: Blob }[];
+  zippedFiles?: { fileName: string; blob: Blob; fileIndex?: number }[];
   pageCount?: number;
   note?: string;
   previewText?: string;
@@ -551,7 +553,10 @@ async function compressInspectedPdf(
   // A locked file cannot be changed; the picture version or the original is used instead.
   const shrunk = await shrinkPdf(file, sizes, preset, (done, count) =>
     onProgress?.(Math.round(40 + (done / count) * 25), t('Compressing picture {n} of {total}...', { n: done, total: count }))
-  ).catch(() => null);
+  ).catch((error) => {
+    if (error instanceof JobStopped) throw error;
+    return null;
+  });
 
   // Turning pages into pictures loses the text, links and forms, and drawings get blurry, so only the strongest
   // level tries that with them.
@@ -1948,6 +1953,7 @@ export async function convertFiles(
           blob: outBlob,
           mimeType: mime,
           pageNumber: i + 1,
+          fileIndex: i,
         });
         await yieldToMain();
       }
@@ -1963,7 +1969,7 @@ export async function convertFiles(
       };
     }
 
-    const zippedFiles: { fileName: string; blob: Blob }[] = [];
+    const zippedFiles: ConversionOutput['zippedFiles'] = [];
     for (let i = 0; i < files.length; i++) {
       const file = files[i];
       onProgress?.(
@@ -1971,7 +1977,7 @@ export async function convertFiles(
         t('Converting image {n} of {total}...', { n: i + 1, total: files.length })
       );
       const outBlob = await convertSingleImageViaCanvas(file);
-      zippedFiles.push({ fileName: formatConvertedImageFileName(file.name, ext, usedNames), blob: outBlob });
+      zippedFiles.push({ fileName: formatConvertedImageFileName(file.name, ext, usedNames), blob: outBlob, fileIndex: i });
       await yieldToMain();
     }
 
@@ -2251,6 +2257,7 @@ export async function convertFiles(
         onProgress?.(100, t('Done'));
         return { blob, fileName: `${baseName}.pdf`, mimeType: 'application/pdf', pageCount, note };
       } catch (error) {
+        if (error instanceof JobStopped) throw error;
         // Better a plain PDF with all the text than none.
         console.error('Could not keep the layout of this Word file:', error);
         layoutNote = t('The layout of this Word file could not be kept, so the PDF has a simple layout.');
@@ -2535,6 +2542,7 @@ ${rendered}
           };
         }
       } catch (error) {
+        if (error instanceof JobStopped) throw error;
         // Better a plain table with all the text than no PDF.
         console.error('Could not keep the look of this spreadsheet:', error);
       }

@@ -531,9 +531,104 @@ const EMAIL_REGEX = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g;
 // The second form is for numbers that end in a short group: 0912 345 678, 0171 123 45 67, 0912.34.56.78 or 091 2345 678.
 const PHONE_REGEX =
   /(?<![\d-])(?:(?:\+?\d{1,3}[\s.-]?)?(?:\(\d{2,4}\)|\d{2,4})[\s.-]?\d{3,4}[\s.-]?\d{4}(?![\d-])|(?<!\d[\s.,])(?:\+\d{1,3}[\s.-]?|0)\d{2,3}[\s.-](?:\d{3}[\s.-](?:\d{3}|\d{2}[\s.-]\d{2})|\d{2}(?:[\s.-]\d{2}){2,3}|\d{4}[\s.-]\d{2,3})(?![\d-]))/g;
-const SSN_OR_ID_REGEX =
-  // The second form is the 12-digit Vietnamese citizen ID, which starts with 0.
-  /(?:\b\d{3}[-\s]\d{2}[-\s]\d{4}\b|(?<![\d.,-])0\d{2}([-\s.]?)\d{3}\1\d{3}\1\d{3}(?![\d-])|\b(?:\d{4}[-\s]?){3}\d{1,4}\b|\b(?:ID|PASSPORT|ACCT|TIN|EIN|DL)[-:\s#]*[A-Z0-9-]{5,14}\b)/gi;
+
+/** Papers with a personal number. A document that names one gets a closer look at all its numbers. */
+const ID_PAPERS =
+  'cmnd|cmtnd|cmt|cccd|ddcn|can\\s+cuoc|chung\\s+minh(?:\\s+thu)?|dinh\\s+danh|tuy\\s+than|ho\\s+chieu|passport|identity\\s+card';
+const NAMES_ID_PAPER = new RegExp(`(?<![a-z])(?:${ID_PAPERS})(?![a-z])`, 'i');
+/** What stands before a personal number, without accents. */
+const ID_LABELS = [
+  new RegExp(
+    `(?<![a-z])(?:id|ssn|acct|account|stk|tai\\s+khoan|mst|ma\\s+so\\s+thue|gplx|lai\\s+xe|bang\\s+lai|bhxh|bhyt|bao\\s+hiem\\s+(?:xa\\s+hoi|y\\s+te)|${ID_PAPERS})(?![a-z])`,
+    'gi'
+  ),
+  // Only in capitals: "tin" is Vietnamese for news, and "THÔNG TIN" for information.
+  /(?<![A-Za-z]|(?:THONG|BAN)\s+)(?:TIN|EIN|DL)(?![A-Za-z])/g,
+];
+// At most one colon between the two, or the number belongs to the next field.
+const LABELLED_ID =
+  /^([^\d:;|]{0,30}?:?[^\d:;|]{0,12}?)(?<![a-z\d])(\d{3}([ .-]?)\d{3}\3\d{3}(?:\3\d{3})?|\d(?: {1,3}\d){8}(?:(?: {1,3}\d){3})?|\d{2,}(?:[ .]\d{2,}(?!\/))+(?:-\d+)?|(?=[a-z-]*\d)[a-z\d]+(?:-[a-z\d]+)*)(?![a-z\d]|[.,/-]\d)/i;
+/** Words that can stand right before the number, as in "Passport No. 123". */
+const ONLY_NUMBER_WORDS = /^(?:[^a-z]|(?<![a-z])(?:so|no|nr|num|number|card|code|ca\s+nhan|cong\s+dan|nhan\s+dan)(?![a-z]))*$/i;
+const DATE = /^(?:\d{1,2}([ .-])\d{1,2}\1\d{2,4}|\d{4}([ .-])\d{1,2}\2\d{1,2})$/;
+const MONEY_BEFORE = /(?:[₫$€£¥]|(?<![a-z])(?:vnd|usd|eur))\s*$/i;
+const MONEY_AFTER = /^\s*(?:[₫$€£¥%]|(?:d|dong|vnd|usd|eur)(?![a-z]))/i;
+
+// Numbers known by their shape alone.
+const SSN = /\b\d{3}[-\s]\d{2}[-\s]\d{4}\b/g;
+const CARD = /\b(?:\d{4}[-\s]?){3}\d{1,4}\b/g;
+/** Vietnamese citizen IDs have 12 digits and start with 0. */
+const CITIZEN_ID = /(?<![\d.,-])0\d{2}([-\s.]?)\d{3}\1\d{3}\1\d{3}(?![\d-])/g;
+/** Older Vietnamese ID cards have 9 digits and start with a province from 01 to 38. */
+const OLD_ID = /(?<!\w|\d[-.,/])(?:0[1-9]|[12]\d|3[0-8])\d{7}(?!\w|[-.,/]\d)/g;
+/** With gaps only when it starts with 0, because amounts are written that way too. */
+const OLD_ID_IN_GROUPS = /(?<!\w|\d[-.,/\s])0\d{2}([-\s.])\d{3}\1\d{3}(?!\w|[-.,/]\d|\s\d{2,4}(?![\d./-]))/g;
+/** Vietnamese passports: one capital letter, then 7 digits or, on newer ones, 8. */
+const PASSPORT = /(?<![\w-])[A-Z]\d{7,8}(?![\w-])/g;
+/** Only trusted in a document that names an ID paper somewhere. */
+const NEAR_ID_PAPERS = [
+  /(?<!\w|\d[-.,/])\d{9}(?!\w|[-.,/]\d)/g,
+  /(?<!\w|\d[-.,/\s])\d{3} \d{3} \d{3}(?!\w|[-.,/]\d|\s\d{2,4}(?![\d./-]))/g,
+  /(?<!\w|\d\s)\d(?: \d){8}(?:(?: \d){3})?(?!\w|\s\d)/g,
+  /(?<![\w-])[A-Z]{2}\d{6,7}(?![\w-])/g,
+];
+
+/** The text without accents, and the place each of its letters came from: PDFs store "ế" as one, two or three letters. */
+function dropAccents(text: string): { plain: string; from: number[] } {
+  let plain = '';
+  const from: number[] = [];
+  for (let i = 0; i < text.length; i++) {
+    const letters = text[i].normalize('NFD').replace(/\p{M}/gu, '').replace('đ', 'd').replace('Đ', 'D');
+    for (let k = 0; k < letters.length; k++) from.push(i);
+    plain += letters;
+  }
+  return { plain, from };
+}
+
+/** Start and end of every ID, card, tax, licence and account number in a line. */
+function findIdNumbers(text: string, namesIdPaper: boolean): [number, number][] {
+  const { plain, from } = dropAccents(text);
+  const found: [number, number][] = [];
+  const add = (start: number, end: number) => {
+    if (!found.some(([s, e]) => start < e && end > s)) found.push([start, end]);
+  };
+  const isMoney = (start: number, end: number) =>
+    MONEY_BEFORE.test(plain.slice(0, start)) || MONEY_AFTER.test(plain.slice(end));
+
+  for (const label of ID_LABELS.flatMap((names) => [...plain.matchAll(names)])) {
+    const after = label.index + label[0].length;
+    const [, between, value] = LABELLED_ID.exec(plain.slice(after)) ?? [];
+    if (!value || DATE.test(value)) continue;
+    const digits = value.replace(/\D/g, '').length;
+    const isClose = ONLY_NUMBER_WORDS.test(between);
+    if (value.length < 5 || digits < (isClose ? 2 : 6) || digits > 20) continue;
+    // "Account balance: 15.000.000" is an amount, but "CMND: 125.678.901" is not.
+    const isAmount = /^(?:[1-9]\d{0,2}(?:\.\d{3})+|\d+\.\d{2})$/.test(value) && !(digits === 9 && NAMES_ID_PAPER.test(label[0]));
+    const start = after + between.length;
+    if (!isAmount && !isMoney(start, start + value.length)) add(start, start + value.length);
+  }
+
+  for (const shape of [SSN, CITIZEN_ID, CARD, PASSPORT, OLD_ID, OLD_ID_IN_GROUPS, ...(namesIdPaper ? NEAR_ID_PAPERS : [])]) {
+    for (const { index, 0: value } of plain.matchAll(shape)) {
+      const digits = value.replace(/\D/g, '');
+      if (shape === CARD && (digits.length < 13 || digits.length > 19)) continue;
+      // Round numbers without a name are amounts.
+      if (digits.length === 9 && (/^[1-9].*000$/.test(digits) || isMoney(index, index + value.length))) continue;
+      add(index, index + value.length);
+    }
+  }
+  return found.sort((a, b) => a[0] - b[0]).map(([start, end]) => [from[start], from[end - 1] + 1]);
+}
+
+const findWith = (pattern: RegExp, text: string): [number, number][] =>
+  [...text.matchAll(pattern)].map((m) => [m.index, m.index + m[0].length]);
+
+function findPhones(text: string): [number, number][] {
+  return findWith(PHONE_REGEX, text).filter(([start, end]) => {
+    const digits = text.slice(start, end).replace(/\D/g, '').length;
+    return digits >= 7 && digits <= 15;
+  });
+}
 
 export function detectSmartPatternsInDocumentLines(
   pages: PageExtractedLines[],
@@ -541,41 +636,22 @@ export function detectSmartPatternsInDocumentLines(
 ): RedactBox[] {
   const matches: RedactBox[] = [];
   let seq = 0;
+  const namesIdPaper =
+    kind === 'id-card' && pages.some((page) => page.lines.some(({ text }) => NAMES_ID_PAPER.test(dropAccents(text).plain)));
 
   for (const page of pages) {
     for (const line of page.lines) {
       // Long web addresses are full of numbers that only look like phones or IDs.
       if (line.behind === 'link' && !/^(?:mailto|tel):/i.test(line.text)) continue;
-      const regex =
+      const found =
         kind === 'email'
-          ? new RegExp(EMAIL_REGEX.source, 'g')
+          ? findWith(EMAIL_REGEX, line.text)
           : kind === 'phone'
-            ? new RegExp(PHONE_REGEX.source, 'g')
-            : new RegExp(SSN_OR_ID_REGEX.source, 'gi');
+            ? findPhones(line.text)
+            : findIdNumbers(line.text, namesIdPaper);
 
-      let m: RegExpExecArray | null;
-      while ((m = regex.exec(line.text)) !== null) {
-        const raw = m[0];
-        if (kind === 'phone') {
-          const digits = raw.replace(/\D/g, '');
-          if (digits.length < 7 || digits.length > 15) continue;
-        }
-        if (kind === 'id-card') {
-          const digits = raw.replace(/\D/g, '');
-          const isExplicitPrefixedId = /^(?:ID|PASSPORT|ACCT|TIN|EIN|DL)/i.test(raw);
-          const isSsn = /^\d{3}[-\s]\d{2}[-\s]\d{4}$/.test(raw);
-          const isCitizenId = /^0\d{11}$/.test(digits);
-          if (!isExplicitPrefixedId && !isSsn && !isCitizenId && (digits.length < 13 || digits.length > 19)) {
-            continue;
-          }
-        }
-
-        const rect = extractRectForLineMatch(
-          line,
-          m.index,
-          m.index + raw.length,
-          page
-        );
+      for (const [start, end] of found) {
+        const rect = extractRectForLineMatch(line, start, end, page);
         if (rect) {
           seq++;
           matches.push({
@@ -583,7 +659,7 @@ export function detectSmartPatternsInDocumentLines(
             pageNumber: page.pageNumber,
             ...rect,
             source: kind,
-            label: raw.trim(),
+            label: line.text.slice(start, end).trim(),
             enabled: true,
           });
         }
@@ -960,7 +1036,8 @@ export async function applyRedactionsToPdf(
   const pdfDoc = await loadPdfForEditing(sourceFile);
   const note = brokenSignatureNote(isSigned(pdfDoc) ? [sourceFile.name] : []);
   const totalPages = pdfDoc.getPageCount();
-  for (const { pageIndex, width, height, picture } of redactedPages) {
+  for (const [at, { pageIndex, width, height, picture }] of redactedPages.entries()) {
+    onProgress?.(Math.round(82 + (at / redactedPages.length) * 11), t('Building permanently redacted PDF...'));
     const image = await pdfDoc.embedPng(await picture.arrayBuffer());
     // Finished right away, or pdf-lib keeps every page unpacked in memory until the end.
     await image.embed();

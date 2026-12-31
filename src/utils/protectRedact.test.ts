@@ -268,6 +268,61 @@ test('detects 12-digit Vietnamese citizen IDs in full', () => {
   assert.deepEqual(detect('Order 112345678901, 0123456789012, 0912345678'), ['0123456789012']);
 });
 
+test('finds passports, old 9-digit ID cards and other personal numbers by their Vietnamese and English names', () => {
+  const detect = (...texts: string[]) =>
+    detectSmartPatternsInDocumentLines(
+      [
+        {
+          pageNumber: 1,
+          lines: texts.flatMap((str, i) =>
+            buildTextLinesFromSpans(1, [{ str, xPct: 0.1, yPct: 0.1 + i * 0.05, wPct: 0.5, hPct: 0.02 }])
+          ),
+        },
+      ],
+      'id-card'
+    ).map((box) => box.label);
+
+  const found: Record<string, string> = {
+    'Hộ chiếu: C1234567': 'C1234567',
+    ['Hộ chiếu số C1234567 cấp ngày 01/02/2020'.normalize('NFD')]: 'C1234567',
+    'Số hộ chiếu (Passport No.): P01234567': 'P01234567',
+    'Passport number: 561234567': '561234567',
+    'Số CMND: 125678901 cấp ngày 01/02/2010': '125678901',
+    'CMND: 125.678.901': '125.678.901',
+    'CMND: 012345678 01/02/2010': '012345678',
+    'Giấy CMND số: 0 1 2 3 4 5 6 7 8': '0 1 2 3 4 5 6 7 8',
+    'Nguyễn Văn An, 125678901, Hà Nội': '125678901',
+    'Ông An – 012 345 678': '012 345 678',
+    'Mã số thuế: 0312345678-001': '0312345678-001',
+    'Số tài khoản: 0011 0022 33445 Vietcombank': '0011 0022 33445',
+    'Giấy phép lái xe số 790123456789': '790123456789',
+    'Số thẻ BHYT: DN4797912345678': 'DN4797912345678',
+    'Employee ID: NV0123': 'NV0123',
+  };
+  for (const [text, number] of Object.entries(found)) assert.deepEqual(detect(text), [number], text);
+
+  // Numbers in a column whose heading names an ID paper.
+  assert.deepEqual(detect('Họ tên | Số CMND/Hộ chiếu', 'An 512345678', 'Bình EA1234567'), ['512345678', 'EA1234567']);
+
+  for (const text of [
+    'Tổng cộng: 150000000',
+    'Giá 125678901 đồng',
+    'USD 125678901',
+    'Thành tiền 125.678.901',
+    'Lệ phí cấp hộ chiếu: 200.000 đồng',
+    'Số dư tài khoản: 15.000.000',
+    'CMND cấp ngày 01.02.2010',
+    'CMND: ........ Điện thoại: 0912345678',
+    'Thông tin chung',
+    'They were identified, ideally at home',
+    'Đơn hàng 512345678',
+    'Phone 024 382 512 34',
+    '0 1 2 3 4 5 6 7 8',
+  ]) {
+    assert.deepEqual(detect(text), [], text);
+  }
+});
+
 test('search also finds what comments say and where links lead, without mistaking them for page text', async () => {
   const doc = await PDFDocument.create();
   const page = doc.addPage([300, 300]);
