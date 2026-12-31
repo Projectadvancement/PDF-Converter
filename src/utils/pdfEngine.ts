@@ -399,7 +399,7 @@ export async function splitOrModifyPdf(
     onProgress?.(100, t('Done'));
     return {
       blob: zipBlob,
-      fileName: `${baseName}-split-pages.zip`,
+      fileName: `${baseName}${isRenamed(file) ? '' : '-split-pages'}.zip`,
       mimeType: 'application/zip',
       isZip: true,
       zippedFiles: zipped,
@@ -435,7 +435,7 @@ export async function splitOrModifyPdf(
 
   return {
     blob,
-    fileName: `${baseName}-extracted.pdf`,
+    fileName: `${baseName}${isRenamed(file) ? '' : '-extracted'}.pdf`,
     mimeType: 'application/pdf',
     pageCount: validPages.length,
     note,

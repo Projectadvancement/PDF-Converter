@@ -30,6 +30,14 @@ test('renameResult names finished results after the new name', async () => {
   assert.match(await many!.blob.text(), /B-2\.pdf/);
   assert.equal((await renameResult(zip, files, 2, 'z.docx'))?.batch?.[2].sourceName, 'z.docx');
 
+  const parts = [pdf('a-part-001.pdf'), pdf('a-part-002.pdf')];
+  const split = { ...zip, fileName: 'a-split-pages.zip', zippedFiles: parts, batch: parts.map((output) => ({ sourceName: 'a.pdf', output })) };
+  const named = await renameResult(split, [file('a.pdf')], 0, 'New.pdf');
+  assert.equal(named?.fileName, 'New.zip');
+  assert.deepEqual(named?.zippedFiles?.map(({ fileName }) => fileName), ['New-part-001.pdf', 'New-part-002.pdf']);
+  assert.equal(named?.batch?.[1].output?.fileName, 'New-part-002.pdf');
+  assert.equal((await renameResult(pdf('a-extracted.pdf'), [file('a.pdf')], 0, 'New.pdf'))?.fileName, 'New.pdf');
+
   const photos = [file('p.jpg'), file('q.jpg')];
   assert.equal((await renameResult(pdf('p-images.pdf'), photos, 0, 'Trip.jpg'))?.fileName, 'Trip.pdf');
   assert.equal((await renameResult(pdf('p-images.pdf'), photos, 1, 'Trip.jpg'))?.fileName, 'p-images.pdf');

@@ -25,6 +25,11 @@ export interface VisualStampRect {
   hPct: number;
 }
 
+export interface PageSize {
+  width: number;
+  height: number;
+}
+
 export interface PlacedStamp {
   id: string;
   pageNumber: number;
@@ -39,6 +44,8 @@ export interface PlacedStamp {
   text?: string;
   colorHex: string;
   aspectRatio: number;
+  /** The same for all copies that "Put on all pages" made of one stamp. */
+  groupId?: string;
 }
 
 export interface MappedPdfPlacement {
@@ -207,6 +214,36 @@ export function clampStampRect(rect: VisualStampRect): VisualStampRect {
   const xPct = Math.min(1 - wPct, Math.max(0, rect.xPct));
   const yPct = Math.min(1 - hPct, Math.max(0, rect.yPct));
   return { xPct, yPct, wPct, hPct };
+}
+
+/**
+ * The same stamp on a page of another size: as big on paper as before, and as close to the same edges.
+ * It only shrinks where the page is too small for it.
+ */
+export function fitStampToPage(rect: VisualStampRect, from: PageSize, to: PageSize): VisualStampRect {
+  const width = rect.wPct * from.width;
+  const height = rect.hPct * from.height;
+  const shrink = Math.min(1, (0.95 * to.width) / width, (0.95 * to.height) / height);
+  const wPct = (width * shrink) / to.width;
+  const hPct = (height * shrink) / to.height;
+  const place = (start: number, size: number, newSize: number) => (size < 1 ? (start / (1 - size)) * (1 - newSize) : 0);
+  return { xPct: place(rect.xPct, rect.wPct, wPct), yPct: place(rect.yPct, rect.hPct, hPct), wPct, hPct };
+}
+
+/** Copies one stamp to the same spot on every page. Copies made from it earlier are replaced. */
+export function putStampOnAllPages(stamps: PlacedStamp[], stampId: string, pageSizes: PageSize[]): PlacedStamp[] {
+  const source = stamps.find(({ id }) => id === stampId);
+  const from = source && pageSizes[source.pageNumber - 1];
+  if (!source || !from) return stamps;
+  const groupId = source.groupId ?? source.id;
+  const copies = pageSizes.flatMap((to, i) =>
+    i + 1 === source.pageNumber
+      ? []
+      : { ...source, ...fitStampToPage(source, from, to), id: `${groupId}-page-${i + 1}`, pageNumber: i + 1, groupId }
+  );
+  return stamps.flatMap((stamp) =>
+    stamp === source ? [{ ...source, groupId }, ...copies] : stamp.groupId === groupId ? [] : stamp
+  );
 }
 
 export function resizeStampRect(

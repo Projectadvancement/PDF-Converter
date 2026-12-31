@@ -170,6 +170,8 @@ export const VIETNAMESE = {
   'New name for {name}': 'Tên mới cho {name}',
   'Name the new file': 'Đặt tên cho tệp mới',
   'Save the name': 'Lưu tên',
+  'New file:': 'Tệp mới:',
+  'Preview page {page}': 'Xem trang {page}',
   Undo: 'Hoàn tác',
   'Try with Sample PDF': 'Thử với PDF mẫu',
   'Please select a valid PDF (.pdf) file.': 'Vui lòng chọn một tệp PDF (.pdf).',
@@ -514,6 +516,11 @@ export const VIETNAMESE = {
   'Remove All': 'Bỏ hết',
   'No stamps placed yet. Create a signature, date, or text stamp above, then drag and resize it directly on the page.':
     'Chưa có gì trên trang. Hãy tạo chữ ký, ngày tháng hoặc dòng chữ ở trên, rồi kéo và chỉnh cỡ ngay trên trang.',
+  'Put on all pages': 'Đặt lên mọi trang',
+  'All pages': 'Mọi trang',
+  'Remove {name} from all pages': 'Bỏ {name} ở mọi trang',
+  'If you move it on one page, press the button again to use that spot on every page.':
+    'Nếu bạn dời nó ở một trang, hãy bấm lại nút này để mọi trang dùng vị trí đó.',
   'Remove {name} on page {page}': 'Bỏ {name} ở trang {page}',
   'Apply & Protect PDF': 'Hoàn tất PDF',
   '{n} stamp on this page': '{n} dấu trên trang này',

@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  fitStampToPage,
+  type PlacedStamp,
+  putStampOnAllPages,
   clampStampRect,
   getUprightPageDimensions,
   mapVisualRectToPdfImage,
@@ -131,4 +134,27 @@ test('shouldAutoRenderProtectPreview pauses auto-preview above 25 MB or 50 pages
     shouldAutoRenderProtectPreview(500 * 1024, PROTECT_PREVIEW_MAX_PAGES + 1),
     false
   );
+});
+
+test('fitStampToPage keeps the size on paper and the distance to the edges', () => {
+  const a4 = { width: 600, height: 800 };
+  const rect = { xPct: 0.7, yPct: 0.9, wPct: 0.3, hPct: 0.1 };
+  const wide = fitStampToPage(rect, a4, { width: 800, height: 600 });
+  assert.ok(Math.abs(wide.wPct * 800 - 180) < 1e-9 && Math.abs(wide.hPct * 600 - 80) < 1e-9);
+  assert.ok(Math.abs(wide.xPct + wide.wPct - 1) < 1e-9 && Math.abs(wide.yPct + wide.hPct - 1) < 1e-9);
+  const tiny = fitStampToPage(rect, a4, { width: 100, height: 800 });
+  assert.ok(tiny.wPct <= 0.95 && Math.abs((tiny.wPct * 100) / (tiny.hPct * 800) - 180 / 80) < 1e-9);
+});
+
+test('putStampOnAllPages replaces its earlier copies and leaves other stamps alone', () => {
+  const size = { width: 600, height: 800 };
+  const stamp = (id: string, pageNumber: number): PlacedStamp => ({
+    id, pageNumber, kind: 'text', label: id, xPct: 0.1, yPct: 0.1, wPct: 0.2, hPct: 0.05, colorHex: '#000000', aspectRatio: 4,
+  });
+  const once = putStampOnAllPages([stamp('a', 2), stamp('b', 1)], 'a', [size, size, size]);
+  assert.deepEqual(once.map(({ pageNumber, label }) => label + pageNumber), ['a2', 'a1', 'a3', 'b1']);
+  const moved = once.map((s) => (s.label === 'a' && s.pageNumber === 3 ? { ...s, xPct: 0.5 } : s));
+  const again = putStampOnAllPages(moved, moved[2].id, [size, size, size]).filter(({ label }) => label === 'a');
+  assert.equal(new Set(again.map(({ id }) => id)).size, 3);
+  assert.ok(again.every(({ xPct }) => Math.abs(xPct - 0.5) < 1e-9));
 });
