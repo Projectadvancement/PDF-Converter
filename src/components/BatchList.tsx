@@ -4,6 +4,7 @@ import type { BatchEntry } from '../utils/batch';
 import { fitsLimit } from '../utils/compressionPresets';
 import { formatFileSize } from '../utils/formatters';
 import { t } from '../utils/i18n';
+import { FileTips } from './FileTips';
 
 interface BatchListProps {
   entries: BatchEntry[];
@@ -20,7 +21,7 @@ export const BatchList: React.FC<BatchListProps> = ({ entries, shown, onShow, on
     className="mt-5 max-h-96 divide-y divide-slate-100 overflow-y-auto rounded-lg border border-slate-200 dark:divide-slate-800 dark:border-slate-700"
   >
     {entries.map((entry, idx) => {
-      const { output, error, sourceName } = entry;
+      const { output, error, troubles, sourceName } = entry;
       if (!output) {
         return (
           <li key={idx} className="flex items-start gap-3 bg-rose-50/60 px-3 py-2.5 dark:bg-rose-950/20">
@@ -28,6 +29,7 @@ export const BatchList: React.FC<BatchListProps> = ({ entries, shown, onShow, on
             <div className="min-w-0 text-xs">
               <div className="truncate font-semibold text-slate-900 dark:text-white">{sourceName}</div>
               <p className="mt-0.5 text-rose-700 dark:text-rose-300">{error}</p>
+              {troubles && <FileTips troubles={troubles} opensItself={entry === entries.find((other) => other.error)} />}
             </div>
           </li>
         );

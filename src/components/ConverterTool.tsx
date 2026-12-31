@@ -37,6 +37,8 @@ import { ResultCard } from './ResultCard';
 import { SelectedFiles } from './SelectedFiles';
 import { StepHeader } from './StepHeader';
 import { runBatch } from '../utils/batch';
+import type { Trouble } from '../utils/fileTrouble';
+import { useError } from '../utils/useError';
 import { useJob } from '../utils/useJob';
 import { renameFile, renameResult } from '../utils/renameFile';
 import { t } from '../utils/i18n';
@@ -76,12 +78,13 @@ export const ConverterTool: React.FC<ConverterToolProps> = ({
   const [toFormat, setToFormat] = useState<TargetFormat>(initialTo);
   const [files, setFiles] = useState<File[]>([]);
   const [skippedNote, setSkippedNote] = useState('');
+  const [skippedTroubles, setSkippedTroubles] = useState<Trouble[]>([]);
   const [imagePageSize, setImagePageSize] = useState<ImagePageSize>('a4');
   const [documentTier, setDocumentTier] = useState<DocumentQualityTier>('standard');
   const [imageOutputMode, setImageOutputMode] = useState<ImageOutputMode>('individual');
 
-  const [error, setError] = useState<string | null>(null);
-  const { processing, progress, statusMsg, run, cancel } = useJob(setError);
+  const [error, setError, troubles] = useError();
+  const { processing, progress, statusMsg, run, cancel } = useJob(setError, files);
   const [result, setResult] = useState<ConversionOutput | null>(null);
 
   useEffect(() => {
@@ -111,14 +114,14 @@ export const ConverterTool: React.FC<ConverterToolProps> = ({
     // Files go together as long as there is a format that all of them can become.
     const accepted = [...already];
     const formats = already.map(formatOf);
-    const skipped: string[] = [];
+    const skipped: File[] = [];
     for (const file of picked) {
       const format = detectSourceFormat(file.name, file.type);
       if (format && getSharedTargets([...formats, format]).length > 0) {
         accepted.push(file);
         formats.push(format);
       } else {
-        skipped.push(file.name);
+        skipped.push(file);
       }
     }
     if (accepted.length === 0) {
@@ -126,7 +129,8 @@ export const ConverterTool: React.FC<ConverterToolProps> = ({
         t(
           'Unsupported file type for "{name}". Supported formats: PDF, DOCX, PowerPoint (.pptx), Excel (.xlsx, .xls), CSV, Markdown (.md), TXT, PNG, JPG, and WebP.',
           { name: picked[0].name }
-        )
+        ),
+        picked.map((file) => ({ file }))
       );
       return;
     }
@@ -137,10 +141,11 @@ export const ConverterTool: React.FC<ConverterToolProps> = ({
       setToFormat(targets[0]);
     }
     setFiles(accepted);
+    setSkippedTroubles(skipped.map((file) => ({ file })));
     setSkippedNote(
       skipped.length > 0
         ? t('Not added, because they cannot become the same format as the others: {names}. Convert them separately.', {
-            names: skipped.join(', '),
+            names: skipped.map(({ name }) => name).join(', '),
           })
         : ''
     );
@@ -524,6 +529,7 @@ export const ConverterTool: React.FC<ConverterToolProps> = ({
               })}
               accept={acceptAll}
               skippedNote={skippedNote}
+              skippedTroubles={skippedTroubles}
               onAdd={(more) => handleFilesSelected(more, files)}
               onRemove={(idx) => handleFilesSelected([], files.filter((_, i) => i !== idx))}
               onRename={(idx, typed) => void handleRename(idx, typed)}
@@ -625,6 +631,7 @@ export const ConverterTool: React.FC<ConverterToolProps> = ({
           progress={progress}
           statusMessage={statusMsg}
           error={error}
+          troubles={troubles}
           result={result}
           onReset={handleReset}
           onCancel={cancel}

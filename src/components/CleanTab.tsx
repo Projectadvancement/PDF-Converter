@@ -4,9 +4,11 @@ import { formatFileSize } from '../utils/formatters';
 import { cleanPdf, type CleanResult } from '../utils/protectClean';
 import { createSamplePdf } from '../utils/sampleGenerator';
 import { DropZone } from './DropZone';
+import { FileTips } from './FileTips';
 import { FileName } from './FileName';
 import { JobProgress } from './JobProgress';
 import { ProtectPreviewCard } from './ProtectPreviewCard';
+import { useError } from '../utils/useError';
 import { useJob } from '../utils/useJob';
 import { useNewName } from '../utils/useNewName';
 import { t } from '../utils/i18n';
@@ -34,8 +36,8 @@ export const CleanTab: React.FC<CleanTabProps> = ({ initialFile, onStepChange })
   const [sourceFile, setSourceFile] = useState<File | null>(initialFile);
   const [choices, setChoices] = useState({ removeDetails: true, removeHiddenContent: true });
 
-  const [error, setError] = useState<string | null>(null);
-  const { processing, progress, statusMsg, run, cancel } = useJob(setError);
+  const [error, setError, troubles] = useError();
+  const { processing, progress, statusMsg, run, cancel } = useJob(setError, sourceFile ? [sourceFile] : []);
   const [result, setResult] = useState<CleanResult | null>(null);
   const { shownName, named, rename } = useNewName(sourceFile, setResult);
 
@@ -223,6 +225,7 @@ export const CleanTab: React.FC<CleanTabProps> = ({ initialFile, onStepChange })
               className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800 dark:border-rose-900/80 dark:bg-rose-950/40 dark:text-rose-200"
             >
               {error}
+              <FileTips troubles={troubles} />
             </div>
           )}
 

@@ -6,10 +6,13 @@ import { createSamplePdf, createSecondSamplePdf } from '../utils/sampleGenerator
 import { DropZone } from './DropZone';
 import { FileName } from './FileName';
 import { FilePreview } from './FilePreview';
+import { FileTips } from './FileTips';
 import { ResultCard } from './ResultCard';
 import { StepHeader } from './StepHeader';
 import { UndoButton } from './UndoButton';
 import { errorText } from '../utils/errorText';
+import { type Trouble, troublesOf } from '../utils/fileTrouble';
+import { useError } from '../utils/useError';
 import { useJob } from '../utils/useJob';
 import { useUndo } from '../utils/useUndo';
 import { cleanName } from '../utils/renameFile';
@@ -51,9 +54,10 @@ export const MergeTool: React.FC<MergeToolProps> = ({ initialFiles, onBack }) =>
   const [details, setDetails] = useState<Record<string, FileDetails>>({});
   const items = queue.map((item) => ({ ...item, ...details[item.id] }));
   const [dragIndex, setDragIndex] = useState<number | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const { processing, progress, statusMsg, run, cancel } = useJob(setError);
+  const [error, setError, troubles, addError] = useError();
+  const { processing, progress, statusMsg, run, cancel } = useJob(setError, items.map(({ file }) => file));
   const [skippedNote, setSkippedNote] = useState('');
+  const [skippedTroubles, setSkippedTroubles] = useState<Trouble[]>([]);
   const [result, setResult] = useState<ConversionOutput | null>(null);
   const [previewed, setPreviewed] = useState<File | null>(null);
   const [typedName, setTypedName] = useState<string>();
@@ -66,15 +70,16 @@ export const MergeTool: React.FC<MergeToolProps> = ({ initialFiles, onBack }) =>
       return format && MERGEABLE.includes(format);
     });
     if (usable.length === 0) {
-      setError(t('Please choose PDF, Word (.docx) or picture files (PNG, JPG, WebP).'));
+      setError(t('Please choose PDF, Word (.docx) or picture files (PNG, JPG, WebP).'), files.map((file) => ({ file })));
       return;
     }
-    const skipped = files.filter((file) => !usable.includes(file)).map((file) => file.name);
+    const skipped = files.filter((file) => !usable.includes(file));
+    setSkippedTroubles(skipped.map((file) => ({ file })));
     setSkippedNote(
       skipped.length > 0
         ? t(
             'Not added, because only PDF, Word (.docx) and picture files can be merged: {names}. Convert can turn many other files into PDF first.',
-            { names: skipped.join(', ') }
+            { names: skipped.map(({ name }) => name).join(', ') }
           )
         : ''
     );
@@ -104,7 +109,7 @@ export const MergeTool: React.FC<MergeToolProps> = ({ initialFiles, onBack }) =>
         } catch (err) {
           const reason = errorText(err, t('"{name}" could not be turned into PDF.', { name: file.name }));
           changeQueueAndSteps((prev) => prev.filter((item) => item.id !== id));
-          setError((prev) => [prev, reason].filter(Boolean).join('\n'));
+          addError(reason, troublesOf([file], err));
           continue;
         }
       }
@@ -277,6 +282,7 @@ export const MergeTool: React.FC<MergeToolProps> = ({ initialFiles, onBack }) =>
                 {skippedNote}
               </p>
             )}
+            {skippedNote && <FileTips troubles={skippedTroubles} />}
 
             <ul className="mt-4 divide-y divide-slate-100 dark:divide-slate-800">
               {items.map((item, idx) => (
@@ -417,6 +423,7 @@ export const MergeTool: React.FC<MergeToolProps> = ({ initialFiles, onBack }) =>
           progress={progress}
           statusMessage={statusMsg}
           error={error}
+          troubles={troubles}
           result={result}
           onReset={handleReset}
           onCancel={cancel}

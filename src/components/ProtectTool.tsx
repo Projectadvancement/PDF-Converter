@@ -25,7 +25,8 @@ import {
   X,
 } from 'lucide-react';
 import { formatFileSize, limitRenderScale, MAX_SCREEN_PIXELS } from '../utils/formatters';
-import { describePdfError } from '../utils/loadPdf';
+import { troublesOf } from '../utils/fileTrouble';
+import { pdfError } from '../utils/loadPdf';
 import { openPdf, openPdfForEditing } from '../utils/openPdf';
 import {
   applyProtectStampsToPdf,
@@ -50,12 +51,14 @@ import { FileName } from './FileName';
 import { JobProgress } from './JobProgress';
 import { PrintButton } from './PrintButton';
 import { DropZone } from './DropZone';
+import { FileTips } from './FileTips';
 import { PageNumbersTab } from './PageNumbersTab';
 import { RedactTab } from './RedactTab';
 import { StepHeader } from './StepHeader';
 import { UndoButton } from './UndoButton';
 import { WatermarkTab } from './WatermarkTab';
 import { t } from '../utils/i18n';
+import { useError } from '../utils/useError';
 import { useJob } from '../utils/useJob';
 import { useNewName } from '../utils/useNewName';
 import { pageOfChange, useUndo } from '../utils/useUndo';
@@ -128,7 +131,7 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ initialFiles, startWit
   const [pageLoading, setPageLoading] = useState<boolean>(false);
   const [pageRendering, setPageRendering] = useState<boolean>(false);
   const [editorDocReadyTick, setEditorDocReadyTick] = useState<number>(0);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError, troubles] = useError();
 
   const editorPdfDocRef = useRef<pdfjsLib.PDFDocumentProxy | null>(null);
   const editorCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -192,7 +195,7 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ initialFiles, startWit
   } | null>(null);
 
   // Processing & Result State
-  const { processing, progress, statusMsg, run, cancel } = useJob(setError);
+  const { processing, progress, statusMsg, run, cancel } = useJob(setError, sourceFile ? [sourceFile] : []);
   const [protectedResult, setProtectedResult] = useState<{
     blob: Blob;
     fileName: string;
@@ -294,7 +297,8 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ initialFiles, startWit
         setEditorDocReadyTick((t) => t + 1);
       } catch (err) {
         if (!cancelled) {
-          setError(describePdfError(err, sourceFile.name));
+          const failure = pdfError(err, sourceFile.name);
+          setError(failure.message, troublesOf([sourceFile], failure));
           setPageLoading(false);
         }
       }
@@ -1601,6 +1605,7 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ initialFiles, startWit
                   className="mt-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800 dark:border-rose-900/80 dark:bg-rose-950/40 dark:text-rose-200"
                 >
                   {error}
+                  <FileTips troubles={troubles} />
                 </div>
               )}
 

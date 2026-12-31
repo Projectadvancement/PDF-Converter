@@ -1,10 +1,11 @@
-import React, { createContext, useContext } from 'react';
+import React, { createContext, useContext, useMemo } from 'react';
 import { FileSignature, Layers, Minimize2, RefreshCw, Scissors, X } from 'lucide-react';
 import type { ActiveTool } from './Header';
 import { detectSourceFormat } from '../utils/formatters';
 import { t } from '../utils/i18n';
 import { resultToFile } from '../utils/renameFile';
 import { type ToolId, toolsFor } from '../utils/toolsFor';
+import { FileTips } from './FileTips';
 
 interface ContinueValue {
   activeTool: ActiveTool;
@@ -79,7 +80,10 @@ export const ContinueWith: React.FC<{ result: FinishedFile & { zippedFiles?: Fin
 /** Asks what to do with files that were dropped or pasted on the home page, or opened from the computer's own file list. */
 export const OpenedFiles: React.FC<{ files: File[]; onClose: () => void }> = ({ files, onClose }) => {
   const known = files.filter((file) => detectSourceFormat(file.name, file.type));
-  const refused = files.filter((file) => !known.includes(file)).map(({ name }) => name);
+  const refused = useMemo(
+    () => files.filter((file) => !detectSourceFormat(file.name, file.type)).map((file) => ({ file })),
+    [files]
+  );
   return (
   <section className="mx-auto max-w-6xl px-4 pt-8 sm:px-6">
     <div
@@ -99,9 +103,10 @@ export const OpenedFiles: React.FC<{ files: File[]; onClose: () => void }> = ({ 
           </p>
           {refused.length > 0 && (
             <p role="alert" className="mt-1 break-words text-xs text-amber-700 dark:text-amber-300">
-              {t('The app cannot open this kind of file: {names}.', { names: refused.join(', ') })}
+              {t('The app cannot open this kind of file: {names}.', { names: refused.map(({ file }) => file.name).join(', ') })}
             </p>
           )}
+          <FileTips troubles={refused} />
         </div>
         <button
           type="button"

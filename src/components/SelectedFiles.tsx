@@ -1,10 +1,12 @@
 import React, { useId, useState } from 'react';
 import { Eye, FileText, Plus, Trash2 } from 'lucide-react';
 import { formatFileSize } from '../utils/formatters';
+import type { Trouble } from '../utils/fileTrouble';
 import { usePaste } from '../utils/usePaste';
 import { t } from '../utils/i18n';
 import { FileName } from './FileName';
 import { FilePreview } from './FilePreview';
+import { FileTips } from './FileTips';
 
 interface SelectedFilesProps {
   files: File[];
@@ -12,6 +14,7 @@ interface SelectedFilesProps {
   accept: string;
   pageCounts?: Map<File, number>;
   skippedNote: string;
+  skippedTroubles?: Trouble[];
   onAdd: (files: File[]) => void;
   onRemove: (index: number) => void;
   /** Gets the name as it was typed. */
@@ -26,6 +29,7 @@ export const SelectedFiles: React.FC<SelectedFilesProps> = ({
   accept,
   pageCounts,
   skippedNote,
+  skippedTroubles,
   onAdd,
   onRemove,
   onRename,
@@ -131,6 +135,7 @@ export const SelectedFiles: React.FC<SelectedFilesProps> = ({
           {skippedNote}
         </p>
       )}
+      {skippedNote && skippedTroubles && <FileTips troubles={skippedTroubles} />}
     </>
   );
 };

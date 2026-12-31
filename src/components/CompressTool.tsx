@@ -19,6 +19,7 @@ import { DropZone } from './DropZone';
 import { ResultCard } from './ResultCard';
 import { SelectedFiles } from './SelectedFiles';
 import { StepHeader } from './StepHeader';
+import { useError } from '../utils/useError';
 import { type Report, useJob } from '../utils/useJob';
 import { renameFile, renameResult } from '../utils/renameFile';
 import { t } from '../utils/i18n';
@@ -38,8 +39,8 @@ export const CompressTool: React.FC<CompressToolProps> = ({ initialFiles, startW
   const [level, setLevel] = useState<CompressionLevel>(DEFAULT_COMPRESSION_LEVEL);
   const [hasLimit, setHasLimit] = useState(startWithLimit);
   const [limitText, setLimitText] = useState('5');
-  const [error, setError] = useState<string | null>(null);
-  const { processing, progress, statusMsg, run, cancel } = useJob(setError);
+  const [error, setError, troubles] = useError();
+  const { processing, progress, statusMsg, run, cancel } = useJob(setError, files);
   const [result, setResult] = useState<ConversionOutput | CompressionOutput | null>(null);
 
   const addFiles = async (picked: File[]) => {
@@ -271,6 +272,7 @@ export const CompressTool: React.FC<CompressToolProps> = ({ initialFiles, startW
           progress={progress}
           statusMessage={statusMsg}
           error={error}
+          troubles={troubles}
           result={result}
           onReset={handleReset}
           onCancel={cancel}

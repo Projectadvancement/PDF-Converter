@@ -7,12 +7,14 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import type { BatchEntry } from '../utils/batch';
+import type { Trouble } from '../utils/fileTrouble';
 import { fitsLimit } from '../utils/compressionPresets';
 import { formatFileSize } from '../utils/formatters';
 import type { CompressionOutput, ConversionOutput } from '../utils/pdfEngine';
 import { BatchList } from './BatchList';
 import { ContinueWith } from './ContinueWith';
 import { ConvertResultPreview } from './ConvertResultPreview';
+import { FileTips } from './FileTips';
 import { JobProgress } from './JobProgress';
 import { PrintButton } from './PrintButton';
 import { t } from '../utils/i18n';
@@ -22,6 +24,7 @@ interface ResultCardProps {
   progress: number;
   statusMessage: string;
   error: string | null;
+  troubles: Trouble[];
   result: ConversionOutput | CompressionOutput | null;
   onReset: () => void;
   onCancel: () => void;
@@ -46,6 +49,7 @@ export const ResultCard: React.FC<ResultCardProps> = ({
   progress,
   statusMessage,
   error,
+  troubles,
   result,
   onReset,
   onCancel,
@@ -120,7 +124,7 @@ export const ResultCard: React.FC<ResultCardProps> = ({
               {t('Could not complete operation')}
             </h3>
             <p className="mt-1 whitespace-pre-line break-words text-sm text-rose-800 dark:text-rose-300">{error}</p>
-            <div className="mt-4">
+            <div className="mt-4 flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={onReset}
@@ -129,6 +133,7 @@ export const ResultCard: React.FC<ResultCardProps> = ({
                 <RotateCcw className="h-4 w-4" aria-hidden="true" />
                 {t('Clear / Try Another File')}
               </button>
+              <FileTips troubles={troubles} />
             </div>
           </div>
         </div>

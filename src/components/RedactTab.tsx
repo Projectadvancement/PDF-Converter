@@ -18,7 +18,8 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import { formatFileSize, limitRenderScale, MAX_SCREEN_PIXELS } from '../utils/formatters';
-import { describePdfError } from '../utils/loadPdf';
+import { troublesOf } from '../utils/fileTrouble';
+import { pdfError } from '../utils/loadPdf';
 import { openPdf, openPdfForEditing } from '../utils/openPdf';
 import type { ProtectOutputResult } from '../utils/protectExtras';
 import {
@@ -37,11 +38,13 @@ import {
   resizeRedactBoxRect,
 } from '../utils/protectRedact';
 import { DropZone } from './DropZone';
+import { FileTips } from './FileTips';
 import { FileName } from './FileName';
 import { JobProgress } from './JobProgress';
 import { ProtectPreviewCard } from './ProtectPreviewCard';
 import { UndoButton } from './UndoButton';
 import { type Phrase, t } from '../utils/i18n';
+import { useError } from '../utils/useError';
 import { useJob } from '../utils/useJob';
 import { useNewName } from '../utils/useNewName';
 import { pageOfChange, useUndo } from '../utils/useUndo';
@@ -91,8 +94,8 @@ export const RedactTab: React.FC<RedactTabProps> = ({ initialFile, onStepChange,
   } | null>(null);
 
   // Processing & Result
-  const [error, setError] = useState<string | null>(null);
-  const { processing, progress, statusMsg, run, cancel } = useJob(setError);
+  const [error, setError, troubles] = useError();
+  const { processing, progress, statusMsg, run, cancel } = useJob(setError, sourceFile ? [sourceFile] : []);
   const [result, setResult] = useState<ProtectOutputResult | null>(null);
   const { shownName, named, rename } = useNewName(sourceFile, setResult);
 
@@ -171,7 +174,8 @@ export const RedactTab: React.FC<RedactTabProps> = ({ initialFile, onStepChange,
         setDocReadyTick((t) => t + 1);
       } catch (err) {
         if (!cancelled) {
-          setError(describePdfError(err, sourceFile.name));
+          const failure = pdfError(err, sourceFile.name);
+          setError(failure.message, troublesOf([sourceFile], failure));
           setPageLoading(false);
         }
       }
@@ -316,7 +320,12 @@ export const RedactTab: React.FC<RedactTabProps> = ({ initialFile, onStepChange,
     } catch (err) {
       if (isReplaced()) return null;
       say(null);
-      setError(pdfDocRef.current ? t('Could not inspect text content on this PDF.') : describePdfError(err, sourceFile?.name ?? ''));
+      if (pdfDocRef.current || !sourceFile) {
+        setError(t('Could not inspect text content on this PDF.'));
+      } else {
+        const failure = pdfError(err, sourceFile.name);
+        setError(failure.message, troublesOf([sourceFile], failure));
+      }
       return null;
     } finally {
       if (!isReplaced()) setExtractingText(false);
@@ -1028,6 +1037,7 @@ export const RedactTab: React.FC<RedactTabProps> = ({ initialFile, onStepChange,
               className="mt-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800 dark:border-rose-900/80 dark:bg-rose-950/40 dark:text-rose-200"
             >
               {error}
+              <FileTips troubles={troubles} />
             </div>
           )}
 

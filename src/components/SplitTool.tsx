@@ -15,6 +15,8 @@ import { ResultCard } from './ResultCard';
 import { StepHeader } from './StepHeader';
 import { UndoButton } from './UndoButton';
 import { errorText } from '../utils/errorText';
+import { troublesOf } from '../utils/fileTrouble';
+import { useError } from '../utils/useError';
 import { useJob } from '../utils/useJob';
 import { renameFile, renameResult } from '../utils/renameFile';
 import { t } from '../utils/i18n';
@@ -184,8 +186,8 @@ export const SplitTool: React.FC<SplitToolProps> = ({ initialFiles, onBack }) =>
   const [everyText, setEveryText] = useState('2');
   const [previewPage, setPreviewPage] = useState<number | null>(null);
 
-  const [error, setError] = useState<string | null>(null);
-  const { processing, progress, statusMsg, run, cancel } = useJob(setError);
+  const [error, setError, troubles] = useError();
+  const { processing, progress, statusMsg, run, cancel } = useJob(setError, file ? [file] : []);
   const [result, setResult] = useState<ConversionOutput | null>(null);
 
   const loadPdf = async (files: File[]) => {
@@ -235,7 +237,7 @@ export const SplitTool: React.FC<SplitToolProps> = ({ initialFiles, onBack }) =>
       });
     } catch (err) {
       if (loadId !== loadIdRef.current) return;
-      setError(errorText(err, t('Failed to read PDF pages.')));
+      setError(errorText(err, t('Failed to read PDF pages.')), troublesOf([picked], err));
     } finally {
       if (loadId === loadIdRef.current) {
         showWaiting();
@@ -670,6 +672,7 @@ export const SplitTool: React.FC<SplitToolProps> = ({ initialFiles, onBack }) =>
           progress={progress}
           statusMessage={statusMsg}
           error={error}
+          troubles={troubles}
           result={result}
           onReset={handleReset}
           onCancel={cancel}
