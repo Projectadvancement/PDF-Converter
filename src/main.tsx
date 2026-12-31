@@ -2,8 +2,10 @@ import {createRoot} from 'react-dom/client';
 import App from './App.tsx';
 import './index.css';
 import {isVietnamese, t} from './utils/i18n';
+import {keepWorkingWhileHidden} from './utils/keepWorking';
 import {detectStandaloneMode, urlHasAppParam} from './utils/pwaUpdate';
 
+keepWorkingWhileHidden(window);
 if (isVietnamese) document.documentElement.lang = 'vi';
 document.title = t('PDF Converter — Offline PDF & Document Converter');
 
