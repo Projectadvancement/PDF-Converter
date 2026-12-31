@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Download, X } from 'lucide-react';
+import { Download, FileUp, X } from 'lucide-react';
 import { CompressTool } from './components/CompressTool';
 import { ContinueContext, OpenedFiles } from './components/ContinueWith';
 import { ConverterTool } from './components/ConverterTool';
@@ -11,8 +11,10 @@ import { SplitTool } from './components/SplitTool';
 import { useOfflineStatus, usePWAInstall } from './hooks/usePWA';
 import { RichText } from './components/RichText';
 import { UpdateNotice } from './components/UpdateNotice';
+import { detectSourceFormat } from './utils/formatters';
 import { t } from './utils/i18n';
 import { type NoticePlace, isUpdateNoticeOff, setUpdateNoticeOff } from './utils/updateNotice';
+import { usePaste } from './utils/usePaste';
 
 declare global {
   interface Window {
@@ -45,7 +47,8 @@ export default function App() {
   // Files that one tool passes on to the next. The id gives the next tool a fresh start, even if it is the same one.
   const [passedOn, setPassedOn] = useState<{ id: number; files: File[] } | null>(null);
 
-  // PDFs opened with the installed app from the computer's own file list. Chrome gives each such launch its own window.
+  // Files dropped or pasted on the home page, or PDFs opened with the installed app from the computer's own file list.
+  // Chrome gives each such launch its own window.
   const [openedFiles, setOpenedFiles] = useState<File[]>([]);
   useEffect(() => {
     window.launchQueue?.setConsumer(async ({ files }) => {
@@ -84,21 +87,37 @@ export default function App() {
     }
   }, [darkMode]);
 
-  // Without this, a file dropped beside the drop box makes the browser open it in place of the app,
-  // and everything loaded so far is lost.
+  const [isDropping, setIsDropping] = useState(false);
+  const takesFiles = activeTool === 'home' && !showUpdateNotice;
+  const openOnHome = (files: File[]) => {
+    setOpenedFiles(files);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+  usePaste(null, takesFiles ? openOnHome : null);
+
+  // The home page takes files anywhere. In a tool, a file dropped beside the drop box is ignored: without this,
+  // the browser would open it in place of the app, and everything loaded so far would be lost.
   useEffect(() => {
-    const ignoreStrayFile = (event: DragEvent) => {
+    const onDrag = (event: DragEvent) => {
       if (event.defaultPrevented || !event.dataTransfer?.types.includes('Files')) return;
       event.preventDefault();
-      event.dataTransfer.dropEffect = 'none';
+      const takes = takesFiles && !document.querySelector('[aria-modal=true]');
+      event.dataTransfer.dropEffect = takes ? 'copy' : 'none';
+      const isDrop = event.type === 'drop';
+      setIsDropping(takes && !isDrop);
+      if (takes && isDrop && event.dataTransfer.files.length > 0) openOnHome(Array.from(event.dataTransfer.files));
     };
-    window.addEventListener('dragover', ignoreStrayFile);
-    window.addEventListener('drop', ignoreStrayFile);
+    // Only when the pointer leaves the window, not when it goes from one part of the page to the next.
+    const onDragLeave = (event: DragEvent) => !event.relatedTarget && setIsDropping(false);
+    window.addEventListener('dragover', onDrag);
+    window.addEventListener('drop', onDrag);
+    window.addEventListener('dragleave', onDragLeave);
     return () => {
-      window.removeEventListener('dragover', ignoreStrayFile);
-      window.removeEventListener('drop', ignoreStrayFile);
+      window.removeEventListener('dragover', onDrag);
+      window.removeEventListener('drop', onDrag);
+      window.removeEventListener('dragleave', onDragLeave);
     };
-  }, []);
+  }, [takesFiles]);
 
   const handleSelectTool = (tool: ActiveTool, preset?: ConvertPreset, start?: ToolStart) => {
     if (preset) {
@@ -115,6 +134,8 @@ export default function App() {
       activeTool,
       continueWith: (tool: ActiveTool, files: File[]) => {
         setPassedOn((prev) => ({ id: (prev?.id ?? 0) + 1, files }));
+        // Photos from the home page should start with PDF, not with another kind of picture.
+        if (detectSourceFormat(files[0].name, files[0].type) !== 'pdf') setConvertPreset({ from: 'jpg', to: 'pdf' });
         setToolStart(undefined);
         setActiveTool(tool);
         window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -196,6 +217,14 @@ export default function App() {
         <div key={passedOn?.id} className="flex-1">
           {activeTool === 'home' && openedFiles.length > 0 && (
             <OpenedFiles files={openedFiles} onClose={() => setOpenedFiles([])} />
+          )}
+          {isDropping && (
+            <div className="pointer-events-none fixed inset-3 z-50 flex items-center justify-center rounded-2xl border-2 border-dashed border-rose-500 bg-rose-50/80 dark:border-rose-400 dark:bg-rose-950/70">
+              <p className="inline-flex items-center gap-3 text-2xl font-bold text-rose-700 dark:text-rose-200">
+                <FileUp className="h-8 w-8" aria-hidden="true" />
+                {t('Drop it anywhere')}
+              </p>
+            </div>
           )}
           {activeTool === 'home' && <HomeGrid onSelectTool={handleSelectTool} />}
           {activeTool === 'merge' && <MergeTool {...toolProps} />}
