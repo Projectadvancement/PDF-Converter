@@ -24,7 +24,7 @@ import {
   Type,
   X,
 } from 'lucide-react';
-import { formatFileSize } from '../utils/formatters';
+import { formatFileSize, limitRenderScale, MAX_SCREEN_PIXELS } from '../utils/formatters';
 import { describePdfError } from '../utils/loadPdf';
 import { openPdf, openPdfForEditing } from '../utils/openPdf';
 import {
@@ -330,7 +330,7 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ initialFiles, startWit
         const targetW = 760;
         const fitScale = Math.min(2.0, Math.max(0.85, targetW / Math.max(1, baseVp.width)));
         const dpr = Math.min(window.devicePixelRatio || 1, 2);
-        const viewport = page.getViewport({ scale: fitScale * dpr });
+        const viewport = page.getViewport({ scale: limitRenderScale(baseVp.width, baseVp.height, fitScale * dpr, MAX_SCREEN_PIXELS) });
 
         canvas.width = Math.max(1, Math.round(viewport.width));
         canvas.height = Math.max(1, Math.round(viewport.height));
@@ -458,7 +458,7 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ initialFiles, startWit
         const baseVp = page.getViewport({ scale: 1 });
         const fitScale = Math.min(1.75, Math.max(0.75, 680 / Math.max(1, baseVp.width)));
         const dpr = Math.min(window.devicePixelRatio || 1, 2);
-        const viewport = page.getViewport({ scale: fitScale * dpr });
+        const viewport = page.getViewport({ scale: limitRenderScale(baseVp.width, baseVp.height, fitScale * dpr, MAX_SCREEN_PIXELS) });
 
         canvas.width = Math.max(1, Math.round(viewport.width));
         canvas.height = Math.max(1, Math.round(viewport.height));

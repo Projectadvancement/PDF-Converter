@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Loader2, Printer } from 'lucide-react';
-import { errorText } from '../utils/errorText';
+import { describeBrowserError } from '../utils/errorText';
 import { t } from '../utils/i18n';
 import { mergePdfFiles } from '../utils/pdfEngine';
 
@@ -60,7 +60,7 @@ export const PrintButton: React.FC<{ result: FinishedFile & { zippedFiles?: Fini
       document.body.append(viewer);
     } catch (err) {
       setPreparing(false);
-      setError(errorText(err, t('This file could not be printed. Download it and print it from there.')));
+      setError(describeBrowserError(err) ?? t('This file could not be printed. Download it and print it from there.'));
     }
   };
   const latest = useRef(print);

@@ -10,7 +10,7 @@ import {
   RotateCcw,
   ShieldCheck,
 } from 'lucide-react';
-import { formatFileSize } from '../utils/formatters';
+import { formatFileSize, limitRenderScale, MAX_SCREEN_PIXELS } from '../utils/formatters';
 import { openPdf } from '../utils/openPdf';
 import {
   PROTECT_PREVIEW_MAX_BYTES,
@@ -158,7 +158,7 @@ export const ProtectPreviewCard: React.FC<ProtectPreviewCardProps> = ({
         const baseVp = page.getViewport({ scale: 1 });
         const fitScale = Math.min(1.75, Math.max(0.75, 680 / Math.max(1, baseVp.width)));
         const dpr = Math.min(window.devicePixelRatio || 1, 2);
-        const viewport = page.getViewport({ scale: fitScale * dpr });
+        const viewport = page.getViewport({ scale: limitRenderScale(baseVp.width, baseVp.height, fitScale * dpr, MAX_SCREEN_PIXELS) });
 
         canvas.width = Math.max(1, Math.round(viewport.width));
         canvas.height = Math.max(1, Math.round(viewport.height));

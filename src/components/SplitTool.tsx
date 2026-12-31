@@ -246,6 +246,8 @@ export const SplitTool: React.FC<SplitToolProps> = ({ initialFiles, onBack }) =>
 
   useEffect(() => {
     if (initialFiles) void loadPdf(initialFiles);
+    // Leaving the tool stops drawing the page pictures.
+    return () => void loadIdRef.current++;
   }, []);
 
   const handleLoadSample = async () => {

@@ -3,11 +3,11 @@ import type * as pdfjsLib from 'pdfjs-dist';
 import mammoth from 'mammoth';
 import * as XLSX from 'xlsx';
 import { ChevronLeft, ChevronRight, Eye, EyeOff, Loader2 } from 'lucide-react';
-import { getDefaultPreviewOpen, normalizePreviewText } from '../utils/formatters';
+import { getDefaultPreviewOpen, limitRenderScale, MAX_SCREEN_PIXELS, normalizePreviewText } from '../utils/formatters';
 import { openPdf } from '../utils/openPdf';
 import type { ConversionOutput } from '../utils/pdfEngine';
 import { PROTECT_PREVIEW_MAX_BYTES } from '../utils/protectPdf';
-import { errorText } from '../utils/errorText';
+import { AppError, errorText } from '../utils/errorText';
 import { describePdfError } from '../utils/loadPdf';
 import { t } from '../utils/i18n';
 
@@ -258,7 +258,7 @@ export const ConvertResultPreview: React.FC<ConvertResultPreviewProps> = ({ resu
               Math.min(MAX_PDF_SCALE, (canvas.parentElement!.clientWidth - WINDOW_PADDING) / width) * drawnZoom * dpr,
               Math.sqrt(MAX_CANVAS_PIXELS / (width * height))
             )
-          : fitScale * dpr;
+          : limitRenderScale(width, height, fitScale * dpr, MAX_SCREEN_PIXELS);
         const viewport = page.getViewport({ scale, rotation });
 
         // Drawn apart first, because the old picture would vanish until the new one is ready.
@@ -267,7 +267,7 @@ export const ConvertResultPreview: React.FC<ConvertResultPreviewProps> = ({ resu
         drawing.height = Math.max(1, Math.round(viewport.height));
         const ctx = drawing.getContext('2d', { alpha: false });
         const shownCtx = canvas.getContext('2d', { alpha: false });
-        if (!ctx || !shownCtx) throw new Error(t('Canvas 2D context unavailable.'));
+        if (!ctx || !shownCtx) throw new AppError(t('Canvas 2D context unavailable.'));
 
         ctx.fillStyle = '#FFFFFF';
         ctx.fillRect(0, 0, drawing.width, drawing.height);
@@ -465,7 +465,7 @@ export const ConvertResultPreview: React.FC<ConvertResultPreviewProps> = ({ resu
           const wb = XLSX.read(buf, { type: 'array' });
           const firstSheetName = wb.SheetNames[0];
           if (!firstSheetName) {
-            throw new Error(t('Spreadsheet contains no sheets.'));
+            throw new AppError(t('Spreadsheet contains no sheets.'));
           }
           const sheet = wb.Sheets[firstSheetName];
           const rawRows = XLSX.utils.sheet_to_json<unknown[]>(sheet, {

@@ -17,7 +17,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import { formatFileSize } from '../utils/formatters';
+import { formatFileSize, limitRenderScale, MAX_SCREEN_PIXELS } from '../utils/formatters';
 import { describePdfError } from '../utils/loadPdf';
 import { openPdf, openPdfForEditing } from '../utils/openPdf';
 import type { ProtectOutputResult } from '../utils/protectExtras';
@@ -206,7 +206,7 @@ export const RedactTab: React.FC<RedactTabProps> = ({ initialFile, onStepChange,
         const baseVp = page.getViewport({ scale: 1 });
         const fitScale = Math.min(1.8, Math.max(0.75, 700 / Math.max(1, baseVp.width)));
         const dpr = Math.min(window.devicePixelRatio || 1, 2);
-        const viewport = page.getViewport({ scale: fitScale * zoomScale * dpr });
+        const viewport = page.getViewport({ scale: limitRenderScale(baseVp.width, baseVp.height, fitScale * zoomScale * dpr, MAX_SCREEN_PIXELS) });
 
         canvas.width = Math.max(1, Math.round(viewport.width));
         canvas.height = Math.max(1, Math.round(viewport.height));
