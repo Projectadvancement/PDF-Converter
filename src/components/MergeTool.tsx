@@ -7,6 +7,7 @@ import { DropZone } from './DropZone';
 import { ResultCard } from './ResultCard';
 import { StepHeader } from './StepHeader';
 import { errorText } from '../utils/errorText';
+import { usePaste } from '../utils/usePaste';
 import { t } from '../utils/i18n';
 
 interface QueuedPdf {
@@ -92,6 +93,8 @@ export const MergeTool: React.FC<MergeToolProps> = ({ initialFiles, onBack }) =>
       }
     }
   };
+
+  usePaste(addMoreId, (files) => void addFiles(files));
 
   useEffect(() => {
     if (initialFiles) void addFiles(initialFiles);

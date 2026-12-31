@@ -20,6 +20,7 @@ import { ResultCard } from './ResultCard';
 import { SelectedFiles } from './SelectedFiles';
 import { StepHeader } from './StepHeader';
 import { errorText } from '../utils/errorText';
+import { renameFile, renameResult } from '../utils/renameFile';
 import { t } from '../utils/i18n';
 
 interface CompressToolProps {
@@ -107,6 +108,18 @@ export const CompressTool: React.FC<CompressToolProps> = ({ initialFiles, startW
     }
   };
 
+  const handleRename = async (index: number, typed: string) => {
+    const renamed = renameFile(files[index], typed);
+    if (!renamed) return;
+    setFiles(files.map((file, i) => (i === index ? renamed : file)));
+    const count = pageCounts.get(files[index]);
+    if (count !== undefined) setPageCounts(new Map(pageCounts).set(renamed, count));
+    if (!result) return;
+    const next = await renameResult(result, files, index, renamed.name);
+    // Unless something newer took its place meanwhile.
+    setResult((now) => (now === result ? (next ?? null) : now));
+  };
+
   const handleReset = () => {
     setFiles([]);
     setPageCounts(new Map());
@@ -158,6 +171,7 @@ export const CompressTool: React.FC<CompressToolProps> = ({ initialFiles, startW
                 setFiles((prev) => prev.filter((_, i) => i !== idx));
                 setResult(null);
               }}
+              onRename={(idx, typed) => void handleRename(idx, typed)}
               onReset={handleReset}
             />
 

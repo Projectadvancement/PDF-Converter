@@ -1,5 +1,6 @@
 import React, { useId, useState } from 'react';
 import { FileUp, Sparkles } from 'lucide-react';
+import { usePaste } from '../utils/usePaste';
 import { t } from '../utils/i18n';
 
 interface DropZoneProps {
@@ -25,6 +26,7 @@ export const DropZone: React.FC<DropZoneProps> = ({
 }) => {
   const inputId = useId();
   const [dragging, setDragging] = useState(false);
+  usePaste(inputId, (list) => onFilesSelected(multiple ? list : [list[0]]));
 
   const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
     e.preventDefault();
@@ -98,6 +100,12 @@ export const DropZone: React.FC<DropZoneProps> = ({
         )}
       </div>
 
+      {/* Phones have no Ctrl key. */}
+      <p className="mt-4 hidden text-xs font-medium text-slate-500 dark:text-slate-400 sm:block">
+        {accept.includes('image/')
+          ? t('Or copy a picture or PDF and press Ctrl + V')
+          : t('Or copy a PDF and press Ctrl + V')}
+      </p>
       <p className="mt-4 text-xs text-slate-400 dark:text-slate-500">
         {t('100% local processing — your files never leave your computer')}
       </p>

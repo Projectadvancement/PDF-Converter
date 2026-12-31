@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowLeft, ArrowRight, Check, GripVertical, RotateCw, Scissors, Trash2, Undo2 } from 'lucide-react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { ArrowLeft, ArrowRight, Check, GripVertical, ListRestart, RotateCw, Scissors, Trash2, Undo2 } from 'lucide-react';
 import { arrangePages, formatFileSize, formatPageRanges, parsePageRanges } from '../utils/formatters';
 import {
   type ConversionOutput,
@@ -136,6 +136,19 @@ const PageCard = React.memo<PageCardProps>((props) => {
 });
 
 type OutputMode = 'extract-single' | 'split-zip' | 'every-n';
+/** What Undo goes back to. */
+interface PagesStep {
+  pages: { order: number[]; kept: Set<number> };
+  rotations: Record<number, number>;
+}
+const MAX_STEPS = 100;
+
+const sameStep = (a: PagesStep, b: PagesStep) =>
+  a.pages.order.every((page, i) => page === b.pages.order[i]) &&
+  a.pages.kept.size === b.pages.kept.size &&
+  [...a.pages.kept].every((page) => b.pages.kept.has(page)) &&
+  a.pages.order.every((page) => (a.rotations[page] ?? 0) === (b.rotations[page] ?? 0));
+
 const NO_PAGES = { order: [], kept: new Set<number>() };
 
 export const SplitTool: React.FC<SplitToolProps> = ({ initialFiles, onBack }) => {
@@ -227,6 +240,7 @@ export const SplitTool: React.FC<SplitToolProps> = ({ initialFiles, onBack }) =>
 
   /** Changes the cards, and writes the same into the range box. */
   const changePages = useCallback((change: (prev: typeof pages) => typeof pages) => {
+    isTyping.current = false;
     setRangeError(null);
     setResult(null);
     setPages((prev) => {
@@ -279,6 +293,7 @@ export const SplitTool: React.FC<SplitToolProps> = ({ initialFiles, onBack }) =>
   }, []);
 
   const rotatePage = useCallback((pageNum: number) => {
+    isTyping.current = false;
     setResult(null);
     setRotations((prev) => ({
       ...prev,
@@ -347,6 +362,52 @@ export const SplitTool: React.FC<SplitToolProps> = ({ initialFiles, onBack }) =>
     setProgress(0);
     setStatusMsg('');
   };
+
+  // Every change of the pages lands here, wherever it came from.
+  const [steps, setSteps] = useState<PagesStep[]>([]);
+  const lastStep = useRef<PagesStep>({ pages, rotations });
+  const isUndoing = useRef(false);
+  const isTyping = useRef(false);
+  const wasTyping = useRef(false);
+  useLayoutEffect(() => {
+    const before = lastStep.current;
+    const now = { pages, rotations };
+    lastStep.current = now;
+    const undoing = isUndoing.current;
+    isUndoing.current = false;
+    if (before.pages.order.length === 0 || pages.order.length === 0) {
+      setSteps([]);
+      wasTyping.current = false;
+      return;
+    }
+    if (undoing || sameStep(before, now)) return;
+    // Typing a range is one step, not one for each letter.
+    if (!(isTyping.current && wasTyping.current)) setSteps((prev) => [...prev.slice(1 - MAX_STEPS), before]);
+    wasTyping.current = isTyping.current;
+  }, [pages, rotations]);
+
+  const undo = () => {
+    const step = steps.at(-1);
+    if (!step || processing) return;
+    isUndoing.current = true;
+    wasTyping.current = false;
+    setSteps(steps.slice(0, -1));
+    setRotations(step.rotations);
+    changePages(() => step.pages);
+  };
+  const undoRef = useRef(undo);
+  undoRef.current = undo;
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== 'z') return;
+      // In a text box, the browser takes back the typing itself.
+      if (e.target instanceof HTMLInputElement) return;
+      e.preventDefault();
+      undoRef.current();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   const selectedCount = pages.kept.size;
   const isReordered = pages.order.some((page, i) => page !== i + 1);
@@ -418,6 +479,7 @@ export const SplitTool: React.FC<SplitToolProps> = ({ initialFiles, onBack }) =>
                         // Keeps the marked pages and the button's page count in step with the typing.
                         const typed = parsePageRanges(e.target.value, totalPages);
                         if (!typed.error) {
+                          isTyping.current = true;
                           showTyped(typed.pages);
                           setRangeError(null);
                         }
@@ -477,16 +539,29 @@ export const SplitTool: React.FC<SplitToolProps> = ({ initialFiles, onBack }) =>
 
             <div className="mt-4 flex min-h-8 flex-wrap items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-300">
               <p>{t('Drag a page, or use its arrows, to change the order. The new file follows this order.')}</p>
+              <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={undo}
+                disabled={steps.length === 0}
+                title="Ctrl + Z"
+                aria-keyshortcuts="Control+Z Meta+Z"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-45 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+              >
+                <Undo2 className="h-3.5 w-3.5" aria-hidden="true" />
+                {t('Undo')}
+              </button>
               {isReordered && (
                 <button
                   type="button"
                   onClick={() => changePages(({ order, kept }) => ({ order: [...order].sort((a, b) => a - b), kept }))}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                 >
-                  <Undo2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  <ListRestart className="h-3.5 w-3.5" aria-hidden="true" />
                   {t('Original order')}
                 </button>
               )}
+              </div>
             </div>
 
             {/* Visual Page Thumbnails Grid */}

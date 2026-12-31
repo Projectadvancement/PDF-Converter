@@ -38,6 +38,7 @@ import { SelectedFiles } from './SelectedFiles';
 import { StepHeader } from './StepHeader';
 import { runBatch } from '../utils/batch';
 import { errorText } from '../utils/errorText';
+import { renameFile, renameResult } from '../utils/renameFile';
 import { t } from '../utils/i18n';
 
 interface ConverterToolProps {
@@ -187,6 +188,16 @@ export const ConverterTool: React.FC<ConverterToolProps> = ({
     } finally {
       setProcessing(false);
     }
+  };
+
+  const handleRename = async (index: number, typed: string) => {
+    const renamed = renameFile(files[index], typed);
+    if (!renamed) return;
+    setFiles(files.map((file, i) => (i === index ? renamed : file)));
+    if (!result) return;
+    const next = await renameResult(result, files, index, renamed.name);
+    // Unless something newer took its place meanwhile.
+    setResult((now) => (now === result ? (next ?? null) : now));
   };
 
   const handleReset = () => {
@@ -530,6 +541,7 @@ export const ConverterTool: React.FC<ConverterToolProps> = ({
               skippedNote={skippedNote}
               onAdd={(more) => handleFilesSelected(more, files)}
               onRemove={(idx) => handleFilesSelected([], files.filter((_, i) => i !== idx))}
+              onRename={(idx, typed) => void handleRename(idx, typed)}
               onReset={handleReset}
             />
 
