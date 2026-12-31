@@ -1,4 +1,4 @@
-import { errorText } from './errorText';
+import { AppError, errorText } from './errorText';
 import { uniqueFileName } from './formatters';
 import { t } from './i18n';
 import type { CompressionOutput, ConversionOutput } from './pdfEngine';
@@ -44,7 +44,7 @@ export async function runBatch(
   const outputs = entries.flatMap(({ output }) => output ?? []);
   const failed = entries.filter(({ error }) => error);
   if (outputs.length === 0) {
-    throw new Error(
+    throw new AppError(
       failed.map(({ sourceName, error }) => (error!.includes(sourceName) ? error : `${sourceName}: ${error}`)).join('\n')
     );
   }

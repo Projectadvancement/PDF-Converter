@@ -1,5 +1,5 @@
 import { PDFDict, PDFDocument, PDFName, PDFStreamWriter, type LoadOptions, type PDFObject, type PDFRef } from 'pdf-lib';
-import { describeBrowserError } from './errorText';
+import { AppError, describeBrowserError } from './errorText';
 import { t } from './i18n';
 
 /** Turns a library error about an unreadable PDF into something a person can act on. */
@@ -29,6 +29,8 @@ class SharedBytes extends Uint8Array<ArrayBuffer> {
 export async function loadPdfForEditing(file: File, options?: LoadOptions): Promise<PDFDocument> {
   try {
     const doc = await PDFDocument.load(new SharedBytes(await file.arrayBuffer()), options);
+    // Viewers can still find pages in some damaged files. Here the result would be a file without any.
+    if (doc.getPageCount() === 0) throw new Error('No pages found.');
     // Some files forget the page size. Viewers then use US Letter; pdf-lib would stop with an error.
     for (const { node } of doc.getPages()) {
       if (!node.getInheritableAttribute(PDFName.MediaBox)) {
@@ -37,7 +39,7 @@ export async function loadPdfForEditing(file: File, options?: LoadOptions): Prom
     }
     return doc;
   } catch (err) {
-    throw new Error(describePdfError(err, file.name));
+    throw new AppError(describePdfError(err, file.name));
   }
 }
 

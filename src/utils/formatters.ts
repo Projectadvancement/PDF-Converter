@@ -1393,9 +1393,12 @@ export function getPdfImageRenderScale(
   return 1.75;
 }
 
+/** Plenty for a page on the screen, without filling the memory. */
+export const MAX_SCREEN_PIXELS = 64_000_000;
+
 /** Browsers cannot draw a picture above a certain size, so huge pages get the largest scale that works. */
-export function limitRenderScale(width: number, height: number, scale: number): number {
-  return Math.min(scale, 32767 / Math.max(width, height), Math.sqrt(16384 ** 2 / (width * height)));
+export function limitRenderScale(width: number, height: number, scale: number, maxPixels = 16384 ** 2): number {
+  return Math.min(scale, 32767 / Math.max(width, height), Math.sqrt(maxPixels / (width * height)));
 }
 
 export type DocumentQualityTier = 'eco' | 'standard' | 'pro' | 'ultra';

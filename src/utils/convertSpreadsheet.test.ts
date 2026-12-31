@@ -7,6 +7,7 @@ import {
   readCsvForDisplay,
   splitColumns,
   getShortDateFormat,
+  isDamagedZip,
   readWorkbookForDisplay,
   removeHiddenRowsAndColumns,
   sheetToDisplayedRows,
@@ -184,4 +185,21 @@ test('columns that do not fit continue on further pages, with no word cut', asyn
   }
   await pdf.loadingTask.destroy();
   for (const name of names) assert.ok(texts.includes(name) && texts.includes(`Value${name}`), name);
+});
+
+test('a spreadsheet that was only partly downloaded is spotted, because reading it would never end', async () => {
+  const bytes = new Uint8Array(makeWorkbook([{ t: 's', v: 'x'.repeat(500) }], 'xlsx'));
+  const openZip = (data: Uint8Array) => JSZip.loadAsync(data).catch(() => null);
+  assert.equal(await isDamagedZip(bytes.slice().buffer, await openZip(bytes)), false);
+
+  const cutShort = bytes.slice(0, bytes.length / 2);
+  assert.equal(await isDamagedZip(cutShort.buffer, await openZip(cutShort)), true);
+
+  const packed = new Uint8Array(await new JSZip().file('a.xml', 'some text '.repeat(200)).generateAsync({ type: 'arraybuffer', compression: 'DEFLATE' }));
+  packed.fill(0xff, 36, 44);
+  assert.equal(await isDamagedZip(packed.buffer, await openZip(packed)), true);
+});
+
+test('an old .xls file is no ZIP, and no damaged one either', async () => {
+  assert.equal(await isDamagedZip(new Uint8Array([0xd0, 0xcf, 0x11, 0xe0]).buffer, null), false);
 });

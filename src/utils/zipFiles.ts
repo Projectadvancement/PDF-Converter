@@ -1,3 +1,4 @@
+import { AppError } from './errorText';
 import { t } from './i18n';
 
 const CRC_TABLE = Uint32Array.from({ length: 256 }, (_, n) => {
@@ -50,7 +51,7 @@ export async function zipFiles(files: { fileName: string; blob: Blob }[]): Promi
   }
   // A plain ZIP cannot count further than this.
   if (offset + indexSize > 0xffffffff || files.length > 0xffff) {
-    throw new Error(t('That is too much for one ZIP file. Choose fewer pages and make several.'));
+    throw new AppError(t('That is too much for one ZIP file. Choose fewer pages and make several.'));
   }
   const end = pack([[0x06054b50, 4], [0, 2], [0, 2], [files.length, 2], [files.length, 2], [indexSize, 4], [offset, 4], [0, 2]]);
   return new Blob([...content, ...index, end], { type: 'application/zip' });

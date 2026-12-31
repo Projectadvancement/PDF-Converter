@@ -4,6 +4,7 @@ import {
   type Inline, type ParagraphBlock, type ParagraphStyle, type Part, type RunStyle, type TableBlock, type TextBox,
   type WordDocument, addTextTo, attribute, child, children, descendants, formatNumber, readAdjustments, readPart, readSymbols,
 } from './docxRead';
+import { AppError } from './errorText';
 import { t } from './i18n';
 import { chartTitle, drawChart, readChartPoints, seriesName } from './officeChart';
 import { type Fill, type Look, OFFICE_COLORS, PT, flag, mix, num, readColor, readFill, readThemeColors, readThemeStyle, value } from './officeLook';
@@ -173,7 +174,7 @@ export interface SlideShow {
 /** Reads all slides. A `plain` one has only the text and tables, dark on white. */
 export async function readSlides(zip: JSZip, plain = false, onProgress?: (pct: number, msg: string) => void): Promise<SlideShow> {
   const main = await readPart(zip, 'ppt/presentation.xml');
-  if (!main.root) throw new Error(t('Invalid .pptx archive: missing ppt/presentation.xml.'));
+  if (!main.root) throw new AppError(t('Invalid .pptx archive: missing ppt/presentation.xml.'));
 
   const listed = children(child(main.root, 'sldIdLst'), 'sldId').map((el) => main.rels.get(attribute(el, 'id', 'r') ?? '')?.target ?? '');
   const inFile = Object.keys(zip.files)
@@ -181,7 +182,7 @@ export async function readSlides(zip: JSZip, plain = false, onProgress?: (pct: n
     .sort((a, b) => Number.parseInt(a.replace(/\D+/g, ''), 10) - Number.parseInt(b.replace(/\D+/g, ''), 10));
   const found = [...new Set(listed)].filter((path) => zip.file(path));
   const slidePaths = found.length > 0 ? found : inFile;
-  if (slidePaths.length === 0) throw new Error(t('No slides were found inside this PowerPoint (.pptx) file.'));
+  if (slidePaths.length === 0) throw new AppError(t('No slides were found inside this PowerPoint (.pptx) file.'));
 
   const size = child(main.root, 'sldSz');
   const pageWidth = Math.max(72, num(size, 'cx', PT) || 960);

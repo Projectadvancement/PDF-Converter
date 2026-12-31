@@ -229,6 +229,8 @@ export const VIETNAMESE = {
   // ---- Several files at once
   'File {n} of {total}': 'Tệp {n} / {total}',
   'This file could not be used.': 'Không xử lý được tệp này.',
+  'The file may be damaged. Try opening it in another app and saving it again.':
+    'Có thể tệp đã bị hỏng. Hãy thử mở tệp bằng ứng dụng khác rồi lưu lại.',
   'Selected {n} Files': 'Đã chọn {n} tệp',
   'Add More Files': 'Thêm tệp',
   'Download {name}': 'Tải {name}',

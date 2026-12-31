@@ -1,5 +1,6 @@
 import { PDFDocument, type PDFPage, PageSizes, StandardFonts, rgb } from 'pdf-lib';
 import type * as pdfjsTypes from 'pdfjs-dist';
+import { AppError } from './errorText';
 import { limitRenderScale } from './formatters';
 import { copyPagesInto } from './copyPages';
 import { brokenSignatureNote, isSigned, loadPdfForEditing, savePdf } from './loadPdf';
@@ -943,7 +944,7 @@ export async function applyRedactionsToPdf(
 ): Promise<ProtectOutputResult> {
   const enabledBoxes = boxes.filter((b) => b.enabled);
   if (enabledBoxes.length === 0) {
-    throw new Error(t('Draw, search, or detect at least one redaction box before applying.'));
+    throw new AppError(t('Draw, search, or detect at least one redaction box before applying.'));
   }
 
   onProgress?.(8, t('Loading PDF in memory...'));
@@ -963,7 +964,7 @@ export async function applyRedactionsToPdf(
     }
 
     if (boxesByPage.size === 0) {
-      throw new Error(t('No valid pages selected for redaction.'));
+      throw new AppError(t('No valid pages selected for redaction.'));
     }
     const sortedPageNums = Array.from(boxesByPage.keys()).sort((a, b) => a - b);
 
@@ -993,7 +994,7 @@ export async function applyRedactionsToPdf(
         offscreen.height = Math.max(1, Math.round(renderViewport.height));
 
         const ctx = offscreen.getContext('2d', { alpha: false });
-        if (!ctx) throw new Error(t('Canvas 2D context unavailable.'));
+        if (!ctx) throw new AppError(t('Canvas 2D context unavailable.'));
 
         ctx.fillStyle = '#FFFFFF';
         ctx.fillRect(0, 0, offscreen.width, offscreen.height);
@@ -1017,7 +1018,7 @@ export async function applyRedactionsToPdf(
 
         const picture = await new Promise<Blob>((resolve, reject) => {
           offscreen.toBlob(
-            (b) => (b ? resolve(b) : reject(new Error(t('Failed to encode redacted page image.')))),
+            (b) => (b ? resolve(b) : reject(new AppError(t('Failed to encode redacted page image.')))),
             'image/png'
           );
         });

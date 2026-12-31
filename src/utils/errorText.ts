@@ -3,6 +3,9 @@ import { t } from './i18n';
 /** Thrown into a job that the person stopped, so that it ends at its next step. */
 export class JobStopped extends Error {}
 
+/** An error whose message was written for the person, not for programmers. */
+export class AppError extends Error {}
+
 export const outOfMemoryText = () =>
   t('This is too much for the memory of this device. Close other tabs and apps, use fewer or smaller files, or try on a computer.');
 
@@ -20,4 +23,6 @@ export function describeBrowserError(err: unknown): string | undefined {
 
 /** What to tell the person about a failure. */
 export const errorText = (err: unknown, fallback: string): string =>
-  describeBrowserError(err) ?? (err instanceof Error ? err.message : fallback);
+  describeBrowserError(err) ??
+  // Libraries report damaged files in programmer language.
+  (err instanceof AppError ? err.message : `${fallback} ${t('The file may be damaged. Try opening it in another app and saving it again.')}`);

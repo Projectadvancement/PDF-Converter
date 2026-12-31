@@ -10,6 +10,7 @@ import {
   PDFRef,
   PDFStream,
 } from 'pdf-lib';
+import { AppError } from './errorText';
 import { withoutUnusedPictures } from './copyPages';
 import { brokenSignatureNote, isSigned, loadPdfForEditing, savePdf } from './loadPdf';
 import { withoutPhotoData } from './photoData';
@@ -103,6 +104,8 @@ function deleteUnseenFields({ context, catalog }: PDFDocument, shownAnnots: Set<
   const isUnseen = (field: PDFObject): boolean => {
     const dict = dictOf(context.lookup(field));
     if (!dict || seen.has(dict)) return false;
+    // A damaged form can list the pages themselves as its fields.
+    if (dict instanceof PDFPageTree || dict instanceof PDFPageLeaf) return false;
     seen.add(dict);
     const kids = context.lookup(dict.get(name('Kids')));
     if (!(kids instanceof PDFArray) || kids.size() === 0) return !shownAnnots.has(dict);
@@ -319,7 +322,7 @@ export async function cleanPdf(
   onProgress?: (pct: number, msg: string) => void
 ): Promise<CleanResult> {
   if (!options.removeDetails && !options.removeHiddenContent) {
-    throw new Error(t('Choose at least one thing to remove.'));
+    throw new AppError(t('Choose at least one thing to remove.'));
   }
 
   onProgress?.(10, t('Loading PDF in memory...'));

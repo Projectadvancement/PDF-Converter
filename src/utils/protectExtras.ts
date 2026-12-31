@@ -1,4 +1,5 @@
 import { type PDFPage, StandardFonts, degrees, rgb } from 'pdf-lib';
+import { AppError } from './errorText';
 import { parseHexRgbColor, sanitizeWinAnsiText } from './formatters';
 import { brokenSignatureNote, isSigned, loadPdfForEditing, savePdf } from './loadPdf';
 import {
@@ -206,7 +207,7 @@ export function computePageNumberPlacement(
 async function renderWatermarkTextPng(text: string, colorHex: string) {
   const canvas = document.createElement('canvas');
   const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error(t('Canvas 2D context unavailable.'));
+  if (!ctx) throw new AppError(t('Canvas 2D context unavailable.'));
   try {
     const fontCss = 'bold 160px Arial, "Helvetica Neue", sans-serif';
     ctx.font = fontCss;
@@ -217,7 +218,7 @@ async function renderWatermarkTextPng(text: string, colorHex: string) {
     ctx.textBaseline = 'middle';
     ctx.fillText(text, 20, canvas.height / 2);
     const png = await trimCanvasToTransparentPng(canvas, 2);
-    if (!png) throw new Error(t('Could not draw the watermark text.'));
+    if (!png) throw new AppError(t('Could not draw the watermark text.'));
     return png;
   } finally {
     canvas.width = 0;
@@ -232,7 +233,7 @@ export async function applyWatermarkToPdf(
 ): Promise<ProtectOutputResult> {
   const safeText = sanitizeWinAnsiText(options.text).trim();
   if (!safeText) {
-    throw new Error(t('Enter watermark text before applying.'));
+    throw new AppError(t('Enter watermark text before applying.'));
   }
 
   onProgress?.(10, t('Loading PDF in memory...'));

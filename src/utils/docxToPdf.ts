@@ -53,6 +53,7 @@ import {
   type WordDocument,
   formatNumber,
 } from './docxRead';
+import { AppError } from './errorText';
 import type { Point } from './officeShapes';
 import { type LookalikeFamily, type TextFont, embedTextFont } from './pdfFonts';
 import { type Phrase, t } from './i18n';
@@ -1565,7 +1566,7 @@ export async function renderWordToPdf(
     if (section.columns > 1) y = lowest;
   }
   if (!doc.isSlides && (!hasContent || (doc.texts.every(({ text }) => !text.trim()) && images.size === 0))) {
-    throw new Error(t('This Word document contains no extractable text.'));
+    throw new AppError(t('This Word document contains no extractable text.'));
   }
 
   // ---- Drawing

@@ -34,7 +34,7 @@ export function openPdf(
   withFontNames = false,
   worker?: pdfjsLib.PDFWorker
 ): pdfjsLib.PDFDocumentLoadingTask {
-  return pdfjsLib.getDocument({
+  const task = pdfjsLib.getDocument({
     data,
     worker,
     useSystemFonts: true,
@@ -49,6 +49,9 @@ export function openPdf(
     standardFontDataUrl: '/',
     wasmUrl: '/',
   });
+  // Otherwise every locked or damaged file would leave its worker, and the memory of that, until the tab closes.
+  task.promise.catch(() => task.destroy()).catch(() => {});
+  return task;
 }
 
 export const createPdfWorker = () => new pdfjsLib.PDFWorker();

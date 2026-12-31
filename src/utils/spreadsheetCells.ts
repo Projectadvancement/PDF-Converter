@@ -1,4 +1,6 @@
+import type JSZip from 'jszip';
 import * as XLSX from 'xlsx';
+import { AppError } from './errorText';
 import { t } from './i18n';
 
 // Excel's default short date follows the computer's region, so follow the browser's.
@@ -30,6 +32,21 @@ export function readCsvForDisplay(text: string): XLSX.WorkBook {
   const workbook = XLSX.read(asIs ? text : `x\n${text}`, { type: 'string', raw: true });
   if (!asIs) delete workbook.Sheets[workbook.SheetNames[0]].A1;
   return workbook;
+}
+
+/**
+ * Whether this is a ZIP with parts that cannot be unpacked, as after a download that broke off. The spreadsheet
+ * library would unpack such a part forever, which freezes the page. `zip` is null if the file could not be opened as one.
+ */
+export async function isDamagedZip(data: ArrayBuffer, zip: JSZip | null): Promise<boolean> {
+  // Old .xls files are no ZIP, also when they are called .xlsx.
+  if (!zip) return new TextDecoder('latin1').decode(data.slice(0, 2)) === 'PK';
+  try {
+    for (const part of Object.values(zip.files)) await part.async('uint8array');
+    return false;
+  } catch {
+    return true;
+  }
 }
 
 /** What a workbook holds that its cells do not show. */
@@ -117,7 +134,7 @@ export function sheetToDisplayedRows(sheet: XLSX.WorkSheet): string[][] {
     end.c = Math.max(end.c, c);
   }
   if ((end.r + 1) * (end.c + 1) > 20_000_000) {
-    throw new Error(
+    throw new AppError(
       t(
         'This sheet reaches as far as cell {cell}, which is too large to turn into a PDF. If something was typed out there by accident, delete it and try again.',
         { cell: XLSX.utils.encode_cell(end) }

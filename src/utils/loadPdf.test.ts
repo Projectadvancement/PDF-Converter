@@ -58,3 +58,10 @@ test('savePdf rests while it writes a big file, so that Cancel can answer', asyn
   clearInterval(timer);
   assert.ok(rests > 2, `rested ${rests} times`);
 });
+
+test('a damaged PDF whose pages cannot be found is refused, instead of giving an empty file', async () => {
+  const doc = await PDFDocument.create();
+  doc.catalog.Pages().set(PDFName.of('Kids'), doc.context.obj([]));
+  const file = new File([(await doc.save({ addDefaultPage: false })) as Uint8Array<ArrayBuffer>], 'none.pdf');
+  await assert.rejects(loadPdfForEditing(file), /could not be read/);
+});

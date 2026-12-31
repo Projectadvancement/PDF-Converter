@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { runBatch } from './batch';
+import { AppError } from './errorText';
 import type { CompressionOutput, ConversionOutput } from './pdfEngine';
 
 const file = (name: string) => new File(['x'], name);
@@ -14,7 +15,7 @@ test('a file that fails is listed and does not stop the others, and equal names 
     [file('a.docx'), file('bad.docx'), file('a.md')],
     async ({ name }, onProgress) => {
       onProgress(100, 'x');
-      if (name === 'bad.docx') throw new Error('Damaged.');
+      if (name === 'bad.docx') throw new AppError('Damaged.');
       return pdf('a.pdf');
     },
     { zipName: 'all.zip' },
@@ -28,7 +29,7 @@ test('a file that fails is listed and does not stop the others, and equal names 
 
 test('when every file fails, the message names each one', async () => {
   const work = async ({ name }: File) => {
-    throw new Error(name === 'a.pdf' ? '"a.pdf" is locked.' : 'Damaged.');
+    throw new AppError(name === 'a.pdf' ? '"a.pdf" is locked.' : 'Damaged.');
   };
   await assert.rejects(runBatch([file('a.pdf'), file('b.pdf')], work, { zipName: 'all.zip' }, quiet), {
     message: '"a.pdf" is locked.\nb.pdf: Damaged.',

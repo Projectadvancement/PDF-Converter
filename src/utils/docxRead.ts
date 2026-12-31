@@ -1,5 +1,6 @@
 import * as dingbats from 'dingbat-to-unicode';
 import type JSZip from 'jszip';
+import { AppError } from './errorText';
 import { t } from './i18n';
 import { drawChart } from './officeChart';
 import { readThemeColors } from './officeLook';
@@ -1283,7 +1284,7 @@ export async function readWordDocument(zip: JSZip): Promise<WordDocument> {
   const rootInherited: Inherited = { paragraph: defaultParagraph, run: defaultRun };
 
   const body = child(main.root, 'body');
-  if (!body) throw new Error(t('The Word file has no document text.'));
+  if (!body) throw new AppError(t('The Word file has no document text.'));
   doc.blocks = readBlocks(body, main, rootInherited);
   if (doc.blocks[doc.blocks.length - 1]?.kind !== 'section') doc.blocks.push(readSection(undefined));
 

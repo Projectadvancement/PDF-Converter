@@ -92,17 +92,18 @@ import { addUnicodeFontToJsPdf, embedPdfFont } from './pdfFonts';
 import {
   type DisplayWorkbook,
   readCsvForDisplay,
+  isDamagedZip,
   readWorkbookForDisplay,
   removeHiddenRowsAndColumns,
   sheetToDisplayedRows,
   splitColumns,
 } from './spreadsheetCells';
 import type { BatchEntry } from './batch';
-import { JobStopped, outOfMemoryText } from './errorText';
+import { AppError, JobStopped, outOfMemoryText } from './errorText';
 import { isVietnamese, t } from './i18n';
 import { zipFiles } from './zipFiles';
 
-export class ScannedPdfError extends Error {
+export class ScannedPdfError extends AppError {
   constructor(
     message = t('This PDF appears to be a scanned image with no selectable text. Text extraction requires selectable text rather than embedded page images.')
   ) {
@@ -193,7 +194,7 @@ function canvasToBlob(canvas: HTMLCanvasElement, mime: string, quality?: number)
     canvas.toBlob(
       (blob) => {
         if (blob) resolve(blob);
-        else reject(new Error(t('Failed to encode canvas output.')));
+        else reject(new AppError(t('Failed to encode canvas output.')));
       },
       mime,
       quality
@@ -205,7 +206,7 @@ async function loadPdfJsDocument(file: File, withFontNames = false) {
   try {
     return await openPdf(new Uint8Array(await file.arrayBuffer()), withFontNames).promise;
   } catch (err) {
-    throw new Error(describePdfError(err, file.name));
+    throw new AppError(describePdfError(err, file.name));
   }
 }
 
@@ -245,7 +246,7 @@ async function drawThumbnail(pdfDoc: pdfjsLib.PDFDocumentProxy, pageNumber: numb
   canvas.width = Math.max(1, Math.round(viewport.width));
   canvas.height = Math.max(1, Math.round(viewport.height));
   const ctx = canvas.getContext('2d', { alpha: false });
-  if (!ctx) throw new Error(t('Could not initialize 2D canvas context.'));
+  if (!ctx) throw new AppError(t('Could not initialize 2D canvas context.'));
 
   ctx.fillStyle = '#FFFFFF';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
@@ -300,7 +301,7 @@ export async function mergePdfFiles(
   onProgress?: (pct: number, msg: string) => void
 ): Promise<ConversionOutput> {
   if (files.length < 2) {
-    throw new Error(t('Add at least 2 files to merge them together.'));
+    throw new AppError(t('Add at least 2 files to merge them together.'));
   }
   const merged = await PDFDocument.create();
   let totalPages = 0;
@@ -340,7 +341,7 @@ export async function splitOrModifyPdf(
   onProgress?: (pct: number, msg: string) => void
 ): Promise<ConversionOutput> {
   if (options.selectedPages.length === 0) {
-    throw new Error(t('Select at least one page to keep or extract.'));
+    throw new AppError(t('Select at least one page to keep or extract.'));
   }
 
   onProgress?.(15, t('Loading PDF pages...'));
@@ -349,7 +350,7 @@ export async function splitOrModifyPdf(
   const validPages = options.selectedPages.filter((p) => p >= 1 && p <= totalPages);
 
   if (validPages.length === 0) {
-    throw new Error(t('No valid pages selected.'));
+    throw new AppError(t('No valid pages selected.'));
   }
 
   const baseName = stripExtension(file.name);
@@ -651,7 +652,7 @@ async function buildPicturePdf(
       canvas.width = Math.max(1, Math.round(viewport.width));
       canvas.height = Math.max(1, Math.round(viewport.height));
       const ctx = canvas.getContext('2d', { alpha: false });
-      if (!ctx) throw new Error(t('Canvas 2D context unavailable.'));
+      if (!ctx) throw new AppError(t('Canvas 2D context unavailable.'));
       ctx.fillStyle = '#FFFFFF';
       ctx.fillRect(0, 0, canvas.width, canvas.height);
       await page.render({ canvas, canvasContext: ctx, viewport }).promise;
@@ -1324,7 +1325,7 @@ function markdownToBlocks(mdText: string): DocBlock[] {
 }
 
 function unreadableOfficeFile(fileName: string): Error {
-  return new Error(
+  return new AppError(
     t(
       '"{name}" could not be opened. It may be password-protected, damaged, or a different file type that was renamed.',
       { name: fileName }
@@ -1337,7 +1338,7 @@ function unreadableOfficeFile(fileName: string): Error {
 function refuseIfHuge(zip: JSZip): void {
   const parts = Object.values(zip.files) as unknown as { _data?: { uncompressedSize?: number } }[];
   const unpacked = parts.reduce((sum, { _data }) => sum + (_data?.uncompressedSize ?? 0), 0);
-  if (unpacked > 1_000_000_000) throw new Error(outOfMemoryText());
+  if (unpacked > 1_000_000_000) throw new AppError(outOfMemoryText());
 }
 
 async function openOfficeFile(data: ArrayBuffer, fileName: string): Promise<JSZip> {
@@ -1663,7 +1664,7 @@ async function decodeImageFallbackElement(file: File): Promise<HTMLImageElement>
     return await new Promise<HTMLImageElement>((resolve, reject) => {
       const el = new Image();
       el.onload = () => resolve(el);
-      el.onerror = () => reject(new Error(t('Could not decode image: {name}', { name: file.name })));
+      el.onerror = () => reject(new AppError(t('Could not decode image: {name}', { name: file.name })));
       el.src = url;
     });
   } finally {
@@ -1719,7 +1720,7 @@ async function imageFileToCompatibleBytes(
       alpha: isPngOrWebp && profile.tier !== 'eco',
       willReadFrequently: isPngOrWebp && (profile.tier === 'standard' || profile.tier === 'pro'),
     });
-    if (!uprightCtx) throw new Error(t('Canvas unavailable.'));
+    if (!uprightCtx) throw new AppError(t('Canvas unavailable.'));
 
     if (!(isPngOrWebp && profile.tier !== 'eco')) {
       uprightCtx.fillStyle = '#FFFFFF';
@@ -1748,7 +1749,7 @@ async function imageFileToCompatibleBytes(
       const outCtx = outputCanvas.getContext('2d', {
         alpha: plan.outputMime === 'image/png',
       });
-      if (!outCtx) throw new Error(t('Canvas unavailable.'));
+      if (!outCtx) throw new AppError(t('Canvas unavailable.'));
       if (plan.outputMime === 'image/jpeg') {
         outCtx.fillStyle = '#FFFFFF';
         outCtx.fillRect(0, 0, plan.targetWidth, plan.targetHeight);
@@ -1798,7 +1799,7 @@ export async function convertFiles(
   onProgress?: (pct: number, msg: string) => void
 ): Promise<ConversionOutput> {
   if (files.length === 0) {
-    throw new Error(t('Choose at least one file to convert.'));
+    throw new AppError(t('Choose at least one file to convert.'));
   }
 
   const primary = files[0];
@@ -1886,7 +1887,7 @@ export async function convertFiles(
         const img = await new Promise<HTMLImageElement>((resolve, reject) => {
           const el = new Image();
           el.onload = () => resolve(el);
-          el.onerror = () => reject(new Error(t('Could not decode image: {name}', { name: file.name })));
+          el.onerror = () => reject(new AppError(t('Could not decode image: {name}', { name: file.name })));
           el.src = srcUrl;
         });
 
@@ -1900,7 +1901,7 @@ export async function convertFiles(
 
         if (targetFormat === 'jpg') {
           const ctx = canvas.getContext('2d', { alpha: false });
-          if (!ctx) throw new Error(t('Canvas unavailable.'));
+          if (!ctx) throw new AppError(t('Canvas unavailable.'));
           if (docProfile.highPrecisionAssets) {
             ctx.imageSmoothingEnabled = true;
             ctx.imageSmoothingQuality = 'high';
@@ -1910,7 +1911,7 @@ export async function convertFiles(
           ctx.drawImage(img, 0, 0, width, height);
         } else {
           const ctx = canvas.getContext('2d');
-          if (!ctx) throw new Error(t('Canvas unavailable.'));
+          if (!ctx) throw new AppError(t('Canvas unavailable.'));
           if (docProfile.highPrecisionAssets) {
             ctx.imageSmoothingEnabled = true;
             ctx.imageSmoothingQuality = 'high';
@@ -2013,7 +2014,7 @@ export async function convertFiles(
         canvas.width = Math.max(1, Math.round(viewport.width));
         canvas.height = Math.max(1, Math.round(viewport.height));
         const ctx = canvas.getContext('2d', { alpha: false });
-        if (!ctx) throw new Error(t('Canvas unavailable.'));
+        if (!ctx) throw new AppError(t('Canvas unavailable.'));
         ctx.fillStyle = '#FFFFFF';
         ctx.fillRect(0, 0, canvas.width, canvas.height);
         await page.render({ canvas, canvasContext: ctx, viewport }).promise;
@@ -2046,7 +2047,7 @@ export async function convertFiles(
           canvas.width = Math.max(1, Math.round(viewport.width));
           canvas.height = Math.max(1, Math.round(viewport.height));
           const ctx = canvas.getContext('2d', { alpha: false });
-          if (!ctx) throw new Error(t('Canvas unavailable.'));
+          if (!ctx) throw new AppError(t('Canvas unavailable.'));
           ctx.fillStyle = '#FFFFFF';
           ctx.fillRect(0, 0, canvas.width, canvas.height);
           await page.render({ canvas, canvasContext: ctx, viewport }).promise;
@@ -2089,7 +2090,7 @@ export async function convertFiles(
         canvas.width = Math.max(1, Math.round(viewport.width));
         canvas.height = Math.max(1, Math.round(viewport.height));
         const ctx = canvas.getContext('2d', { alpha: false });
-        if (!ctx) throw new Error(t('Canvas unavailable.'));
+        if (!ctx) throw new AppError(t('Canvas unavailable.'));
         ctx.fillStyle = '#FFFFFF';
         ctx.fillRect(0, 0, canvas.width, canvas.height);
         await page.render({ canvas, canvasContext: ctx, viewport }).promise;
@@ -2130,7 +2131,7 @@ export async function convertFiles(
     if (targetFormat === 'xlsx') {
       const { rows, pageCount, note } = await extractPdfTableRows(primary, onProgress, docProfile);
       if (rows.length === 0) {
-        throw new Error(t('No tabular or text data could be extracted from this PDF.'));
+        throw new AppError(t('No tabular or text data could be extracted from this PDF.'));
       }
 
       onProgress?.(88, t('Building Excel (.xlsx) workbook...'));
@@ -2270,7 +2271,7 @@ export async function convertFiles(
       arrayBuffer = null;
       const txt = result.value.trim();
       if (!txt) {
-        throw new Error(t('This Word document contains no readable text.'));
+        throw new AppError(t('This Word document contains no readable text.'));
       }
 
       if (targetFormat === 'txt') {
@@ -2355,7 +2356,7 @@ ${bodyHtml}
 
     const blocks = htmlToBlocks(bodyHtml);
     if (blocks.length === 0) {
-      throw new Error(t('This Word document contains no extractable text.'));
+      throw new AppError(t('This Word document contains no extractable text.'));
     }
     const images = blocks.filter((block) => block.type === 'image');
     if (images.length === imageWidths.length) {
@@ -2397,7 +2398,7 @@ ${bodyHtml}
     onProgress?.(20, t('Reading text content...'));
     const rawText = await readTextFile(primary);
     if (!rawText.trim()) {
-      throw new Error(t('The uploaded text file is empty.'));
+      throw new AppError(t('The uploaded text file is empty.'));
     }
 
     if (sourceFormat === 'md' && targetFormat === 'html') {
@@ -2483,9 +2484,9 @@ ${rendered}
       workbook = readCsvForDisplay(await readTextFile(primary));
     } else {
       rawBuf = await primary.arrayBuffer();
-      // Old .xls files are no ZIP, also when they are called .xlsx.
       const zip = await JSZip.loadAsync(rawBuf).catch(() => null);
       if (zip) refuseIfHuge(zip);
+      if (await isDamagedZip(rawBuf, zip)) throw unreadableOfficeFile(primary.name);
       try {
         workbook = readWorkbookForDisplay(rawBuf);
       } catch {
@@ -2587,7 +2588,7 @@ ${rendered}
     }
 
     if (parsedSheets.length === 0) {
-      throw new Error(
+      throw new AppError(
         hiddenParts
           ? t('Everything in this spreadsheet is hidden. Unhide what you need in Excel, then try again.')
           : t('This spreadsheet contains no readable rows or cells.')
@@ -2803,7 +2804,7 @@ ${rendered}
     };
   }
 
-  throw new Error(t('Conversion from {from} to {to} is not supported.', {
+  throw new AppError(t('Conversion from {from} to {to} is not supported.', {
       from: sourceFormat.toUpperCase(),
       to: targetFormat.toUpperCase(),
     }));

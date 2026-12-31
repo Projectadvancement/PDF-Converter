@@ -218,6 +218,14 @@ test('a font that happens to be called like a hidden thing stays, so its words s
   assert.equal(report.some((line) => line.startsWith('Scripts')), false);
 });
 
+test('a damaged form that lists the pages as a field does not take the pages away', async () => {
+  const doc = await PDFDocument.create();
+  doc.addPage([300, 300]);
+  doc.catalog.set(PDFName.of('AcroForm'), doc.context.obj({ Fields: [doc.catalog.get(PDFName.of('Pages'))!] }));
+  const { clean } = await cleanAndRead(doc);
+  assert.equal(clean.getPageCount(), 1);
+});
+
 test('photos lose their hidden place and camera data, and nothing of the picture itself', async () => {
   const note = (marker: number, text: string) => {
     const body = Buffer.from(text, 'latin1');

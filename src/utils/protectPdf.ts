@@ -5,6 +5,7 @@ import {
   sanitizeUnicodePdfText,
   sanitizeWinAnsiText,
 } from './formatters';
+import { AppError } from './errorText';
 import { brokenSignatureNote, isSigned, loadPdfForEditing, savePdf } from './loadPdf';
 import { t } from './i18n';
 
@@ -355,7 +356,7 @@ export function trimCanvasToTransparentPng(
         outCanvas.width = 0;
         outCanvas.height = 0;
         if (!blob) {
-          reject(new Error(t('Failed to export signature PNG.')));
+          reject(new AppError(t('Failed to export signature PNG.')));
           return;
         }
         const buf = await blob.arrayBuffer();
@@ -421,7 +422,7 @@ export async function normalizeUploadedPngToRam(
     canvas.width = Math.max(1, Math.round(w * scale));
     canvas.height = Math.max(1, Math.round(h * scale));
     const ctx = canvas.getContext('2d');
-    if (!ctx) throw new Error(t('Canvas unavailable.'));
+    if (!ctx) throw new AppError(t('Canvas unavailable.'));
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
     const trimmed = await trimCanvasToTransparentPng(canvas, 4);
@@ -429,7 +430,7 @@ export async function normalizeUploadedPngToRam(
       return trimmed;
     }
     const blob = await new Promise<Blob>((resolve, reject) => {
-      canvas.toBlob((b) => (b ? resolve(b) : reject(new Error(t('Could not encode PNG.')))), 'image/png');
+      canvas.toBlob((b) => (b ? resolve(b) : reject(new AppError(t('Could not encode PNG.')))), 'image/png');
     });
     return {
       pngBytes: new Uint8Array(await blob.arrayBuffer()),
@@ -448,7 +449,7 @@ export async function applyProtectStampsToPdf(
   onProgress?: (pct: number, msg: string) => void
 ): Promise<{ blob: Blob; fileName: string; pageCount: number; note?: string }> {
   if (stamps.length === 0) {
-    throw new Error(t('Place at least one signature, date, or text stamp before saving.'));
+    throw new AppError(t('Place at least one signature, date, or text stamp before saving.'));
   }
 
   onProgress?.(12, t('Loading PDF document in memory...'));
