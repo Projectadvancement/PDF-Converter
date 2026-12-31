@@ -182,6 +182,11 @@ export const HomeGrid: React.FC<HomeGridProps> = ({ onSelectTool }) => {
             {t('Works without Wi-Fi once cached')}
           </span>
         </div>
+
+        {/* Phones can neither drop files nor press Ctrl. */}
+        <p className="mt-5 hidden text-sm font-medium text-slate-600 dark:text-slate-300 sm:block">
+          {t('Have a file ready? Drop it anywhere on this page, or copy it and press Ctrl + V.')}
+        </p>
       </div>
 
       {/* Main Tool Cards */}

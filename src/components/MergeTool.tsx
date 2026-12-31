@@ -1,6 +1,6 @@
 import React, { useEffect, useId, useState } from 'react';
 import { ArrowDown, ArrowUp, FileText, GripVertical, Layers, Plus, Trash2 } from 'lucide-react';
-import { detectSourceFormat, FORMAT_META, formatFileSize, type SourceFormat } from '../utils/formatters';
+import { detectSourceFormat, FORMAT_META, formatFileSize, MERGEABLE } from '../utils/formatters';
 import { type ConversionOutput, convertFiles, mergePdfFiles, readPdfCover } from '../utils/pdfEngine';
 import { createSamplePdf, createSecondSamplePdf } from '../utils/sampleGenerator';
 import { DropZone } from './DropZone';
@@ -20,7 +20,6 @@ interface QueuedPdf {
   note?: string;
 }
 
-const MERGEABLE: SourceFormat[] = ['pdf', 'docx', 'png', 'jpg', 'webp'];
 const ACCEPT = MERGEABLE.map((format) => FORMAT_META[format].accept).join(',');
 
 interface MergeToolProps {

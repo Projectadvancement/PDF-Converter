@@ -19,6 +19,7 @@ import {
 } from '../utils/protectPdf';
 import type { ProtectOutputResult } from '../utils/protectExtras';
 import { ContinueWith } from './ContinueWith';
+import { PrintButton } from './PrintButton';
 import { t } from '../utils/i18n';
 
 interface ProtectPreviewCardProps {
@@ -259,6 +260,8 @@ export const ProtectPreviewCard: React.FC<ProtectPreviewCardProps> = ({
             <Download className="h-4 w-4" aria-hidden="true" />
             {downloadLabel}
           </button>
+
+          <PrintButton result={result} />
 
           <button
             type="button"

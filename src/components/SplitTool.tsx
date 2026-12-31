@@ -301,6 +301,12 @@ export const SplitTool: React.FC<SplitToolProps> = ({ initialFiles, onBack }) =>
     }));
   }, []);
 
+  const rotateAll = () => {
+    isTyping.current = false;
+    setResult(null);
+    setRotations((prev) => Object.fromEntries(pages.order.map((page) => [page, ((prev[page] ?? 0) + 90) % 360])));
+  };
+
   const applyRange = (): number[] | null => {
     if (totalPages === 0) return null;
     const parsed = parsePageRanges(rangeInput, totalPages);
@@ -550,6 +556,16 @@ export const SplitTool: React.FC<SplitToolProps> = ({ initialFiles, onBack }) =>
               >
                 <Undo2 className="h-3.5 w-3.5" aria-hidden="true" />
                 {t('Undo')}
+              </button>
+              <button
+                type="button"
+                onClick={rotateAll}
+                disabled={loadingThumbs}
+                title={t('Rotate 90° clockwise')}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-45 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+              >
+                <RotateCw className="h-3.5 w-3.5" aria-hidden="true" />
+                {t('Rotate All Pages')}
               </button>
               {isReordered && (
                 <button

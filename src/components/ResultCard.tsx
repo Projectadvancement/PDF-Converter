@@ -13,6 +13,7 @@ import type { CompressionOutput, ConversionOutput } from '../utils/pdfEngine';
 import { BatchList } from './BatchList';
 import { ContinueWith } from './ContinueWith';
 import { ConvertResultPreview } from './ConvertResultPreview';
+import { PrintButton } from './PrintButton';
 import { t } from '../utils/i18n';
 
 interface ResultCardProps {
@@ -245,6 +246,8 @@ export const ResultCard: React.FC<ResultCardProps> = ({
               {result.isZip ? t('Download ZIP') : t('Download Result')}
             </a>
           )}
+
+          <PrintButton result={result} />
 
           <button
             type="button"

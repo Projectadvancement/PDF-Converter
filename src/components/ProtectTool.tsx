@@ -43,6 +43,7 @@ import { forgetSignature, loadSignature, type SavedSignature, saveSignature, toP
 import { createSamplePdf } from '../utils/sampleGenerator';
 import { CleanTab } from './CleanTab';
 import { ContinueWith } from './ContinueWith';
+import { PrintButton } from './PrintButton';
 import { DropZone } from './DropZone';
 import { PageNumbersTab } from './PageNumbersTab';
 import { RedactTab } from './RedactTab';
@@ -1036,6 +1037,8 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ initialFiles, startWit
                 <Download className="h-4 w-4" aria-hidden="true" />
                 {t('Download Protected PDF')}
               </button>
+
+              <PrintButton result={protectedResult} />
 
               <button
                 type="button"
