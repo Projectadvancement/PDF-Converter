@@ -111,6 +111,9 @@ const FORMAT_BY_MIME_TYPE = new Map<string, SourceFormat>([
   ['image/webp', 'webp'],
 ]);
 
+/** What Merge can put together. */
+export const MERGEABLE: SourceFormat[] = ['pdf', 'docx', 'png', 'jpg', 'webp'];
+
 export const isImageFormat = (format: SourceFormat) => format === 'png' || format === 'jpg' || format === 'webp';
 
 /** What several files can all be turned into. Pictures among themselves can always become the same things. */

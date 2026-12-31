@@ -204,7 +204,19 @@ export const VIETNAMESE = {
     '{n} tệp này sẽ mở ngay trong công cụ bạn chọn. Nếu muốn giữ cả các bản này, hãy tải về trước.',
 
   // ---- Opened with the installed app
-  '{n} PDFs are open': 'Đã mở {n} tệp PDF',
+  '{n} files are open': 'Đã mở {n} tệp',
+  'No tool can take all of these together. Drop them here in smaller groups.':
+    'Không công cụ nào nhận được tất cả các tệp này cùng lúc. Hãy thả từng nhóm nhỏ hơn vào đây.',
+  'The app cannot open this kind of file: {names}.': 'Ứng dụng không mở được loại tệp này: {names}.',
+  'Drop it anywhere': 'Thả vào bất cứ đâu',
+  'Have a file ready? Drop it anywhere on this page, or copy it and press Ctrl + V.':
+    'Có sẵn tệp? Hãy thả vào bất cứ đâu trên trang này, hoặc sao chép rồi nhấn Ctrl + V.',
+
+  // ---- Printing a finished PDF
+  Print: 'In',
+  'Print All {n}': 'In cả {n} tệp',
+  'This file could not be printed. Download it and print it from there.':
+    'Không in được tệp này. Hãy tải tệp về rồi in từ đó.',
   'What do you want to do?': 'Bạn muốn làm gì?',
 
   // ---- Several files at once
@@ -327,6 +339,7 @@ export const VIETNAMESE = {
   'Page {page}: Excluded. Click to toggle.': 'Trang {page}: bỏ. Bấm để đổi.',
   'Page {page} preview': 'Xem trước trang {page}',
   'Rotate page {page} 90 degrees': 'Xoay trang {page} 90 độ',
+  'Rotate All Pages': 'Xoay tất cả các trang',
   'Rotate 90° clockwise': 'Xoay 90° sang phải',
   Rotate: 'Xoay',
   'Save as 1 PDF': 'Lưu thành 1 PDF',
