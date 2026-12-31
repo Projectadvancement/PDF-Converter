@@ -83,7 +83,7 @@ import { renderWordToPdf } from './docxToPdf';
 import { readSlides } from './pptxRead';
 import { readSheetsForPdf } from './xlsxRead';
 import { isRenamed } from './renameFile';
-import { brokenSignatureNote, describePdfError, isSigned, loadPdfForEditing, savePdf } from './loadPdf';
+import { brokenSignatureNote, isLockedError, isSigned, loadPdfForEditing, pdfError, savePdf } from './loadPdf';
 import { openPdf } from './openPdf';
 import { getPageText } from './pageText';
 import { readPagePictures, readTextLooks } from './pdfLooks';
@@ -99,15 +99,15 @@ import {
   splitColumns,
 } from './spreadsheetCells';
 import type { BatchEntry } from './batch';
-import { AppError, JobStopped, outOfMemoryText } from './errorText';
+import { AppError, FileError, JobStopped, outOfMemoryText } from './errorText';
 import { isVietnamese, t } from './i18n';
 import { zipFiles } from './zipFiles';
 
-export class ScannedPdfError extends AppError {
+export class ScannedPdfError extends FileError {
   constructor(
     message = t('This PDF appears to be a scanned image with no selectable text. Text extraction requires selectable text rather than embedded page images.')
   ) {
-    super(message);
+    super(message, 'scan');
     this.name = 'ScannedPdfError';
   }
 }
@@ -206,7 +206,7 @@ async function loadPdfJsDocument(file: File, withFontNames = false) {
   try {
     return await openPdf(new Uint8Array(await file.arrayBuffer()), withFontNames).promise;
   } catch (err) {
-    throw new AppError(describePdfError(err, file.name));
+    throw pdfError(err, file.name);
   }
 }
 
@@ -1324,12 +1324,13 @@ function markdownToBlocks(mdText: string): DocBlock[] {
   return htmlToBlocks(marked.parse(mdText, { async: false }));
 }
 
-function unreadableOfficeFile(fileName: string): Error {
-  return new AppError(
+function unreadableOfficeFile(fileName: string, err?: unknown): Error {
+  return new FileError(
     t(
       '"{name}" could not be opened. It may be password-protected, damaged, or a different file type that was renamed.',
       { name: fileName }
-    )
+    ),
+    isLockedError(err) ? 'locked' : undefined
   );
 }
 
@@ -1338,7 +1339,7 @@ function unreadableOfficeFile(fileName: string): Error {
 function refuseIfHuge(zip: JSZip): void {
   const parts = Object.values(zip.files) as unknown as { _data?: { uncompressedSize?: number } }[];
   const unpacked = parts.reduce((sum, { _data }) => sum + (_data?.uncompressedSize ?? 0), 0);
-  if (unpacked > 1_000_000_000) throw new AppError(outOfMemoryText());
+  if (unpacked > 1_000_000_000) throw new FileError(outOfMemoryText());
 }
 
 async function openOfficeFile(data: ArrayBuffer, fileName: string): Promise<JSZip> {
@@ -1664,7 +1665,7 @@ async function decodeImageFallbackElement(file: File): Promise<HTMLImageElement>
     return await new Promise<HTMLImageElement>((resolve, reject) => {
       const el = new Image();
       el.onload = () => resolve(el);
-      el.onerror = () => reject(new AppError(t('Could not decode image: {name}', { name: file.name })));
+      el.onerror = () => reject(new FileError(t('Could not decode image: {name}', { name: file.name })));
       el.src = url;
     });
   } finally {
@@ -1887,7 +1888,7 @@ export async function convertFiles(
         const img = await new Promise<HTMLImageElement>((resolve, reject) => {
           const el = new Image();
           el.onload = () => resolve(el);
-          el.onerror = () => reject(new AppError(t('Could not decode image: {name}', { name: file.name })));
+          el.onerror = () => reject(new FileError(t('Could not decode image: {name}', { name: file.name })));
           el.src = srcUrl;
         });
 
@@ -2398,7 +2399,7 @@ ${bodyHtml}
     onProgress?.(20, t('Reading text content...'));
     const rawText = await readTextFile(primary);
     if (!rawText.trim()) {
-      throw new AppError(t('The uploaded text file is empty.'));
+      throw new (primary.size === 0 ? FileError : AppError)(t('The uploaded text file is empty.'));
     }
 
     if (sourceFormat === 'md' && targetFormat === 'html') {
@@ -2489,8 +2490,8 @@ ${rendered}
       if (await isDamagedZip(rawBuf, zip)) throw unreadableOfficeFile(primary.name);
       try {
         workbook = readWorkbookForDisplay(rawBuf);
-      } catch {
-        throw unreadableOfficeFile(primary.name);
+      } catch (err) {
+        throw unreadableOfficeFile(primary.name, err);
       }
     }
 

@@ -1,4 +1,5 @@
-import { AppError, errorText } from './errorText';
+import { errorText, FileError } from './errorText';
+import { type Trouble, troublesOf } from './fileTrouble';
 import { uniqueFileName } from './formatters';
 import { t } from './i18n';
 import type { CompressionOutput, ConversionOutput } from './pdfEngine';
@@ -9,6 +10,7 @@ export interface BatchEntry {
   sourceName: string;
   output?: ConversionOutput | CompressionOutput;
   error?: string;
+  troubles?: Trouble[];
 }
 
 const isPicture = (output: ConversionOutput) => output.mimeType.startsWith('image/');
@@ -37,15 +39,17 @@ export async function runBatch(
       });
     } catch (err) {
       const reason = errorText(err, t('This file could not be used.'));
-      entries.push({ sourceName: file.name, error: reason });
+      entries.push({ sourceName: file.name, error: reason, troubles: troublesOf([file], err) });
     }
   }
 
   const outputs = entries.flatMap(({ output }) => output ?? []);
   const failed = entries.filter(({ error }) => error);
   if (outputs.length === 0) {
-    throw new AppError(
-      failed.map(({ sourceName, error }) => (error!.includes(sourceName) ? error : `${sourceName}: ${error}`)).join('\n')
+    throw new FileError(
+      failed.map(({ sourceName, error }) => (error!.includes(sourceName) ? error : `${sourceName}: ${error}`)).join('\n'),
+      undefined,
+      failed.flatMap(({ troubles }) => troubles!)
     );
   }
 

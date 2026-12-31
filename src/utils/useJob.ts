@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { errorText, JobStopped } from './errorText';
+import { type Trouble, troublesOf } from './fileTrouble';
 
 export type Report = (pct: number, msg: string) => void;
 
-/** One long job at a time, which the person can stop. A stopped job changes nothing any more. */
-export function useJob(setError: (message: string | null) => void) {
+/** One long job at a time on these files, which the person can stop. A stopped job changes nothing any more. */
+export function useJob(setError: (message: string | null, troubles?: Trouble[]) => void, files: File[]) {
   const [step, setStep] = useState({ progress: 0, statusMsg: '' });
   const [processing, setProcessing] = useState(false);
   const running = useRef<object | null>(null);
@@ -34,7 +35,7 @@ export function useJob(setError: (message: string | null) => void) {
       });
       if (running.current === job) onDone(output);
     } catch (err) {
-      if (running.current === job) setError(errorText(err, failed));
+      if (running.current === job) setError(errorText(err, failed), troublesOf(files, err));
     } finally {
       if (running.current === job) cancel();
     }

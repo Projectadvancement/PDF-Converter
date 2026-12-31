@@ -846,4 +846,153 @@ export const VIETNAMESE = {
     'PDF có cả {n} slide đang ẩn. Nếu không muốn người khác thấy, hãy xóa slide đó trước.',
   'The PDF includes {n} hidden slides. Delete them first if others should not see them.':
     'PDF có cả {n} slide đang ẩn. Nếu không muốn người khác thấy, hãy xóa các slide đó trước.',
+
+  // ---- Tips for files with a problem. Button names of other programs come in both languages, as many people here use those in English.
+  'Show tips': 'Xem mẹo',
+  'A tip for this file': 'Mẹo cho tệp này',
+  'Try this first': 'Thử cách này trước',
+  'If that does not help': 'Nếu vẫn chưa được',
+  'Good to know:': 'Bạn có biết:',
+  'Got it': 'Đã hiểu',
+  'Protect Document': 'Bảo vệ Tài liệu (Protect Document)',
+  'Protect Workbook': 'Bảo vệ Sổ làm việc (Protect Workbook)',
+  'Protect Presentation': 'Bảo vệ Bản trình bày (Protect Presentation)',
+  'Word Document (*.docx)': 'Tài liệu Word (Word Document) (*.docx)',
+  'Excel Workbook (*.xlsx)': 'Sổ làm việc Excel (Excel Workbook) (*.xlsx)',
+  'PowerPoint Presentation (*.pptx)': 'Bản trình bày PowerPoint (PowerPoint Presentation) (*.pptx)',
+  'Get a fresh copy': 'Lấy một bản mới',
+  'Download the file again and wait until it finishes, or ask the sender to send it again.':
+    'Tải lại tệp và chờ tải xong hẳn, hoặc nhờ người gửi gửi lại.',
+  'Then choose the new file here.': 'Sau đó chọn tệp mới ở đây.',
+  'Go back to an older copy': 'Lấy lại bản cũ của tệp',
+  'Right-click the folder that holds the file and choose **Restore previous versions**.':
+    'Bấm chuột phải vào thư mục chứa tệp, chọn **Khôi phục các phiên bản trước (Restore previous versions)**.',
+  'Open an older version and copy your file out of it.': 'Mở một phiên bản cũ rồi chép tệp ra.',
+  'Is the list empty? Then Windows was not set to keep older copies.':
+    'Nếu danh sách trống thì Windows chưa được bật để giữ các bản cũ.',
+  'Part of this file is missing or damaged, so it cannot be opened here.':
+    'Tệp này bị thiếu hoặc hỏng một phần nên không mở được ở đây.',
+  'Let {app} repair it': 'Để {app} sửa tệp',
+  'Open **{app}**, then choose **File**, **Open**, **Browse**.':
+    'Mở **{app}**, chọn **Tệp (File)**, **Mở (Open)**, **Duyệt (Browse)**.',
+  'Click your file **once**. Do not double-click it.': 'Bấm vào tệp **một lần**, đừng bấm đúp.',
+  'Click the **small arrow** next to **Open**, then **Open and Repair**.':
+    'Bấm **mũi tên nhỏ** cạnh nút **Mở (Open)**, chọn **Mở và Sửa chữa (Open and Repair)**.',
+  'Save the file, then choose it here again.': 'Lưu tệp, rồi chọn lại tệp ở đây.',
+  'A file can get damaged when a download stops early, or when a USB stick is pulled out too soon.':
+    'Tệp có thể bị hỏng khi tải về bị ngắt giữa chừng, hoặc khi rút USB quá sớm.',
+  'This file is locked with a password. Only someone who knows the password can unlock it.':
+    'Tệp này đang khóa bằng mật khẩu. Chỉ người biết mật khẩu mới mở khóa được.',
+  'Take the password off in {app}': 'Gỡ mật khẩu trong {app}',
+  'Open the file in **{app}** and type the password.': 'Mở tệp bằng **{app}** và nhập mật khẩu.',
+  'Choose **File**, **Info**, **{protect}**, **Encrypt with Password**.':
+    'Chọn **Tệp (File)**, **Thông tin (Info)**, **{protect}**, **Mã hóa bằng Mật khẩu (Encrypt with Password)**.',
+  'Empty the box and press **OK**.': 'Xóa trống ô mật khẩu rồi bấm **OK**.',
+  'Save it under a new name, then choose it here.': 'Lưu thành tên mới, rồi chọn tệp đó ở đây.',
+  'I do not know the password': 'Tôi không biết mật khẩu',
+  'Ask the person who made the file for the password, or for a copy without one.':
+    'Hỏi người tạo tệp để lấy mật khẩu, hoặc xin một bản không có mật khẩu.',
+  'Is it your own file? Look for an older copy that has no password yet.':
+    'Nếu là tệp của bạn, hãy tìm một bản cũ chưa đặt mật khẩu.',
+  'Keep the locked copy too. The unlocked one can be read by anyone who gets it.':
+    'Hãy giữ cả bản có khóa. Bản đã gỡ khóa thì ai có tệp cũng đọc được.',
+  'This PDF is locked with a password, or it does not allow changes.':
+    'PDF này đang khóa bằng mật khẩu, hoặc không cho phép chỉnh sửa.',
+  'Make an unlocked copy': 'Tạo một bản không khóa',
+  'Open the PDF in **Chrome** or **Edge**. Type the password if it asks for one.':
+    'Mở tệp PDF bằng **Chrome** hoặc **Edge**. Nhập mật khẩu nếu được hỏi.',
+  'Press the **printer button** at the top.': 'Bấm **nút hình máy in** ở phía trên.',
+  'As the printer, choose **Save as PDF**, then press **Save**.':
+    'Ở mục máy in, chọn **Lưu dưới dạng PDF (Save as PDF)**, rồi bấm **Lưu (Save)**.',
+  'Choose the new file here.': 'Chọn tệp mới ở đây.',
+  'It does not open, or it cannot be printed': 'Tệp không mở được, hoặc không in được',
+  'Ask the person who made the PDF for the password, or for a copy that is not locked.':
+    'Hỏi người tạo PDF để lấy mật khẩu, hoặc xin một bản không khóa.',
+  'A PDF can have two locks: one for opening it, and one that only stops changes, copying or printing. With the second kind, the new copy may hold its pages as pictures.':
+    'PDF có thể có hai loại khóa: một loại chặn mở tệp, một loại chỉ chặn sửa, sao chép hoặc in. Với loại thứ hai, các trang trong bản mới có thể trở thành hình ảnh.',
+  'There is nothing in this file. Its size is 0.': 'Tệp này trống, dung lượng bằng 0.',
+  'Copy or download it again': 'Chép hoặc tải lại tệp',
+  'Go back to where the file came from, and copy or download it again.':
+    'Quay lại nơi bạn lấy tệp, rồi chép hoặc tải lại.',
+  'Wait until it finishes completely.': 'Chờ đến khi xong hẳn.',
+  'Eject a USB stick before you pull it out. Otherwise the last files on it may be empty.':
+    'Hãy bấm tháo USB an toàn trước khi rút ra. Nếu không, các tệp vừa chép có thể bị trống.',
+  'The name of this file ends in {ending}, but inside it is a web page. The download did not work.':
+    'Tên tệp này kết thúc bằng {ending}, nhưng bên trong là một trang web. Việc tải về đã không thành công.',
+  'Download it again': 'Tải lại tệp',
+  'Go back to the website and **sign in** again.': 'Quay lại trang web đó và **đăng nhập** lại.',
+  'Press the download button once more.': 'Bấm nút tải về một lần nữa.',
+  'Wait until it finishes, then choose the new file here.': 'Chờ tải xong hẳn, rồi chọn tệp mới ở đây.',
+  'This can happen when a website has signed you out and sends its sign-in page instead of your file.':
+    'Chuyện này có thể xảy ra khi trang web đã tự đăng xuất và gửi về trang đăng nhập thay vì tệp của bạn.',
+  'This PDF is a photo of paper, so there are no letters to copy.': 'PDF này là ảnh chụp giấy nên không có chữ để lấy ra.',
+  'Let Windows read the text': 'Để Windows đọc chữ',
+  'Open the PDF so that the page fills your screen.': 'Mở tệp PDF sao cho trang hiện to trên màn hình.',
+  'Press **Windows + Shift + S** and draw a box around the text.':
+    'Nhấn **Windows + Shift + S** rồi kéo khung quanh phần chữ.',
+  'Click the picture that pops up, then **Text actions**.':
+    'Bấm vào ảnh vừa hiện ra, rồi bấm **Thao tác văn bản (Text actions)**.',
+  'Choose **Copy all text** and paste it into Word.': 'Chọn **Sao chép tất cả văn bản (Copy all text)** rồi dán vào Word.',
+  'Save the pages as pictures instead': 'Lưu các trang thành ảnh',
+  'Close this window and look for **Convert To** on the page.': 'Đóng cửa sổ này và tìm mục **Chuyển sang** trên trang.',
+  'Choose **PNG** or **JPG**, then convert again.': 'Chọn **PNG** hoặc **JPG**, rồi chuyển đổi lại.',
+  'The reading happens on your own computer. Nothing is sent anywhere.':
+    'Việc đọc chữ diễn ra ngay trên máy bạn, không gửi đi đâu cả.',
+  'In a scan, a computer sees only dots of colour, not letters.':
+    'Trong bản quét, máy tính chỉ thấy các chấm màu chứ không thấy chữ.',
+  'This is an older {app} file ({ending}) that this app cannot open. It is not damaged.':
+    'Đây là tệp {app} kiểu cũ ({ending}) mà ứng dụng này không mở được. Tệp không bị hỏng.',
+  'Save it as a new {app} file': 'Lưu thành tệp {app} kiểu mới',
+  'Open the file in **{app}**.': 'Mở tệp bằng **{app}**.',
+  'Choose **File**, then **Save As**.': 'Chọn **Tệp (File)**, rồi **Lưu Như (Save As)**.',
+  'Under the file name, choose **{type}**, then press **Save**.':
+    'Bên dưới tên tệp, chọn **{type}**, rồi bấm **Lưu (Save)**.',
+  'Word, Excel and PowerPoint got new file types in 2007. The new endings have an x: .docx, .xlsx and .pptx.':
+    'Word, Excel và PowerPoint có kiểu tệp mới từ năm 2007. Đuôi tên mới có chữ x: .docx, .xlsx và .pptx.',
+  'The name of this file ends in {ending}, but inside it is a .{kind} file.':
+    'Tên tệp này kết thúc bằng {ending}, nhưng bên trong là tệp .{kind}.',
+  'Correct the ending of the name': 'Sửa lại đuôi tên tệp',
+  'In the folder, choose **View**, **Show**, **File name extensions**.':
+    'Trong thư mục, chọn **Xem (View)**, **Hiển thị (Show)**, **Phần mở rộng tên tệp (File name extensions)**.',
+  'Right-click the file and choose **Rename**.': 'Bấm chuột phải vào tệp, chọn **Đổi tên (Rename)**.',
+  'Rename the file.': 'Đổi tên tệp.',
+  'Change {ending} at the end to **.{kind}**.': 'Đổi {ending} ở cuối thành **.{kind}**.',
+  'Choose the file here again.': 'Chọn lại tệp ở đây.',
+  'The ending only tells programs how to read a file. Changing it does not change what is inside.':
+    'Đuôi tên chỉ cho phần mềm biết cách đọc tệp. Đổi đuôi không làm thay đổi nội dung bên trong.',
+  'This is an iPhone photo type (HEIC) that this app cannot open. It is not damaged.':
+    'Đây là kiểu ảnh của iPhone (HEIC) mà ứng dụng này không mở được. Ảnh không bị hỏng.',
+  'Make the iPhone take JPG photos': 'Cho iPhone chụp ảnh JPG',
+  'On the iPhone, open **Settings**, then **Camera**.': 'Trên iPhone, mở **Cài đặt (Settings)**, chọn **Camera**.',
+  'Tap **Formats**, then **Most Compatible**.':
+    'Chạm **Định dạng (Formats)**, chọn **Tương thích nhất (Most Compatible)**.',
+  'New photos will now open here.': 'Từ nay ảnh mới chụp sẽ mở được ở đây.',
+  'I need this old photo now': 'Tôi cần dùng ngay ảnh cũ này',
+  'On the iPhone, open the photo and send it to yourself by email.': 'Trên iPhone, mở ảnh và gửi qua email cho chính bạn.',
+  'Save it from the email. It may arrive as a JPG photo, which opens here.':
+    'Lưu ảnh từ email. Ảnh có thể đã thành JPG và mở được ở đây.',
+  'HEIC photos take up less room on the phone. JPG photos open almost everywhere.':
+    'Ảnh HEIC tốn ít chỗ hơn trên điện thoại. Ảnh JPG thì hầu như nơi nào cũng mở được.',
+  'The app can no longer read this file. It was moved, renamed or changed after you chose it, or it is only online.':
+    'Ứng dụng không còn đọc được tệp này. Tệp đã bị chuyển, đổi tên hoặc sửa sau khi bạn chọn, hoặc chỉ có trên mạng.',
+  'Choose it again': 'Chọn lại tệp',
+  'Check that the file is still in its folder. If it is on a USB stick, check that the stick is plugged in.':
+    'Kiểm tra xem tệp còn trong thư mục không. Nếu tệp nằm trên USB, hãy xem USB còn cắm không.',
+  'Is it in OneDrive?': 'Tệp có nằm trong OneDrive không?',
+  'Connect to the internet.': 'Kết nối mạng.',
+  'Right-click the file and choose **Always keep on this device**.':
+    'Bấm chuột phải vào tệp, chọn **Luôn giữ trên thiết bị này (Always keep on this device)**.',
+  'Wait for the green tick, then choose the file here again.': 'Chờ dấu tích xanh lá hiện ra, rồi chọn lại tệp ở đây.',
+  'The app reads a file right where it is, so leave it there until the work is done.':
+    'Ứng dụng đọc tệp ngay tại chỗ, nên hãy để yên tệp ở đó cho đến khi xong việc.',
+  'This job is too big for the free memory of this device.': 'Việc này quá lớn so với bộ nhớ còn trống của thiết bị.',
+  'Free some memory': 'Giải phóng bộ nhớ',
+  'Close tabs and apps that you do not need, then try again.': 'Đóng các thẻ và ứng dụng không cần dùng, rồi thử lại.',
+  'If that is not enough, restart the device and open only this app.':
+    'Nếu vẫn chưa đủ, hãy khởi động lại thiết bị và chỉ mở ứng dụng này.',
+  'Make the job smaller': 'Chia nhỏ công việc',
+  'Use fewer files at a time.': 'Mỗi lần dùng ít tệp hơn.',
+  'Cut a long PDF into parts with **Split** first.': 'Dùng công cụ **Tách** để chia PDF dài thành nhiều phần trước.',
+  'Memory holds what is open right now. It is not the same as free space on the disk.':
+    'Bộ nhớ chứa những gì đang mở. Nó khác với dung lượng trống của ổ đĩa.',
 } as const;

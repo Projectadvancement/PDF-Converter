@@ -4,7 +4,7 @@ import {
   type Inline, type ParagraphBlock, type ParagraphStyle, type Part, type RunStyle, type TableBlock, type TextBox,
   type WordDocument, addTextTo, attribute, child, children, descendants, formatNumber, readAdjustments, readPart, readSymbols,
 } from './docxRead';
-import { AppError } from './errorText';
+import { AppError, FileError } from './errorText';
 import { t } from './i18n';
 import { chartTitle, drawChart, readChartPoints, seriesName } from './officeChart';
 import { type Fill, type Look, OFFICE_COLORS, PT, flag, mix, num, readColor, readFill, readThemeColors, readThemeStyle, value } from './officeLook';
@@ -174,7 +174,7 @@ export interface SlideShow {
 /** Reads all slides. A `plain` one has only the text and tables, dark on white. */
 export async function readSlides(zip: JSZip, plain = false, onProgress?: (pct: number, msg: string) => void): Promise<SlideShow> {
   const main = await readPart(zip, 'ppt/presentation.xml');
-  if (!main.root) throw new AppError(t('Invalid .pptx archive: missing ppt/presentation.xml.'));
+  if (!main.root) throw new FileError(t('Invalid .pptx archive: missing ppt/presentation.xml.'));
 
   const listed = children(child(main.root, 'sldIdLst'), 'sldId').map((el) => main.rels.get(attribute(el, 'id', 'r') ?? '')?.target ?? '');
   const inFile = Object.keys(zip.files)

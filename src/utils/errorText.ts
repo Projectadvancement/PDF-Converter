@@ -1,3 +1,4 @@
+import type { Trouble } from './fileTrouble';
 import { t } from './i18n';
 
 /** Thrown into a job that the person stopped, so that it ends at its next step. */
@@ -5,6 +6,18 @@ export class JobStopped extends Error {}
 
 /** An error whose message was written for the person, not for programmers. */
 export class AppError extends Error {}
+
+/** Something is wrong with a file itself. The tips pop-up tells what can be done about it. */
+export class FileError extends AppError {
+  constructor(
+    message: string,
+    readonly problem?: 'scan' | 'locked',
+    /** When several files failed, each for its own reason. */
+    readonly troubles?: Trouble[]
+  ) {
+    super(message);
+  }
+}
 
 export const outOfMemoryText = () =>
   t('This is too much for the memory of this device. Close other tabs and apps, use fewer or smaller files, or try on a computer.');

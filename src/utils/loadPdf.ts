@@ -1,10 +1,17 @@
 import { PDFDict, PDFDocument, PDFName, PDFStreamWriter, type LoadOptions, type PDFObject, type PDFRef } from 'pdf-lib';
-import { AppError, describeBrowserError } from './errorText';
+import { describeBrowserError, FileError } from './errorText';
 import { t } from './i18n';
+
+/** Whether a library stopped at a password or at editing restrictions. */
+export const isLockedError = (err: unknown): boolean =>
+  err instanceof Error && /password|encrypted/i.test(`${err.name} ${err.message}`);
+
+export const pdfError = (err: unknown, fileName: string): FileError =>
+  new FileError(describePdfError(err, fileName), isLockedError(err) ? 'locked' : undefined);
 
 /** Turns a library error about an unreadable PDF into something a person can act on. */
 export function describePdfError(err: unknown, fileName: string): string {
-  if (err instanceof Error && /password|encrypted/i.test(`${err.name} ${err.message}`)) {
+  if (isLockedError(err)) {
     return t(
       '"{name}" is locked with a password or editing restrictions, so it can\'t be used here. Save an unlocked copy first, then try again.',
       { name: fileName }
@@ -39,7 +46,7 @@ export async function loadPdfForEditing(file: File, options?: LoadOptions): Prom
     }
     return doc;
   } catch (err) {
-    throw new AppError(describePdfError(err, file.name));
+    throw pdfError(err, file.name);
   }
 }
 
