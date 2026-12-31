@@ -1,12 +1,15 @@
 import React, { useEffect, useId, useState } from 'react';
-import { ArrowDown, ArrowUp, FileText, GripVertical, Layers, Plus, Trash2 } from 'lucide-react';
-import { detectSourceFormat, FORMAT_META, formatFileSize, MERGEABLE } from '../utils/formatters';
+import { ArrowDown, ArrowUp, Eye, FileText, GripVertical, Layers, Plus, Trash2 } from 'lucide-react';
+import { detectSourceFormat, FORMAT_META, formatFileSize, MERGEABLE, stripExtension } from '../utils/formatters';
 import { type ConversionOutput, convertFiles, mergePdfFiles, readPdfCover } from '../utils/pdfEngine';
 import { createSamplePdf, createSecondSamplePdf } from '../utils/sampleGenerator';
 import { DropZone } from './DropZone';
+import { FileName } from './FileName';
+import { FilePreview } from './FilePreview';
 import { ResultCard } from './ResultCard';
 import { StepHeader } from './StepHeader';
 import { errorText } from '../utils/errorText';
+import { cleanName } from '../utils/renameFile';
 import { usePaste } from '../utils/usePaste';
 import { t } from '../utils/i18n';
 
@@ -38,6 +41,8 @@ export const MergeTool: React.FC<MergeToolProps> = ({ initialFiles, onBack }) =>
   const [error, setError] = useState<string | null>(null);
   const [skippedNote, setSkippedNote] = useState('');
   const [result, setResult] = useState<ConversionOutput | null>(null);
+  const [previewed, setPreviewed] = useState<File | null>(null);
+  const [typedName, setTypedName] = useState<string>();
 
   const addFiles = async (files: File[]) => {
     setError(null);
@@ -120,9 +125,18 @@ export const MergeTool: React.FC<MergeToolProps> = ({ initialFiles, onBack }) =>
   };
 
   const removeItem = (id: string) => {
+    if (items.length === 1) setTypedName(undefined);
     setItems((prev) => prev.filter((item) => item.id !== id));
     setResult(null);
     setError(null);
+  };
+
+  const newFileName = typedName ?? `${stripExtension(items[0]?.file.name ?? '')}-merged.pdf`;
+  const handleRename = (typed: string) => {
+    const fileName = cleanName(newFileName, typed);
+    if (!fileName) return;
+    setTypedName(fileName);
+    setResult((now) => now && { ...now, fileName });
   };
 
   const handleMerge = async () => {
@@ -144,7 +158,7 @@ export const MergeTool: React.FC<MergeToolProps> = ({ initialFiles, onBack }) =>
           setStatusMsg(msg);
         }
       );
-      setResult(output);
+      setResult({ ...output, fileName: newFileName });
     } catch (err) {
       setError(errorText(err, t('Failed to merge PDF files.')));
     } finally {
@@ -154,6 +168,7 @@ export const MergeTool: React.FC<MergeToolProps> = ({ initialFiles, onBack }) =>
 
   const handleReset = () => {
     setItems([]);
+    setTypedName(undefined);
     setSkippedNote('');
     setResult(null);
     setError(null);
@@ -320,6 +335,15 @@ export const MergeTool: React.FC<MergeToolProps> = ({ initialFiles, onBack }) =>
                     </button>
                     <button
                       type="button"
+                      onClick={() => setPreviewed(item.file)}
+                      aria-label={t('Preview {name}', { name: item.file.name })}
+                      title={t('Show Preview')}
+                      className="rounded-lg p-2 text-slate-500 hover:bg-indigo-50 hover:text-indigo-600 dark:text-slate-400 dark:hover:bg-indigo-950/60 dark:hover:text-indigo-400"
+                    >
+                      <Eye className="h-4 w-4" aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => removeItem(item.id)}
                       disabled={processing}
                       aria-label={t('Remove {name}', { name: item.file.name })}
@@ -331,14 +355,23 @@ export const MergeTool: React.FC<MergeToolProps> = ({ initialFiles, onBack }) =>
                 </li>
               ))}
             </ul>
+            {previewed && <FilePreview file={previewed} onClose={() => setPreviewed(null)} />}
 
             <div className="mt-6 flex flex-wrap items-center justify-between gap-4 border-t border-slate-100 pt-5 dark:border-slate-800">
-              <div className="text-xs text-slate-500 dark:text-slate-400">
-                {items.length < 2
-                  ? t('Add at least 1 more file to enable merging.')
-                  : preparing
-                    ? t('Turning your files into PDF...')
-                    : t('Ready to combine {n} files.', { n: items.length })}
+              <div className="min-w-0 flex-1 basis-56">
+                <div className="flex min-w-0 items-center gap-1.5 text-sm font-semibold text-slate-900 dark:text-white">
+                  <span className="shrink-0 font-normal text-slate-500 dark:text-slate-400">{t('New file:')}</span>
+                  <div className="min-w-0 flex-1">
+                    <FileName name={newFileName} onRename={handleRename} />
+                  </div>
+                </div>
+                <div className="text-xs text-slate-500 dark:text-slate-400">
+                  {items.length < 2
+                    ? t('Add at least 1 more file to enable merging.')
+                    : preparing
+                      ? t('Turning your files into PDF...')
+                      : t('Ready to combine {n} files.', { n: items.length })}
+                </div>
               </div>
               <button
                 type="button"

@@ -1,8 +1,9 @@
-import React, { useId, useRef, useState } from 'react';
-import { Check, Eye, FileText, Pencil, Plus, Trash2 } from 'lucide-react';
-import { formatFileSize, stripExtension } from '../utils/formatters';
+import React, { useId, useState } from 'react';
+import { Eye, FileText, Plus, Trash2 } from 'lucide-react';
+import { formatFileSize } from '../utils/formatters';
 import { usePaste } from '../utils/usePaste';
 import { t } from '../utils/i18n';
+import { FileName } from './FileName';
 import { FilePreview } from './FilePreview';
 
 interface SelectedFilesProps {
@@ -34,9 +35,6 @@ export const SelectedFiles: React.FC<SelectedFilesProps> = ({
   usePaste(addMoreId, onAdd);
   const [previewed, setPreviewed] = useState<File | null>(null);
   // What is being typed. Leaving the box keeps it, Escape does not.
-  const [renaming, setRenaming] = useState<{ file: File; text: string } | null>(null);
-  const escaped = useRef(false);
-  const pencils = useRef<(HTMLButtonElement | null)[]>([]);
   return (
     <>
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4 dark:border-slate-800">
@@ -79,46 +77,19 @@ export const SelectedFiles: React.FC<SelectedFilesProps> = ({
       <ul className="mt-3 max-h-80 divide-y divide-slate-100 overflow-y-auto dark:divide-slate-800">
         {files.map((file, idx) => {
           const pages = pageCounts?.get(file);
-          // On a phone the other buttons step aside, or the box would be too narrow to type in.
-          const roomForBox = renaming?.file === file ? 'hidden sm:flex' : 'flex';
           return (
-            <li key={idx} className="flex items-center justify-between gap-3 py-2.5">
+            <FileName key={idx} name={file.name} onRename={(typed) => onRename(idx, typed)}>
+            {({ name, pencil, isRenaming }) => {
+              // On a phone the other buttons step aside, or the box would be too narrow to type in.
+              const roomForBox = isRenaming ? 'hidden sm:flex' : 'flex';
+              return (
+            <li className="flex items-center justify-between gap-3 py-2.5">
               <div className="flex min-w-0 flex-1 items-center gap-3">
                 <div className={`${roomForBox} h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-400`}>
                   <FileText className="h-4 w-4" aria-hidden="true" />
                 </div>
                 <div className="min-w-0 flex-1">
-                  {renaming?.file === file ? (
-                    <div className="flex items-center gap-1 text-sm font-semibold text-slate-900 dark:text-white">
-                      <input
-                        type="text"
-                        autoFocus
-                        maxLength={150}
-                        value={renaming.text}
-                        aria-label={t('New name for {name}', { name: file.name })}
-                        onFocus={(e) => e.target.select()}
-                        onChange={(e) => setRenaming({ file, text: e.target.value })}
-                        onKeyDown={(e) => {
-                          // Vietnamese typing also uses Enter, to finish a word.
-                          if (e.nativeEvent.isComposing) return;
-                          escaped.current = e.key === 'Escape';
-                          if (e.key !== 'Enter' && e.key !== 'Escape') return;
-                          // Or Enter would go on to press the pencil, which has the keyboard now.
-                          e.preventDefault();
-                          pencils.current[idx]?.focus();
-                        }}
-                        onBlur={() => {
-                          if (!escaped.current) onRename(idx, renaming.text);
-                          escaped.current = false;
-                          setRenaming(null);
-                        }}
-                        className="h-8 w-full min-w-0 max-w-sm rounded-md border border-slate-300 bg-white px-2 focus:border-rose-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900"
-                      />
-                      <span className="shrink-0">{file.name.slice(stripExtension(file.name).length)}</span>
-                    </div>
-                  ) : (
-                    <div className="truncate text-sm font-semibold text-slate-900 dark:text-white">{file.name}</div>
-                  )}
+                  <div className="text-sm font-semibold text-slate-900 dark:text-white">{name}</div>
                   <div className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
                     {formatFileSize(file.size)}
                     {pages !== undefined && ` · ${t(pages === 1 ? '{n} page' : '{n} pages', { n: pages })}`}
@@ -126,28 +97,7 @@ export const SelectedFiles: React.FC<SelectedFilesProps> = ({
                 </div>
               </div>
               <div className="flex shrink-0 items-center gap-1">
-                <button
-                  type="button"
-                  ref={(button) => {
-                    pencils.current[idx] = button;
-                  }}
-                  // Without this, pressing the check mark would leave the box first and then open it again.
-                  onMouseDown={(e) => renaming?.file === file && e.preventDefault()}
-                  onClick={(e) =>
-                    renaming?.file === file
-                      ? e.currentTarget.focus()
-                      : setRenaming({ file, text: stripExtension(file.name) })
-                  }
-                  aria-label={t(renaming?.file === file ? 'Save the name' : 'Rename {name}', { name: file.name })}
-                  title={t(renaming?.file === file ? 'Save the name' : 'Name the new file')}
-                  className="rounded-lg p-1.5 text-slate-400 hover:bg-indigo-50 hover:text-indigo-600 dark:hover:bg-indigo-950/60 dark:hover:text-indigo-400"
-                >
-                  {renaming?.file === file ? (
-                    <Check className="h-4 w-4" aria-hidden="true" />
-                  ) : (
-                    <Pencil className="h-4 w-4" aria-hidden="true" />
-                  )}
-                </button>
+                {pencil}
                 <button
                   type="button"
                   onClick={() => setPreviewed(file)}
@@ -169,6 +119,9 @@ export const SelectedFiles: React.FC<SelectedFilesProps> = ({
                 )}
               </div>
             </li>
+              );
+            }}
+            </FileName>
           );
         })}
       </ul>

@@ -9,8 +9,10 @@ import {
 } from '../utils/protectExtras';
 import { createSamplePdf } from '../utils/sampleGenerator';
 import { DropZone } from './DropZone';
+import { FileName } from './FileName';
 import { ProtectPreviewCard } from './ProtectPreviewCard';
 import { errorText } from '../utils/errorText';
+import { useNewName } from '../utils/useNewName';
 import { t } from '../utils/i18n';
 
 interface WatermarkTabProps {
@@ -35,6 +37,7 @@ export const WatermarkTab: React.FC<WatermarkTabProps> = ({ initialFile, onStepC
   const [statusMsg, setStatusMsg] = useState<string>('');
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<ProtectOutputResult | null>(null);
+  const { shownName, named, rename } = useNewName(sourceFile, setResult);
 
   useEffect(() => {
     const step: 1 | 2 | 3 = result ? 3 : sourceFile ? 2 : 1;
@@ -91,7 +94,7 @@ export const WatermarkTab: React.FC<WatermarkTabProps> = ({ initialFile, onStepC
           setStatusMsg(msg);
         }
       );
-      setResult(output);
+      setResult(named(output));
     } catch (err) {
       setError(errorText(err, t('Failed to apply watermark to PDF.')));
     } finally {
@@ -127,6 +130,7 @@ export const WatermarkTab: React.FC<WatermarkTabProps> = ({ initialFile, onStepC
     return (
       <ProtectPreviewCard
         result={result}
+        onRename={(typed) => rename(result.fileName, typed)}
         readyTitle={t('Watermarked PDF Ready')}
         downloadLabel={t('Download Watermarked PDF')}
         testId="protect-watermark-result"
@@ -153,8 +157,8 @@ export const WatermarkTab: React.FC<WatermarkTabProps> = ({ initialFile, onStepC
                 <FileText className="h-4 w-4" aria-hidden="true" />
               </div>
               <div className="min-w-0">
-                <div className="truncate text-sm font-bold text-slate-900 dark:text-white">
-                  {sourceFile.name}
+                <div className="text-sm font-bold text-slate-900 dark:text-white">
+                  <FileName name={shownName} onRename={(typed) => rename(shownName, typed)} disabled={processing} />
                 </div>
                 <div className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
                   {formatFileSize(sourceFile.size)}

@@ -12,11 +12,14 @@ const MAX_TEXT_BYTES = 300_000;
 interface FilePreviewProps {
   /** A file whose format is known. */
   file: File;
+  /** The page to open first, and how far pages were turned in the tool. */
+  startPage?: number;
+  rotations?: Record<number, number>;
   onClose: () => void;
 }
 
 /** A window that shows what is in a chosen file, before anything is done with it. */
-export const FilePreview: React.FC<FilePreviewProps> = ({ file, onClose }) => {
+export const FilePreview: React.FC<FilePreviewProps> = ({ file, startPage, rotations, onClose }) => {
   const titleId = useId();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [shown, setShown] = useState<ConversionOutput | null>(null);
@@ -95,7 +98,7 @@ export const FilePreview: React.FC<FilePreviewProps> = ({ file, onClose }) => {
                 {t('This file is long, so only its beginning is shown here.')}
               </p>
             )}
-            <ConvertResultPreview result={shown} zoom={zoom / 100} />
+            <ConvertResultPreview result={shown} zoom={zoom / 100} startPage={startPage} rotations={rotations} />
           </>
         ) : (
           <p

@@ -37,9 +37,11 @@ import {
   resizeRedactBoxRect,
 } from '../utils/protectRedact';
 import { DropZone } from './DropZone';
+import { FileName } from './FileName';
 import { ProtectPreviewCard } from './ProtectPreviewCard';
 import { errorText } from '../utils/errorText';
 import { type Phrase, t } from '../utils/i18n';
+import { useNewName } from '../utils/useNewName';
 
 interface RedactTabProps {
   /** A finished PDF passed on by another tool. */
@@ -91,6 +93,7 @@ export const RedactTab: React.FC<RedactTabProps> = ({ initialFile, onStepChange,
   const [statusMsg, setStatusMsg] = useState<string>('');
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<ProtectOutputResult | null>(null);
+  const { shownName, named, rename } = useNewName(sourceFile, setResult);
 
   const pdfDocRef = useRef<pdfjsLib.PDFDocumentProxy | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -574,7 +577,7 @@ export const RedactTab: React.FC<RedactTabProps> = ({ initialFile, onStepChange,
           setStatusMsg(msg);
         }
       );
-      setResult(output);
+      setResult(named(output));
     } catch (err) {
       setError(errorText(err, t('Failed to apply permanent redaction.')));
     } finally {
@@ -610,6 +613,7 @@ export const RedactTab: React.FC<RedactTabProps> = ({ initialFile, onStepChange,
     return (
       <ProtectPreviewCard
         result={result}
+        onRename={(typed) => rename(result.fileName, typed)}
         readyTitle={t('Redacted PDF Ready')}
         downloadLabel={t('Download Redacted PDF')}
         clearLabel={t('Clear / Redact Another File')}
@@ -630,8 +634,8 @@ export const RedactTab: React.FC<RedactTabProps> = ({ initialFile, onStepChange,
         {/* Top Viewer Controls */}
         <div className="mb-3 flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3 dark:border-slate-800">
           <div className="min-w-0">
-            <div className="truncate text-sm font-bold text-slate-900 dark:text-white">
-              {sourceFile.name}
+            <div className="text-sm font-bold text-slate-900 dark:text-white">
+              <FileName name={shownName} onRename={(typed) => rename(shownName, typed)} disabled={processing} />
             </div>
             <div className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
               {formatFileSize(sourceFile.size)} ·{' '}

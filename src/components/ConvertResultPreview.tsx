@@ -17,6 +17,9 @@ interface ConvertResultPreviewProps {
   openNow?: boolean;
   /** For the window of FilePreview, which has its own title, zoom and close button. 1 is the size that fits. */
   zoom?: number;
+  startPage?: number;
+  /** Extra turns by page, in degrees. */
+  rotations?: Record<number, number>;
 }
 
 type PreviewKind = 'pdf' | 'image' | 'excel' | 'docx' | 'text' | 'none';
@@ -87,7 +90,7 @@ function getOrientationLabel(w: number, h: number): string {
   return t('Square');
 }
 
-export const ConvertResultPreview: React.FC<ConvertResultPreviewProps> = ({ result, openNow, zoom }) => {
+export const ConvertResultPreview: React.FC<ConvertResultPreviewProps> = ({ result, openNow, zoom, startPage = 1, rotations }) => {
   const kind = detectPreviewKind(result);
   const inWindow = zoom !== undefined;
   // Split's ZIP holds one PDF per page: the viewer opens only the one on show.
@@ -108,14 +111,14 @@ export const ConvertResultPreview: React.FC<ConvertResultPreviewProps> = ({ resu
   // Reset open/page state cleanly whenever conversion result changes
   useEffect(() => {
     setIsOpen(startsOpen);
-    setPdfPageNum(1);
+    setPdfPageNum(startPage);
   }, [result, startsOpen]);
 
   // ---------------- PDF Preview State ----------------
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const pdfDocRef = useRef<pdfjsLib.PDFDocumentProxy | null>(null);
   const [pdfTotalPages, setPdfTotalPages] = useState<number>(result.pageCount ?? 1);
-  const [pdfPageNum, setPdfPageNum] = useState<number>(1);
+  const [pdfPageNum, setPdfPageNum] = useState<number>(startPage);
   const [pdfLoading, setPdfLoading] = useState<boolean>(false);
   const [pdfRendering, setPdfRendering] = useState<boolean>(false);
   const [pdfPageMeta, setPdfPageMeta] = useState<{ w: number; h: number } | null>(null);
@@ -164,7 +167,7 @@ export const ConvertResultPreview: React.FC<ConvertResultPreviewProps> = ({ resu
         canvasRef.current.height = 0;
       }
       setPdfPageMeta(null);
-      setPdfPageNum(1);
+      setPdfPageNum(startPage);
       return;
     }
 
@@ -245,7 +248,8 @@ export const ConvertResultPreview: React.FC<ConvertResultPreviewProps> = ({ resu
           return;
         }
 
-        const baseViewport = page.getViewport({ scale: 1 });
+        const rotation = (page.rotate + (rotations?.[safePage] ?? 0)) % 360;
+        const baseViewport = page.getViewport({ scale: 1, rotation });
         const fitScale = Math.min(1.75, Math.max(0.75, 680 / Math.max(1, baseViewport.width)));
         const dpr = Math.min(window.devicePixelRatio || 1, 2);
         const { width, height } = baseViewport;
@@ -255,7 +259,7 @@ export const ConvertResultPreview: React.FC<ConvertResultPreviewProps> = ({ resu
               Math.sqrt(MAX_CANVAS_PIXELS / (width * height))
             )
           : fitScale * dpr;
-        const viewport = page.getViewport({ scale });
+        const viewport = page.getViewport({ scale, rotation });
 
         // Drawn apart first, because the old picture would vanish until the new one is ready.
         const drawing = document.createElement('canvas');

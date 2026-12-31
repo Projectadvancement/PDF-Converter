@@ -19,6 +19,7 @@ import {
 } from '../utils/protectPdf';
 import type { ProtectOutputResult } from '../utils/protectExtras';
 import { ContinueWith } from './ContinueWith';
+import { FileName } from './FileName';
 import { PrintButton } from './PrintButton';
 import { t } from '../utils/i18n';
 
@@ -28,6 +29,8 @@ interface ProtectPreviewCardProps {
   downloadLabel: string;
   clearLabel?: string;
   testId: string;
+  /** Gets the name as it was typed. */
+  onRename: (typed: string) => void;
   onAdjustSettings: () => void;
   onReset: () => void;
 }
@@ -44,6 +47,7 @@ export const ProtectPreviewCard: React.FC<ProtectPreviewCardProps> = ({
   downloadLabel,
   clearLabel = t('Clear / Protect Another File'),
   testId,
+  onRename,
   onAdjustSettings,
   onReset,
 }) => {
@@ -84,7 +88,7 @@ export const ProtectPreviewCard: React.FC<ProtectPreviewCardProps> = ({
     setManualPreviewUnlocked(false);
     setPreviewPageNum(1);
     setPreviewTotalPages(result.pageCount);
-  }, [result]);
+  }, [result.blob]);
 
   const autoPreviewEligible = shouldAutoRenderProtectPreview(
     result.blob.size,
@@ -131,7 +135,7 @@ export const ProtectPreviewCard: React.FC<ProtectPreviewCardProps> = ({
       cancelled = true;
       destroyPreviewDoc();
     };
-  }, [result, shouldRenderResultPreview]);
+  }, [result.blob, shouldRenderResultPreview]);
 
   useEffect(() => {
     if (!shouldRenderResultPreview) return;
@@ -217,8 +221,8 @@ export const ProtectPreviewCard: React.FC<ProtectPreviewCardProps> = ({
       data-testid={testId}
       className="mx-auto max-w-4xl rounded-xl border border-emerald-200 bg-white p-6 dark:border-emerald-900/70 dark:bg-[#131A26]"
     >
-      <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-        <div className="flex min-w-0 flex-1 items-start gap-3">
+      <div className="flex flex-col gap-4 lg:flex-row lg:flex-wrap lg:items-center lg:justify-between">
+        <div className="flex min-w-0 flex-1 items-start gap-3 lg:basis-80">
           <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600 dark:bg-emerald-950/60 dark:text-emerald-400">
             <CheckCircle2 className="h-6 w-6" aria-hidden="true" />
           </div>
@@ -226,9 +230,9 @@ export const ProtectPreviewCard: React.FC<ProtectPreviewCardProps> = ({
             <h2 className="text-base font-bold text-slate-900 dark:text-white">
               {readyTitle}
             </h2>
-            <p className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-sm text-slate-600 dark:text-slate-300">
-              <span className="max-w-xs truncate font-mono font-medium sm:max-w-sm">
-                {result.fileName}
+            <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-sm text-slate-600 dark:text-slate-300">
+              <span className="min-w-0 max-w-full font-mono font-medium sm:max-w-sm">
+                <FileName name={result.fileName} onRename={onRename} />
               </span>
               <span className="text-slate-400" aria-hidden="true">
                 ·
@@ -247,11 +251,11 @@ export const ProtectPreviewCard: React.FC<ProtectPreviewCardProps> = ({
                   { stamped: result.stampedPages, total: result.pageCount }
                 )}
               </span>
-            </p>
+            </div>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+        <div className="flex flex-wrap items-center gap-2.5">
           <button
             type="button"
             onClick={handleDownload}

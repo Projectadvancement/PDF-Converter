@@ -4,8 +4,10 @@ import { formatFileSize } from '../utils/formatters';
 import { cleanPdf, type CleanResult } from '../utils/protectClean';
 import { createSamplePdf } from '../utils/sampleGenerator';
 import { DropZone } from './DropZone';
+import { FileName } from './FileName';
 import { ProtectPreviewCard } from './ProtectPreviewCard';
 import { errorText } from '../utils/errorText';
+import { useNewName } from '../utils/useNewName';
 import { t } from '../utils/i18n';
 
 interface CleanTabProps {
@@ -36,6 +38,7 @@ export const CleanTab: React.FC<CleanTabProps> = ({ initialFile, onStepChange })
   const [statusMsg, setStatusMsg] = useState<string>('');
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<CleanResult | null>(null);
+  const { shownName, named, rename } = useNewName(sourceFile, setResult);
 
   useEffect(() => {
     const step: 1 | 2 | 3 = result ? 3 : sourceFile ? 2 : 1;
@@ -77,7 +80,7 @@ export const CleanTab: React.FC<CleanTabProps> = ({ initialFile, onStepChange })
         setProgress(pct);
         setStatusMsg(msg);
       });
-      setResult(output);
+      setResult(named(output));
     } catch (err) {
       setError(errorText(err, t('Failed to clean this PDF.')));
     } finally {
@@ -139,6 +142,7 @@ export const CleanTab: React.FC<CleanTabProps> = ({ initialFile, onStepChange })
         </div>
         <ProtectPreviewCard
           result={result}
+          onRename={(typed) => rename(result.fileName, typed)}
           readyTitle={t('PDF Cleaned')}
           downloadLabel={t('Download Clean PDF')}
           clearLabel={t('Clear / Clean Another File')}
@@ -166,8 +170,8 @@ export const CleanTab: React.FC<CleanTabProps> = ({ initialFile, onStepChange })
                 <FileText className="h-4 w-4" aria-hidden="true" />
               </div>
               <div className="min-w-0">
-                <div className="truncate text-sm font-bold text-slate-900 dark:text-white">
-                  {sourceFile.name}
+                <div className="text-sm font-bold text-slate-900 dark:text-white">
+                  <FileName name={shownName} onRename={(typed) => rename(shownName, typed)} disabled={processing} />
                 </div>
                 <div className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
                   {formatFileSize(sourceFile.size)}

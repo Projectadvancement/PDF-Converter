@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Copy,
   Download,
   Droplets,
   Eraser,
@@ -29,6 +30,8 @@ import { openPdf, openPdfForEditing } from '../utils/openPdf';
 import {
   applyProtectStampsToPdf,
   clampStampRect,
+  type PageSize,
+  putStampOnAllPages,
   formatTodayStampText,
   normalizeUploadedPngToRam,
   type PlacedStamp,
@@ -43,6 +46,7 @@ import { forgetSignature, loadSignature, type SavedSignature, saveSignature, toP
 import { createSamplePdf } from '../utils/sampleGenerator';
 import { CleanTab } from './CleanTab';
 import { ContinueWith } from './ContinueWith';
+import { FileName } from './FileName';
 import { PrintButton } from './PrintButton';
 import { DropZone } from './DropZone';
 import { PageNumbersTab } from './PageNumbersTab';
@@ -51,6 +55,7 @@ import { StepHeader } from './StepHeader';
 import { WatermarkTab } from './WatermarkTab';
 import { errorText } from '../utils/errorText';
 import { t } from '../utils/i18n';
+import { useNewName } from '../utils/useNewName';
 
 interface ProtectToolProps {
   /** A finished PDF passed on by another tool. */
@@ -192,6 +197,7 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ initialFiles, startWit
     pageCount: number;
     note?: string;
   } | null>(null);
+  const { shownName, named, rename } = useNewName(sourceFile, setProtectedResult);
 
   // Result Preview State (with lag protection)
   const [manualPreviewUnlocked, setManualPreviewUnlocked] = useState<boolean>(false);
@@ -428,7 +434,7 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ initialFiles, startWit
       }
       releaseCanvas(resultCanvasRef.current);
     };
-  }, [protectedResult, shouldRenderResultPreview]);
+  }, [protectedResult?.blob, shouldRenderResultPreview]);
 
   useEffect(() => {
     if (!shouldRenderResultPreview) return;
@@ -751,13 +757,36 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ initialFiles, startWit
     setSelectedStampId(id);
   };
 
-  const handleDeleteStamp = (stampId: string) => {
+  const handleDeleteStamps = (gone: PlacedStamp[]) => {
+    const ids = new Set(gone.map(({ id }) => id));
     setStamps((prev) => {
-      const target = prev.find((s) => s.id === stampId);
-      if (target?.previewUrl) URL.revokeObjectURL(target.previewUrl);
-      return prev.filter((s) => s.id !== stampId);
+      const left = prev.filter(({ id }) => !ids.has(id));
+      // Copies on other pages show the same picture.
+      revokeStampUrls(gone.filter(({ previewUrl }) => !left.some((s) => s.previewUrl === previewUrl)));
+      return left;
     });
-    if (selectedStampId === stampId) setSelectedStampId(null);
+    if (selectedStampId && ids.has(selectedStampId)) setSelectedStampId(null);
+  };
+
+  const [copyingStamp, setCopyingStamp] = useState(false);
+  const handlePutOnAllPages = async (stamp: PlacedStamp) => {
+    const doc = editorPdfDocRef.current;
+    if (!doc) return;
+    setError(null);
+    setCopyingStamp(true);
+    try {
+      const sizes: PageSize[] = [];
+      for (let page = 1; page <= doc.numPages; page++) {
+        const { width, height } = (await doc.getPage(page)).getViewport({ scale: 1 });
+        sizes.push({ width, height });
+      }
+      // Unless another file was opened meanwhile.
+      if (editorPdfDocRef.current === doc) setStamps((prev) => putStampOnAllPages(prev, stamp.id, sizes));
+    } catch {
+      if (editorPdfDocRef.current === doc) setError(t('Unable to render this PDF page.'));
+    } finally {
+      setCopyingStamp(false);
+    }
   };
 
   const handleClearAllStamps = () => {
@@ -850,7 +879,7 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ initialFiles, startWit
         setProgress(pct);
         setStatusMsg(msg);
       });
-      setProtectedResult(output);
+      setProtectedResult(named(output));
     } catch (err) {
       setError(errorText(err, t('Failed to apply stamps to PDF.')));
     } finally {
@@ -870,6 +899,12 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ initialFiles, startWit
   const todayFormatted = formatTodayStampText();
   const currentStep: 1 | 2 | 3 = protectedResult ? 3 : sourceFile ? 2 : 1;
   const currentPageStamps = stamps.filter((s) => s.pageNumber === currentPage);
+  // The copies of one stamp share a line in the list.
+  const stampGroups = new Map<string, PlacedStamp[]>();
+  for (const stamp of stamps) {
+    const key = stamp.groupId ?? stamp.id;
+    stampGroups.set(key, [...(stampGroups.get(key) ?? []), stamp]);
+  }
 
   const handleSelectSubTab = (nextTab: ProtectSubTab) => {
     if (nextTab === activeSubTab) return;
@@ -999,8 +1034,8 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ initialFiles, startWit
           data-testid="protect-result-card"
           className="mx-auto max-w-4xl rounded-xl border border-emerald-200 bg-white p-6 dark:border-emerald-900/70 dark:bg-[#131A26]"
         >
-          <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-            <div className="flex min-w-0 flex-1 items-start gap-3">
+          <div className="flex flex-col gap-4 lg:flex-row lg:flex-wrap lg:items-center lg:justify-between">
+            <div className="flex min-w-0 flex-1 items-start gap-3 lg:basis-80">
               <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600 dark:bg-emerald-950/60 dark:text-emerald-400">
                 <CheckCircle2 className="h-6 w-6" aria-hidden="true" />
               </div>
@@ -1008,10 +1043,13 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ initialFiles, startWit
                 <h2 className="text-base font-bold text-slate-900 dark:text-white">
                   {t('Protected PDF Ready')}
                 </h2>
-                <p className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-sm text-slate-600 dark:text-slate-300">
-                  <span className="max-w-xs truncate font-mono font-medium sm:max-w-sm">
-                    {protectedResult.fileName}
-                  </span>
+                <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-sm text-slate-600 dark:text-slate-300">
+                  <div className="min-w-0 max-w-full font-mono font-medium sm:max-w-sm">
+                    <FileName
+                      name={protectedResult.fileName}
+                      onRename={(typed) => rename(protectedResult.fileName, typed)}
+                    />
+                  </div>
                   <span className="text-slate-400" aria-hidden="true">
                     ·
                   </span>
@@ -1024,11 +1062,11 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ initialFiles, startWit
                   <span className="tabular-nums whitespace-nowrap">
                     {t(protectedResult.pageCount === 1 ? '{n} page' : '{n} pages', { n: protectedResult.pageCount })}
                   </span>
-                </p>
+                </div>
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <div className="flex flex-wrap items-center gap-2.5">
               <button
                 type="button"
                 onClick={() => triggerCleanDownload(protectedResult.blob, protectedResult.fileName)}
@@ -1490,39 +1528,70 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ initialFiles, startWit
                   {t('No stamps placed yet. Create a signature, date, or text stamp above, then drag and resize it directly on the page.')}
                 </p>
               ) : (
-                <ul className="mt-2.5 max-h-40 space-y-1.5 overflow-y-auto">
-                  {stamps.map((s) => (
-                    <li
-                      key={s.id}
-                      className={`flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-xs ${
-                        s.pageNumber === currentPage
-                          ? 'border-rose-200 bg-rose-50/50 dark:border-rose-900/60 dark:bg-rose-950/20'
-                          : 'border-slate-200 bg-slate-50 dark:border-slate-800 dark:bg-slate-900'
-                      }`}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setCurrentPage(s.pageNumber);
-                          setSelectedStampId(s.id);
-                        }}
-                        className="min-w-0 flex-1 truncate text-left font-medium text-slate-700 dark:text-slate-200"
+                <ul className="mt-2.5 max-h-60 space-y-1.5 overflow-y-auto">
+                  {[...stampGroups].map(([key, copies]) => {
+                    const onThisPage = copies.find((copy) => copy.pageNumber === currentPage);
+                    const s = onThisPage ?? copies[0];
+                    return (
+                      <li
+                        key={key}
+                        className={`rounded-lg border px-2.5 py-1.5 text-xs ${
+                          onThisPage
+                            ? 'border-rose-200 bg-rose-50/50 dark:border-rose-900/60 dark:bg-rose-950/20'
+                            : 'border-slate-200 bg-slate-50 dark:border-slate-800 dark:bg-slate-900'
+                        }`}
                       >
-                        <span className="font-mono text-[11px] text-slate-400">
-                          {t('P{page}', { page: s.pageNumber })}
-                        </span>{' '}
-                        {s.label}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteStamp(s.id)}
-                        aria-label={t('Remove {name} on page {page}', { name: s.label, page: s.pageNumber })}
-                        className="rounded p-1 text-slate-400 hover:bg-rose-100 hover:text-rose-600 dark:hover:bg-rose-950/60 dark:hover:text-rose-400"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                      </button>
-                    </li>
-                  ))}
+                        <div className="flex items-center justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setCurrentPage(s.pageNumber);
+                              setSelectedStampId(s.id);
+                            }}
+                            className="min-w-0 flex-1 truncate text-left font-medium text-slate-700 dark:text-slate-200"
+                          >
+                            <span className="font-mono text-[11px] text-slate-400">
+                              {copies.length === 1
+                                ? t('P{page}', { page: s.pageNumber })
+                                : copies.length === totalPages
+                                  ? t('All pages')
+                                  : t('{n} pages', { n: copies.length })}
+                            </span>{' '}
+                            {s.label}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteStamps(copies)}
+                            disabled={processing}
+                            aria-label={
+                              copies.length === 1
+                                ? t('Remove {name} on page {page}', { name: s.label, page: s.pageNumber })
+                                : t('Remove {name} from all pages', { name: s.label })
+                            }
+                            className="rounded p-1 text-slate-400 hover:bg-rose-100 hover:text-rose-600 dark:hover:bg-rose-950/60 dark:hover:text-rose-400"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                          </button>
+                        </div>
+                        {totalPages > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => void handlePutOnAllPages(s)}
+                            disabled={processing || copyingStamp}
+                            className="mt-1 mb-0.5 inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2 py-1 font-semibold text-rose-700 hover:border-rose-300 hover:bg-rose-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-rose-300 dark:hover:border-rose-800 dark:hover:bg-rose-950/40"
+                          >
+                            <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                            {t('Put on all pages')}
+                          </button>
+                        )}
+                        {copies.length > 1 && (
+                          <p className="mt-1 text-[11px] leading-snug text-slate-500 dark:text-slate-400">
+                            {t('If you move it on one page, press the button again to use that spot on every page.')}
+                          </p>
+                        )}
+                      </li>
+                    );
+                  })}
                 </ul>
               )}
 
@@ -1569,8 +1638,8 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ initialFiles, startWit
             {/* File & Pagination Controls */}
             <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3 dark:border-slate-800">
               <div className="min-w-0">
-                <div className="truncate text-sm font-bold text-slate-900 dark:text-white">
-                  {sourceFile.name}
+                <div className="text-sm font-bold text-slate-900 dark:text-white">
+                  <FileName name={shownName} onRename={(typed) => rename(shownName, typed)} disabled={processing} />
                 </div>
                 <div className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
                   {formatFileSize(sourceFile.size)} · {t(currentPageStamps.length === 1 ? '{n} stamp on this page' : '{n} stamps on this page', {
@@ -1656,7 +1725,7 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ initialFiles, startWit
                         onKeyDown={(e) => {
                           if (e.key === 'Delete' || e.key === 'Backspace') {
                             e.preventDefault();
-                            handleDeleteStamp(stamp.id);
+                            handleDeleteStamps([stamp]);
                           }
                         }}
                         onPointerDown={(e) => handleStampPointerDown(e, stamp, 'drag')}
@@ -1702,7 +1771,7 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ initialFiles, startWit
                           onPointerDown={(e) => e.stopPropagation()}
                           onClick={(e) => {
                             e.stopPropagation();
-                            handleDeleteStamp(stamp.id);
+                            handleDeleteStamps([stamp]);
                           }}
                           className="absolute -right-2.5 -top-2.5 flex h-5 w-5 items-center justify-center rounded-full bg-rose-600 text-white shadow-xs hover:bg-rose-700"
                         >

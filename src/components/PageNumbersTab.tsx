@@ -12,8 +12,10 @@ import {
 } from '../utils/protectExtras';
 import { createSamplePdf } from '../utils/sampleGenerator';
 import { DropZone } from './DropZone';
+import { FileName } from './FileName';
 import { ProtectPreviewCard } from './ProtectPreviewCard';
 import { errorText } from '../utils/errorText';
+import { useNewName } from '../utils/useNewName';
 import { t } from '../utils/i18n';
 
 interface PageNumbersTabProps {
@@ -42,6 +44,7 @@ export const PageNumbersTab: React.FC<PageNumbersTabProps> = ({ initialFile, onS
   const [statusMsg, setStatusMsg] = useState<string>('');
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<ProtectOutputResult | null>(null);
+  const { shownName, named, rename } = useNewName(sourceFile, setResult);
 
   useEffect(() => {
     const step: 1 | 2 | 3 = result ? 3 : sourceFile ? 2 : 1;
@@ -93,7 +96,7 @@ export const PageNumbersTab: React.FC<PageNumbersTabProps> = ({ initialFile, onS
           setStatusMsg(msg);
         }
       );
-      setResult(output);
+      setResult(named(output));
     } catch (err) {
       setError(errorText(err, t('Failed to stamp page numbers on PDF.')));
     } finally {
@@ -129,6 +132,7 @@ export const PageNumbersTab: React.FC<PageNumbersTabProps> = ({ initialFile, onS
     return (
       <ProtectPreviewCard
         result={result}
+        onRename={(typed) => rename(result.fileName, typed)}
         readyTitle={t('Page Numbers Added')}
         downloadLabel={t('Download Numbered PDF')}
         testId="protect-pagenums-result"
@@ -164,8 +168,8 @@ export const PageNumbersTab: React.FC<PageNumbersTabProps> = ({ initialFile, onS
                 <FileText className="h-4 w-4" aria-hidden="true" />
               </div>
               <div className="min-w-0">
-                <div className="truncate text-sm font-bold text-slate-900 dark:text-white">
-                  {sourceFile.name}
+                <div className="text-sm font-bold text-slate-900 dark:text-white">
+                  <FileName name={shownName} onRename={(typed) => rename(shownName, typed)} disabled={processing} />
                 </div>
                 <div className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
                   {formatFileSize(sourceFile.size)}

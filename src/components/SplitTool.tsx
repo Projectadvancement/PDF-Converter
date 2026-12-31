@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ArrowLeft, ArrowRight, Check, GripVertical, ListRestart, RotateCw, Scissors, Trash2, Undo2 } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Check, Eye, GripVertical, ListRestart, RotateCw, Scissors, Trash2, Undo2 } from 'lucide-react';
 import { arrangePages, formatFileSize, formatPageRanges, parsePageRanges } from '../utils/formatters';
 import {
   type ConversionOutput,
@@ -9,9 +9,12 @@ import {
 } from '../utils/pdfEngine';
 import { createSamplePdf } from '../utils/sampleGenerator';
 import { DropZone } from './DropZone';
+import { FileName } from './FileName';
+import { FilePreview } from './FilePreview';
 import { ResultCard } from './ResultCard';
 import { StepHeader } from './StepHeader';
 import { errorText } from '../utils/errorText';
+import { renameFile, renameResult } from '../utils/renameFile';
 import { t } from '../utils/i18n';
 
 interface SplitToolProps {
@@ -27,6 +30,7 @@ interface PageCardProps {
   isFirst: boolean;
   isLast: boolean;
   onToggle: (page: number) => void;
+  onPreview: (page: number) => void;
   onRotate: (page: number) => void;
   onMove: (page: number, delta: -1 | 1) => void;
   onDrag: (page: number | null) => void;
@@ -35,7 +39,7 @@ interface PageCardProps {
 
 /** Drawn again only when something about this page changes: a long PDF has thousands of them. */
 const PageCard = React.memo<PageCardProps>((props) => {
-  const { thumb, isSelected, rotation, isFirst, isLast, onToggle, onRotate, onMove, onDrag, onDrop } = props;
+  const { thumb, isSelected, rotation, isFirst, isLast, onToggle, onPreview, onRotate, onMove, onDrag, onDrop } = props;
   const [isTarget, setIsTarget] = useState(false);
   return (
     <div
@@ -58,7 +62,7 @@ const PageCard = React.memo<PageCardProps>((props) => {
         setIsTarget(false);
         onDrop(thumb.pageNumber);
       }}
-      className={`cursor-grab rounded-xl border p-2.5 transition-colors ${isTarget ? 'ring-2 ring-rose-500' : ''} ${
+      className={`relative cursor-grab rounded-xl border p-2.5 transition-colors ${isTarget ? 'ring-2 ring-rose-500' : ''} ${
         isSelected
           ? 'border-rose-500 bg-rose-50/40 dark:border-rose-500 dark:bg-rose-950/20'
           : 'border-slate-200 bg-slate-50/60 opacity-65 dark:border-slate-800 dark:bg-slate-900/50'
@@ -90,6 +94,16 @@ const PageCard = React.memo<PageCardProps>((props) => {
         >
           {isSelected ? <Check className="h-3.5 w-3.5" /> : <Trash2 className="h-3 w-3" />}
         </span>
+      </button>
+
+      <button
+        type="button"
+        onClick={() => onPreview(thumb.pageNumber)}
+        aria-label={t('Preview page {page}', { page: thumb.pageNumber })}
+        title={t('Show Preview')}
+        className="absolute top-4 left-4 rounded-lg bg-white/90 p-1.5 text-slate-500 shadow-xs ring-1 ring-slate-200 hover:bg-indigo-50 hover:text-indigo-600 dark:bg-slate-800/90 dark:text-slate-300 dark:ring-slate-700 dark:hover:bg-indigo-950 dark:hover:text-indigo-400"
+      >
+        <Eye className="h-4 w-4" aria-hidden="true" />
       </button>
 
       <div className="mt-2 flex items-center justify-between px-1">
@@ -166,6 +180,7 @@ export const SplitTool: React.FC<SplitToolProps> = ({ initialFiles, onBack }) =>
   const [rangeError, setRangeError] = useState<string | null>(null);
   const [outputMode, setOutputMode] = useState<OutputMode>('extract-single');
   const [everyText, setEveryText] = useState('2');
+  const [previewPage, setPreviewPage] = useState<number | null>(null);
 
   const [processing, setProcessing] = useState(false);
   const [progress, setProgress] = useState(0);
@@ -353,6 +368,16 @@ export const SplitTool: React.FC<SplitToolProps> = ({ initialFiles, onBack }) =>
     }
   };
 
+  const handleRename = async (typed: string) => {
+    const renamed = file && renameFile(file, typed);
+    if (!renamed) return;
+    setFile(renamed);
+    if (!result) return;
+    const next = await renameResult(result, [file], 0, renamed.name);
+    // Unless something newer took its place meanwhile.
+    setResult((now) => (now === result ? (next ?? null) : now));
+  };
+
   const handleReset = () => {
     loadIdRef.current++;
     setLoadingThumbs(false);
@@ -407,7 +432,7 @@ export const SplitTool: React.FC<SplitToolProps> = ({ initialFiles, onBack }) =>
     const onKeyDown = (e: KeyboardEvent) => {
       if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== 'z') return;
       // In a text box, the browser takes back the typing itself.
-      if (e.target instanceof HTMLInputElement) return;
+      if (e.target instanceof HTMLInputElement || document.querySelector('dialog[open]')) return;
       e.preventDefault();
       undoRef.current();
     };
@@ -455,8 +480,10 @@ export const SplitTool: React.FC<SplitToolProps> = ({ initialFiles, onBack }) =>
           >
             {/* File & Range Toolbar */}
             <div className="flex flex-col gap-4 border-b border-slate-100 pb-5 dark:border-slate-800 lg:flex-row lg:items-end lg:justify-between">
-              <div>
-                <div className="text-sm font-bold text-slate-900 dark:text-white">{file.name}</div>
+              <div className="min-w-0 flex-1">
+                <div className="text-sm font-bold text-slate-900 dark:text-white">
+                  <FileName name={file.name} onRename={(typed) => void handleRename(typed)} />
+                </div>
                 <div className="mt-0.5 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
                   {formatFileSize(file.size)}
                   <span className="mx-1.5" aria-hidden="true">
@@ -594,6 +621,7 @@ export const SplitTool: React.FC<SplitToolProps> = ({ initialFiles, onBack }) =>
                       isFirst={i === 0}
                       isLast={i === pages.order.length - 1}
                       onToggle={togglePage}
+                      onPreview={setPreviewPage}
                       onRotate={rotatePage}
                       onMove={stepPage}
                       onDrag={dragPage}
@@ -603,6 +631,15 @@ export const SplitTool: React.FC<SplitToolProps> = ({ initialFiles, onBack }) =>
                 );
               })}
             </div>
+
+            {previewPage !== null && (
+              <FilePreview
+                file={file}
+                startPage={previewPage}
+                rotations={rotations}
+                onClose={() => setPreviewPage(null)}
+              />
+            )}
 
             {/* Output Options & Export Action */}
             <div className="mt-6 flex flex-col gap-4 border-t border-slate-100 pt-5 dark:border-slate-800 sm:flex-row sm:items-center sm:justify-between">
