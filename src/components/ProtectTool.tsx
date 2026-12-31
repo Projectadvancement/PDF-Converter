@@ -47,15 +47,18 @@ import { createSamplePdf } from '../utils/sampleGenerator';
 import { CleanTab } from './CleanTab';
 import { ContinueWith } from './ContinueWith';
 import { FileName } from './FileName';
+import { JobProgress } from './JobProgress';
 import { PrintButton } from './PrintButton';
 import { DropZone } from './DropZone';
 import { PageNumbersTab } from './PageNumbersTab';
 import { RedactTab } from './RedactTab';
 import { StepHeader } from './StepHeader';
+import { UndoButton } from './UndoButton';
 import { WatermarkTab } from './WatermarkTab';
-import { errorText } from '../utils/errorText';
 import { t } from '../utils/i18n';
+import { useJob } from '../utils/useJob';
 import { useNewName } from '../utils/useNewName';
+import { pageOfChange, useUndo } from '../utils/useUndo';
 
 interface ProtectToolProps {
   /** A finished PDF passed on by another tool. */
@@ -170,9 +173,9 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ initialFiles, startWit
   const [customStampText, setCustomStampText] = useState<string>('');
 
   // Placed Stamps on Pages (RAM-only)
-  const [stamps, setStamps] = useState<PlacedStamp[]>([]);
-  const stampsRef = useRef<PlacedStamp[]>([]);
-  stampsRef.current = stamps;
+  const { list: stamps, canUndo, change: setStamps, reset: resetStamps, undo } = useUndo<PlacedStamp>();
+  /** The pictures of all stamps, also of removed ones, because Undo can bring those back. */
+  const stampUrls = useRef<string[]>([]);
   const uploadedSigRef = useRef(uploadedSig);
   uploadedSigRef.current = uploadedSig;
   const [selectedStampId, setSelectedStampId] = useState<string | null>(null);
@@ -185,12 +188,11 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ initialFiles, startWit
     startClientY: number;
     startRect: { xPct: number; yPct: number; wPct: number; hPct: number };
     aspectRatio: number | null;
+    hasMoved?: boolean;
   } | null>(null);
 
   // Processing & Result State
-  const [processing, setProcessing] = useState<boolean>(false);
-  const [progress, setProgress] = useState<number>(0);
-  const [statusMsg, setStatusMsg] = useState<string>('');
+  const { processing, progress, statusMsg, run, cancel } = useJob(setError);
   const [protectedResult, setProtectedResult] = useState<{
     blob: Blob;
     fileName: string;
@@ -209,16 +211,15 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ initialFiles, startWit
   const previewPdfDocRef = useRef<pdfjsLib.PDFDocumentProxy | null>(null);
   const resultCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
-  const revokeStampUrls = useCallback((list: PlacedStamp[]) => {
-    list.forEach((s) => {
-      if (s.previewUrl) URL.revokeObjectURL(s.previewUrl);
-    });
+  const revokeStampUrls = useCallback(() => {
+    stampUrls.current.forEach((url) => URL.revokeObjectURL(url));
+    stampUrls.current = [];
   }, []);
 
   // Unmount-only RAM & blob: URL cleanup
   useEffect(() => {
     return () => {
-      revokeStampUrls(stampsRef.current);
+      revokeStampUrls();
       if (uploadedSigRef.current?.previewUrl) {
         URL.revokeObjectURL(uploadedSigRef.current.previewUrl);
       }
@@ -494,8 +495,8 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ initialFiles, startWit
   }, [shouldRenderResultPreview, previewPageNum, previewDocReadyTick]);
 
   const handleResetAll = () => {
-    revokeStampUrls(stampsRef.current);
-    setStamps([]);
+    revokeStampUrls();
+    resetStamps();
     setSelectedStampId(null);
 
     if (uploadedSigRef.current?.previewUrl) {
@@ -527,9 +528,6 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ initialFiles, startWit
     setManualPreviewUnlocked(false);
     setTypedName('');
     setCustomStampText('');
-    setProcessing(false);
-    setProgress(0);
-    setStatusMsg('');
     setError(null);
   };
 
@@ -540,8 +538,8 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ initialFiles, startWit
       setError(t('Please choose a valid PDF (.pdf) file.'));
       return;
     }
-    revokeStampUrls(stampsRef.current);
-    setStamps([]);
+    revokeStampUrls();
+    resetStamps();
     setSelectedStampId(null);
     setProtectedResult(null);
     setManualPreviewUnlocked(false);
@@ -642,6 +640,7 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ initialFiles, startWit
 
     const blobCopy = new Uint8Array(pngBytes);
     const previewUrl = URL.createObjectURL(new Blob([blobCopy], { type: 'image/png' }));
+    stampUrls.current.push(previewUrl);
     const id = `stamp-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 
     const next: PlacedStamp = {
@@ -759,12 +758,7 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ initialFiles, startWit
 
   const handleDeleteStamps = (gone: PlacedStamp[]) => {
     const ids = new Set(gone.map(({ id }) => id));
-    setStamps((prev) => {
-      const left = prev.filter(({ id }) => !ids.has(id));
-      // Copies on other pages show the same picture.
-      revokeStampUrls(gone.filter(({ previewUrl }) => !left.some((s) => s.previewUrl === previewUrl)));
-      return left;
-    });
+    setStamps((prev) => prev.filter(({ id }) => !ids.has(id)));
     if (selectedStampId && ids.has(selectedStampId)) setSelectedStampId(null);
   };
 
@@ -790,9 +784,15 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ initialFiles, startWit
   };
 
   const handleClearAllStamps = () => {
-    revokeStampUrls(stampsRef.current);
-    setStamps([]);
+    setStamps(() => []);
     setSelectedStampId(null);
+  };
+
+  const handleUndo = () => {
+    const step = undo();
+    if (!step) return;
+    setCurrentPage(pageOfChange(stamps, step, currentPage));
+    setError(null);
   };
 
   // ---------------- Drag & Resize Pointer Handlers ----------------
@@ -831,6 +831,9 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ initialFiles, startWit
 
     const deltaXPct = (e.clientX - active.startClientX) / rect.width;
     const deltaYPct = (e.clientY - active.startClientY) / rect.height;
+    // A click alone is no step for Undo.
+    if (!active.hasMoved && !deltaXPct && !deltaYPct) return;
+    active.hasMoved = true;
 
     setStamps((prev) =>
       prev.map((item) => {
@@ -851,7 +854,7 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ initialFiles, startWit
           active.aspectRatio
         );
         return { ...item, ...resized };
-      })
+      }), active
     );
   };
 
@@ -867,24 +870,14 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ initialFiles, startWit
       return;
     }
 
-    setProcessing(true);
-    setProgress(8);
-    setStatusMsg(t('Preparing protected PDF...'));
-    setError(null);
     setProtectedResult(null);
     setManualPreviewUnlocked(false);
-
-    try {
-      const output = await applyProtectStampsToPdf(sourceFile, stamps, (pct, msg) => {
-        setProgress(pct);
-        setStatusMsg(msg);
-      });
-      setProtectedResult(named(output));
-    } catch (err) {
-      setError(errorText(err, t('Failed to apply stamps to PDF.')));
-    } finally {
-      setProcessing(false);
-    }
+    await run(
+      t('Preparing protected PDF...'),
+      (report) => applyProtectStampsToPdf(sourceFile, stamps, report),
+      (output) => setProtectedResult(named(output)),
+      t('Failed to apply stamps to PDF.')
+    );
   };
 
   const dropPassedOnFile = useCallback(() => setPassedOnFile(null), []);
@@ -1182,10 +1175,10 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ initialFiles, startWit
         </div>
       ) : (
         /* Step 2: Interactive Stamp Creator & PDF Page Canvas */
-        <div inert={processing} className="grid grid-cols-1 gap-6 lg:grid-cols-[350px_1fr]">
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-[350px_1fr]">
           {/* Left Panel: Create Signature / Date / Text Stamp */}
           <div className="space-y-4">
-            <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-[#131A26]">
+            <div inert={processing} className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-[#131A26]">
               <h2 className="text-sm font-bold text-slate-900 dark:text-white">
                 {t('Create Signature or Stamp')}
               </h2>
@@ -1508,10 +1501,15 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ initialFiles, startWit
 
             {/* Active Stamps List & Apply CTA */}
             <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-[#131A26]">
-              <div className="flex items-center justify-between gap-2">
+              <div inert={processing}>
+              <div className="flex min-h-8 flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-bold text-slate-800 dark:text-slate-200">
                   {t('Placed Stamps ({n})', { n: stamps.length })}
                 </span>
+                <div className="flex items-center gap-3">
+                {(canUndo || stamps.length > 0) && (
+                  <UndoButton onUndo={handleUndo} disabled={!canUndo || processing} />
+                )}
                 {stamps.length > 0 && (
                   <button
                     type="button"
@@ -1521,6 +1519,7 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ initialFiles, startWit
                     {t('Remove All')}
                   </button>
                 )}
+                </div>
               </div>
 
               {stamps.length === 0 ? (
@@ -1594,6 +1593,7 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ initialFiles, startWit
                   })}
                 </ul>
               )}
+              </div>
 
               {error && (
                 <div
@@ -1605,19 +1605,8 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ initialFiles, startWit
               )}
 
               {processing && (
-                <div className="mt-3 space-y-1.5">
-                  <div className="flex items-center justify-between text-xs font-medium text-slate-600 dark:text-slate-300">
-                    <span>{statusMsg}</span>
-                    <span className="font-mono tabular-nums text-rose-600 dark:text-rose-400">
-                      {progress}%
-                    </span>
-                  </div>
-                  <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
-                    <div
-                      className="h-full rounded-full bg-rose-600 transition-all duration-150"
-                      style={{ width: `${Math.max(4, progress)}%` }}
-                    />
-                  </div>
+                <div className="mt-3">
+                  <JobProgress message={statusMsg} progress={progress} onCancel={cancel} />
                 </div>
               )}
 
@@ -1634,7 +1623,7 @@ export const ProtectTool: React.FC<ProtectToolProps> = ({ initialFiles, startWit
           </div>
 
           {/* Right Panel: Single-Page Canvas & Interactive Draggable/Resizable Stamps */}
-          <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5 dark:border-slate-800 dark:bg-[#131A26]">
+          <div inert={processing} className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5 dark:border-slate-800 dark:bg-[#131A26]">
             {/* File & Pagination Controls */}
             <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3 dark:border-slate-800">
               <div className="min-w-0">

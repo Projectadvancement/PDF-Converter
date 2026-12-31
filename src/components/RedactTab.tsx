@@ -38,10 +38,13 @@ import {
 } from '../utils/protectRedact';
 import { DropZone } from './DropZone';
 import { FileName } from './FileName';
+import { JobProgress } from './JobProgress';
 import { ProtectPreviewCard } from './ProtectPreviewCard';
-import { errorText } from '../utils/errorText';
+import { UndoButton } from './UndoButton';
 import { type Phrase, t } from '../utils/i18n';
+import { useJob } from '../utils/useJob';
 import { useNewName } from '../utils/useNewName';
+import { pageOfChange, useUndo } from '../utils/useUndo';
 
 interface RedactTabProps {
   /** A finished PDF passed on by another tool. */
@@ -76,7 +79,7 @@ export const RedactTab: React.FC<RedactTabProps> = ({ initialFile, onStepChange,
   const [detectStatusMsg, setDetectStatusMsg] = useState<string | null>(null);
 
   // Reviewable Redact Boxes (RAM-only)
-  const [boxes, setBoxes] = useState<RedactBox[]>([]);
+  const { list: boxes, canUndo, change: setBoxes, reset: resetBoxes, undo } = useUndo<RedactBox>();
   const boxesRef = useRef<RedactBox[]>(boxes);
   boxesRef.current = boxes;
   const [selectedBoxId, setSelectedBoxId] = useState<string | null>(null);
@@ -88,14 +91,14 @@ export const RedactTab: React.FC<RedactTabProps> = ({ initialFile, onStepChange,
   } | null>(null);
 
   // Processing & Result
-  const [processing, setProcessing] = useState<boolean>(false);
-  const [progress, setProgress] = useState<number>(0);
-  const [statusMsg, setStatusMsg] = useState<string>('');
   const [error, setError] = useState<string | null>(null);
+  const { processing, progress, statusMsg, run, cancel } = useJob(setError);
   const [result, setResult] = useState<ProtectOutputResult | null>(null);
   const { shownName, named, rename } = useNewName(sourceFile, setResult);
 
   const pdfDocRef = useRef<pdfjsLib.PDFDocumentProxy | null>(null);
+  /** The PDF, also while it is still opening. */
+  const openingRef = useRef<Promise<pdfjsLib.PDFDocumentProxy> | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const overlayRef = useRef<HTMLDivElement | null>(null);
 
@@ -106,6 +109,7 @@ export const RedactTab: React.FC<RedactTabProps> = ({ initialFile, onStepChange,
     startClientX: number;
     startClientY: number;
     startRect: { xPct: number; yPct: number; wPct: number; hPct: number };
+    hasMoved?: boolean;
   } | null>(null);
 
   useEffect(() => {
@@ -136,7 +140,9 @@ export const RedactTab: React.FC<RedactTabProps> = ({ initialFile, onStepChange,
   // Load PDF in RAM when sourceFile changes
   useEffect(() => {
     destroyEditorDoc();
+    openingRef.current = null;
     setExtractedPages(null);
+    setExtractingText(false);
 
     if (!sourceFile) {
       setTotalPages(0);
@@ -148,11 +154,11 @@ export const RedactTab: React.FC<RedactTabProps> = ({ initialFile, onStepChange,
     setPageLoading(true);
     setError(null);
 
+    const opening = sourceFile.arrayBuffer().then((buf) => openPdfForEditing(new Uint8Array(buf)));
+    openingRef.current = opening;
     const loadSourcePdf = async () => {
       try {
-        const buf = await sourceFile.arrayBuffer();
-        if (cancelled) return;
-        const doc = await openPdfForEditing(new Uint8Array(buf));
+        const doc = await opening;
         if (cancelled) {
           await doc.cleanup().catch(() => {});
           await doc.loadingTask.destroy().catch(() => {});
@@ -252,12 +258,9 @@ export const RedactTab: React.FC<RedactTabProps> = ({ initialFile, onStepChange,
     setSearchQuery('');
     setSearchStatusMsg(null);
     setDetectStatusMsg(null);
-    setBoxes([]);
+    resetBoxes();
     setSelectedBoxId(null);
     setDraftRect(null);
-    setProcessing(false);
-    setProgress(0);
-    setStatusMsg('');
     setError(null);
     setResult(null);
   };
@@ -270,7 +273,7 @@ export const RedactTab: React.FC<RedactTabProps> = ({ initialFile, onStepChange,
       return;
     }
     setResult(null);
-    setBoxes([]);
+    resetBoxes();
     setSelectedBoxId(null);
     setSearchQuery('');
     setSearchStatusMsg(null);
@@ -282,52 +285,48 @@ export const RedactTab: React.FC<RedactTabProps> = ({ initialFile, onStepChange,
     setSourceFile(file);
   };
 
-  // Lazy RAM text extraction when using Search or Smart Detect
-  const ensureExtractedText = async (): Promise<PageExtractedLines[] | null> => {
-    if (extractedPages) return extractedPages;
-    const doc = pdfDocRef.current;
-    if (!doc) return null;
-    setExtractingText(true);
-    try {
-      const lines = await extractDocumentTextLines(doc);
-      setExtractedPages(lines);
-      return lines;
-    } catch {
-      setError(t('Could not inspect text content on this PDF.'));
-      return null;
-    } finally {
-      setExtractingText(false);
-    }
-  };
-
-  /** Finds text, then places the boxes again using the real letter widths of the pages it is on. */
+  /**
+   * Finds text, then places the boxes again using the real letter widths of the pages it is on.
+   * Pressed while the PDF is still opening, it says so and waits. Null if there is nothing to add boxes to.
+   */
   const findBoxes = async (
-    find: (pages: PageExtractedLines[]) => RedactBox[]
+    find: (pages: PageExtractedLines[]) => RedactBox[],
+    say: (message: string | null) => void
   ): Promise<{ hits: RedactBox[]; textlessNote: string } | null> => {
-    const pages = await ensureExtractedText();
-    const doc = pdfDocRef.current;
-    if (!pages || !doc) return null;
-    const hitPages = new Set(find(pages).map((hit) => hit.pageNumber));
+    const opening = openingRef.current;
+    const isReplaced = () => openingRef.current !== opening;
+    setError(null);
     setExtractingText(true);
     try {
+      if (!pdfDocRef.current) say(t('Your PDF is still opening. This starts by itself as soon as it is open.'));
+      const doc = await opening;
+      if (!doc || isReplaced()) return null;
+      say(t('Looking through the PDF...'));
+      // The text is kept in memory for the next search.
+      const pages = extractedPages ?? (await extractDocumentTextLines(doc));
+      if (isReplaced()) return null;
+      setExtractedPages(pages);
+      const hitPages = new Set(find(pages).map((hit) => hit.pageNumber));
       await measureLetterWidths(
         doc,
         pages.filter((page) => hitPages.has(page.pageNumber)),
         pdfjsLib.OPS
       );
-    } catch {
-      setError(t('Could not inspect text content on this PDF.'));
+      return isReplaced() ? null : { hits: find(pages), textlessNote: describeTextlessPages(pages) };
+    } catch (err) {
+      if (isReplaced()) return null;
+      say(null);
+      setError(pdfDocRef.current ? t('Could not inspect text content on this PDF.') : describePdfError(err, sourceFile?.name ?? ''));
       return null;
     } finally {
-      setExtractingText(false);
+      if (!isReplaced()) setExtractingText(false);
     }
-    return { hits: find(pages), textlessNote: describeTextlessPages(pages) };
   };
 
   const mergeUniqueBoxes = (incoming: RedactBox[]): { addedCount: number; firstHitPage: number | null } => {
     // Counted here because React runs a setBoxes updater later, after the count is needed.
     const added = onlyNewBoxes(boxesRef.current, incoming);
-    setBoxes((prev) => [...prev, ...added]);
+    if (added.length > 0) setBoxes((prev) => [...prev, ...added]);
     return { addedCount: added.length, firstHitPage: added[0]?.pageNumber ?? null };
   };
 
@@ -338,8 +337,7 @@ export const RedactTab: React.FC<RedactTabProps> = ({ initialFile, onStepChange,
       setSearchStatusMsg(t('Enter a word or phrase to search.'));
       return;
     }
-    setError(null);
-    const found = await findBoxes((pages) => findSearchMatchesInDocumentLines(pages, query));
+    const found = await findBoxes((pages) => findSearchMatchesInDocumentLines(pages, query), setSearchStatusMsg);
     if (!found) return;
     const { hits, textlessNote } = found;
     if (hits.length === 0) {
@@ -368,8 +366,7 @@ export const RedactTab: React.FC<RedactTabProps> = ({ initialFile, onStepChange,
   };
 
   const handleSmartDetect = async (kind: RedactPatternKind) => {
-    setError(null);
-    const found = await findBoxes((pages) => detectSmartPatternsInDocumentLines(pages, kind));
+    const found = await findBoxes((pages) => detectSmartPatternsInDocumentLines(pages, kind), setDetectStatusMsg);
     if (!found) return;
     const { hits, textlessNote } = found;
     const wording: Record<RedactPatternKind, { none: Phrase; one: Phrase; many: Phrase; listed: Phrase }> = {
@@ -520,6 +517,9 @@ export const RedactTab: React.FC<RedactTabProps> = ({ initialFile, onStepChange,
 
     const dxPct = (e.clientX - active.startClientX) / rect.width;
     const dyPct = (e.clientY - active.startClientY) / rect.height;
+    // A click alone is no step for Undo.
+    if (!active.hasMoved && !dxPct && !dyPct) return;
+    active.hasMoved = true;
 
     setBoxes((prev) =>
       prev.map((item) => {
@@ -534,7 +534,7 @@ export const RedactTab: React.FC<RedactTabProps> = ({ initialFile, onStepChange,
         }
         const resized = resizeRedactBoxRect(active.startRect, dxPct, dyPct);
         return { ...item, ...resized };
-      })
+      }), active
     );
   };
 
@@ -553,6 +553,15 @@ export const RedactTab: React.FC<RedactTabProps> = ({ initialFile, onStepChange,
     if (selectedBoxId === id) setSelectedBoxId(null);
   };
 
+  const handleUndo = () => {
+    const step = undo();
+    if (!step) return;
+    setCurrentPage(pageOfChange(boxes, step, currentPage));
+    setSearchStatusMsg(null);
+    setDetectStatusMsg(null);
+    setError(null);
+  };
+
   const handleApplyRedaction = async () => {
     if (!sourceFile) return;
     const enabledCount = boxes.filter((b) => b.enabled).length;
@@ -561,28 +570,13 @@ export const RedactTab: React.FC<RedactTabProps> = ({ initialFile, onStepChange,
       return;
     }
 
-    setProcessing(true);
-    setProgress(5);
-    setStatusMsg(t('Preparing permanent pixel redaction...'));
-    setError(null);
     setResult(null);
-
-    try {
-      const output = await applyRedactionsToPdf(
-        sourceFile,
-        boxes,
-        openPdf,
-        (pct, msg) => {
-          setProgress(pct);
-          setStatusMsg(msg);
-        }
-      );
-      setResult(named(output));
-    } catch (err) {
-      setError(errorText(err, t('Failed to apply permanent redaction.')));
-    } finally {
-      setProcessing(false);
-    }
+    await run(
+      t('Preparing permanent pixel redaction...'),
+      (report) => applyRedactionsToPdf(sourceFile, boxes, openPdf, report),
+      (output) => setResult(named(output)),
+      t('Failed to apply permanent redaction.')
+    );
   };
 
   if (!sourceFile) {
@@ -628,9 +622,9 @@ export const RedactTab: React.FC<RedactTabProps> = ({ initialFile, onStepChange,
   const enabledCount = boxes.filter((b) => b.enabled).length;
 
   return (
-    <div inert={processing} className="grid grid-cols-1 gap-6 lg:grid-cols-[1fr_360px]">
+    <div className="grid grid-cols-1 gap-6 lg:grid-cols-[1fr_360px]">
       {/* Center / Main Column: Single-Page PDF Canvas & Interactive Draw/Edit Overlay */}
-      <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5 dark:border-slate-800 dark:bg-[#131A26]">
+      <div inert={processing} className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5 dark:border-slate-800 dark:bg-[#131A26]">
         {/* Top Viewer Controls */}
         <div className="mb-3 flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3 dark:border-slate-800">
           <div className="min-w-0">
@@ -856,7 +850,7 @@ export const RedactTab: React.FC<RedactTabProps> = ({ initialFile, onStepChange,
       {/* Right Column: Search & Offline Smart Auto-Detect + Review Queue */}
       <div className="space-y-4">
         {/* Search Text */}
-        <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-[#131A26]">
+        <div inert={processing} className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-[#131A26]">
           <h2 className="text-sm font-bold text-slate-900 dark:text-white">
             {t('Search & Redact Text')}
           </h2>
@@ -894,7 +888,7 @@ export const RedactTab: React.FC<RedactTabProps> = ({ initialFile, onStepChange,
         </div>
 
         {/* Quick Smart Detect (100% Offline Regex) */}
-        <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-[#131A26]">
+        <div inert={processing} className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-[#131A26]">
           <div className="flex items-center justify-between gap-2">
             <h2 className="text-sm font-bold text-slate-900 dark:text-white">
               {t('Quick Smart Detect')}
@@ -949,15 +943,18 @@ export const RedactTab: React.FC<RedactTabProps> = ({ initialFile, onStepChange,
 
         {/* Review Queue & Permanent Redaction Action */}
         <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-[#131A26]">
-          <div className="flex items-center justify-between gap-2">
+          <div inert={processing}>
+          <div className="flex min-h-8 flex-wrap items-center justify-between gap-2">
             <span className="text-xs font-bold text-slate-800 dark:text-slate-200 tabular-nums">
               {t('Queued Redactions ({n} active)', { n: enabledCount })}
             </span>
+            <div className="flex items-center gap-3">
+            {(canUndo || boxes.length > 0) && <UndoButton onUndo={handleUndo} disabled={!canUndo || processing} />}
             {boxes.length > 0 && (
               <button
                 type="button"
                 onClick={() => {
-                  setBoxes([]);
+                  setBoxes(() => []);
                   setSelectedBoxId(null);
                   setSearchStatusMsg(null);
                   setDetectStatusMsg(null);
@@ -968,6 +965,7 @@ export const RedactTab: React.FC<RedactTabProps> = ({ initialFile, onStepChange,
                 {t('Clear All')}
               </button>
             )}
+            </div>
           </div>
 
           {boxes.length === 0 ? (
@@ -1022,6 +1020,7 @@ export const RedactTab: React.FC<RedactTabProps> = ({ initialFile, onStepChange,
               ))}
             </ul>
           )}
+          </div>
 
           {error && (
             <div
@@ -1033,19 +1032,8 @@ export const RedactTab: React.FC<RedactTabProps> = ({ initialFile, onStepChange,
           )}
 
           {processing && (
-            <div className="mt-3 space-y-1.5">
-              <div className="flex items-center justify-between text-xs font-medium text-slate-600 dark:text-slate-300">
-                <span>{statusMsg}</span>
-                <span className="font-mono tabular-nums text-rose-600 dark:text-rose-400">
-                  {progress}%
-                </span>
-              </div>
-              <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
-                <div
-                  className="h-full rounded-full bg-rose-600 transition-all duration-150"
-                  style={{ width: `${Math.max(4, progress)}%` }}
-                />
-              </div>
+            <div className="mt-3">
+              <JobProgress message={statusMsg} progress={progress} onCancel={cancel} />
             </div>
           )}
 

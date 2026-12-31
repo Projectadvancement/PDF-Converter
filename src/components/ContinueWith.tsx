@@ -3,6 +3,7 @@ import { FileSignature, Layers, Minimize2, RefreshCw, Scissors, X } from 'lucide
 import type { ActiveTool } from './Header';
 import { detectSourceFormat } from '../utils/formatters';
 import { t } from '../utils/i18n';
+import { resultToFile } from '../utils/renameFile';
 import { type ToolId, toolsFor } from '../utils/toolsFor';
 
 interface ContinueValue {
@@ -63,7 +64,7 @@ export const ContinueWith: React.FC<{ result: FinishedFile & { zippedFiles?: Fin
       <div className="flex flex-wrap items-center gap-2">
         <span className="mr-1 text-sm font-bold text-slate-900 dark:text-white">{t('Continue with')}</span>
         <ToolButtons
-          files={finished.map(({ blob, fileName }) => new File([blob], fileName, { type: 'application/pdf' }))}
+          files={finished.map(resultToFile)}
         />
       </div>
       <p className="mt-2 text-xs text-slate-600 dark:text-slate-400">

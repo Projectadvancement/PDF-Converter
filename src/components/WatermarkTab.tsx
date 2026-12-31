@@ -10,8 +10,9 @@ import {
 import { createSamplePdf } from '../utils/sampleGenerator';
 import { DropZone } from './DropZone';
 import { FileName } from './FileName';
+import { JobProgress } from './JobProgress';
 import { ProtectPreviewCard } from './ProtectPreviewCard';
-import { errorText } from '../utils/errorText';
+import { useJob } from '../utils/useJob';
 import { useNewName } from '../utils/useNewName';
 import { t } from '../utils/i18n';
 
@@ -32,10 +33,8 @@ export const WatermarkTab: React.FC<WatermarkTabProps> = ({ initialFile, onStepC
   const [colorHex, setColorHex] = useState<string>(WATERMARK_COLOR_CHOICES[0].hex);
   const [skipCoverPage, setSkipCoverPage] = useState<boolean>(false);
 
-  const [processing, setProcessing] = useState<boolean>(false);
-  const [progress, setProgress] = useState<number>(0);
-  const [statusMsg, setStatusMsg] = useState<string>('');
   const [error, setError] = useState<string | null>(null);
+  const { processing, progress, statusMsg, run, cancel } = useJob(setError);
   const [result, setResult] = useState<ProtectOutputResult | null>(null);
   const { shownName, named, rename } = useNewName(sourceFile, setResult);
 
@@ -47,9 +46,6 @@ export const WatermarkTab: React.FC<WatermarkTabProps> = ({ initialFile, onStepC
   const handleReset = () => {
     setSourceFile(null);
     setResult(null);
-    setProcessing(false);
-    setProgress(0);
-    setStatusMsg('');
     setError(null);
   };
 
@@ -72,34 +68,13 @@ export const WatermarkTab: React.FC<WatermarkTabProps> = ({ initialFile, onStepC
       return;
     }
 
-    setProcessing(true);
-    setProgress(8);
-    setStatusMsg(t('Preparing watermark...'));
-    setError(null);
     setResult(null);
-
-    try {
-      const output = await applyWatermarkToPdf(
-        sourceFile,
-        {
-          text,
-          style,
-          opacityPct,
-          fontSize,
-          colorHex,
-          skipCoverPage,
-        },
-        (pct, msg) => {
-          setProgress(pct);
-          setStatusMsg(msg);
-        }
-      );
-      setResult(named(output));
-    } catch (err) {
-      setError(errorText(err, t('Failed to apply watermark to PDF.')));
-    } finally {
-      setProcessing(false);
-    }
+    await run(
+      t('Preparing watermark...'),
+      (report) => applyWatermarkToPdf(sourceFile, { text, style, opacityPct, fontSize, colorHex, skipCoverPage }, report),
+      (output) => setResult(named(output)),
+      t('Failed to apply watermark to PDF.')
+    );
   };
 
   if (!sourceFile) {
@@ -144,12 +119,9 @@ export const WatermarkTab: React.FC<WatermarkTabProps> = ({ initialFile, onStepC
   const previewScaleFontPx = Math.max(12, Math.min(34, Math.round(fontSize * 0.42)));
 
   return (
-    <div
-      inert={processing}
-      className="mx-auto grid max-w-5xl grid-cols-1 gap-6 lg:grid-cols-[320px_1fr]"
-    >
+    <div className="mx-auto grid max-w-5xl grid-cols-1 gap-6 lg:grid-cols-[320px_1fr]">
       {/* Left: File Banner + Live Visual Watermark Mockup */}
-      <div className="space-y-4">
+      <div inert={processing} className="space-y-4">
         <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-[#131A26]">
           <div className="flex items-start justify-between gap-2">
             <div className="flex min-w-0 items-center gap-2.5">
@@ -254,6 +226,7 @@ export const WatermarkTab: React.FC<WatermarkTabProps> = ({ initialFile, onStepC
         </p>
 
         <div className="mt-5 space-y-5">
+          <div inert={processing} className="space-y-5">
           {/* Watermark Text */}
           <div>
             <label
@@ -440,6 +413,7 @@ export const WatermarkTab: React.FC<WatermarkTabProps> = ({ initialFile, onStepC
               className="h-4 w-4 rounded accent-rose-600"
             />
           </label>
+          </div>
 
           {error && (
             <div
@@ -450,22 +424,7 @@ export const WatermarkTab: React.FC<WatermarkTabProps> = ({ initialFile, onStepC
             </div>
           )}
 
-          {processing && (
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between text-xs font-medium text-slate-600 dark:text-slate-300">
-                <span>{statusMsg}</span>
-                <span className="font-mono tabular-nums text-rose-600 dark:text-rose-400">
-                  {progress}%
-                </span>
-              </div>
-              <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
-                <div
-                  className="h-full rounded-full bg-rose-600 transition-all duration-150"
-                  style={{ width: `${Math.max(4, progress)}%` }}
-                />
-              </div>
-            </div>
-          )}
+          {processing && <JobProgress message={statusMsg} progress={progress} onCancel={cancel} />}
 
           <button
             type="button"

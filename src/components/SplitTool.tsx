@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ArrowLeft, ArrowRight, Check, Eye, GripVertical, ListRestart, RotateCw, Scissors, Trash2, Undo2 } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Check, Eye, GripVertical, ListRestart, RotateCw, Scissors, Trash2 } from 'lucide-react';
 import { arrangePages, formatFileSize, formatPageRanges, parsePageRanges } from '../utils/formatters';
 import {
   type ConversionOutput,
@@ -13,7 +13,9 @@ import { FileName } from './FileName';
 import { FilePreview } from './FilePreview';
 import { ResultCard } from './ResultCard';
 import { StepHeader } from './StepHeader';
+import { UndoButton } from './UndoButton';
 import { errorText } from '../utils/errorText';
+import { useJob } from '../utils/useJob';
 import { renameFile, renameResult } from '../utils/renameFile';
 import { t } from '../utils/i18n';
 
@@ -182,10 +184,8 @@ export const SplitTool: React.FC<SplitToolProps> = ({ initialFiles, onBack }) =>
   const [everyText, setEveryText] = useState('2');
   const [previewPage, setPreviewPage] = useState<number | null>(null);
 
-  const [processing, setProcessing] = useState(false);
-  const [progress, setProgress] = useState(0);
-  const [statusMsg, setStatusMsg] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const { processing, progress, statusMsg, run, cancel } = useJob(setError);
   const [result, setResult] = useState<ConversionOutput | null>(null);
 
   const loadPdf = async (files: File[]) => {
@@ -340,32 +340,23 @@ export const SplitTool: React.FC<SplitToolProps> = ({ initialFiles, onBack }) =>
     // Uses what is typed in the range box, even if "Apply Range" was not pressed.
     const chosen = applyRange();
     if (!chosen) return;
-    setProcessing(true);
-    setProgress(10);
-    setStatusMsg(t('Preparing pages...'));
-    setError(null);
     setResult(null);
-
-    try {
-      const out = await splitOrModifyPdf(
-        file,
-        {
-          selectedPages: chosen,
-          rotations,
-          mode: outputMode === 'extract-single' ? 'extract-single' : 'split-zip',
-          pagesPerFile: outputMode === 'every-n' ? every : 1,
-        },
-        (pct, msg) => {
-          setProgress(pct);
-          setStatusMsg(msg);
-        }
-      );
-      setResult(out);
-    } catch (err) {
-      setError(errorText(err, t('Failed to split PDF.')));
-    } finally {
-      setProcessing(false);
-    }
+    await run(
+      t('Preparing pages...'),
+      (report) =>
+        splitOrModifyPdf(
+          file,
+          {
+            selectedPages: chosen,
+            rotations,
+            mode: outputMode === 'extract-single' ? 'extract-single' : 'split-zip',
+            pagesPerFile: outputMode === 'every-n' ? every : 1,
+          },
+          report
+        ),
+      setResult,
+      t('Failed to split PDF.')
+    );
   };
 
   const handleRename = async (typed: string) => {
@@ -390,8 +381,6 @@ export const SplitTool: React.FC<SplitToolProps> = ({ initialFiles, onBack }) =>
     setRangeError(null);
     setError(null);
     setResult(null);
-    setProgress(0);
-    setStatusMsg('');
   };
 
   // Every change of the pages lands here, wherever it came from.
@@ -419,26 +408,13 @@ export const SplitTool: React.FC<SplitToolProps> = ({ initialFiles, onBack }) =>
 
   const undo = () => {
     const step = steps.at(-1);
-    if (!step || processing) return;
+    if (!step) return;
     isUndoing.current = true;
     wasTyping.current = false;
     setSteps(steps.slice(0, -1));
     setRotations(step.rotations);
     changePages(() => step.pages);
   };
-  const undoRef = useRef(undo);
-  undoRef.current = undo;
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== 'z') return;
-      // In a text box, the browser takes back the typing itself.
-      if (e.target instanceof HTMLInputElement || document.querySelector('dialog[open]')) return;
-      e.preventDefault();
-      undoRef.current();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
 
   const selectedCount = pages.kept.size;
   const isReordered = pages.order.some((page, i) => page !== i + 1);
@@ -573,17 +549,7 @@ export const SplitTool: React.FC<SplitToolProps> = ({ initialFiles, onBack }) =>
             <div className="mt-4 flex min-h-8 flex-wrap items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-300">
               <p>{t('Drag a page, or use its arrows, to change the order. The new file follows this order.')}</p>
               <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={undo}
-                disabled={steps.length === 0}
-                title="Ctrl + Z"
-                aria-keyshortcuts="Control+Z Meta+Z"
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-45 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-              >
-                <Undo2 className="h-3.5 w-3.5" aria-hidden="true" />
-                {t('Undo')}
-              </button>
+              <UndoButton onUndo={undo} disabled={steps.length === 0 || processing} />
               <button
                 type="button"
                 onClick={rotateAll}
@@ -704,6 +670,7 @@ export const SplitTool: React.FC<SplitToolProps> = ({ initialFiles, onBack }) =>
           error={error}
           result={result}
           onReset={handleReset}
+          onCancel={cancel}
           enableRichPreview
         />
       </div>

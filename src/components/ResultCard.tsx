@@ -13,6 +13,7 @@ import type { CompressionOutput, ConversionOutput } from '../utils/pdfEngine';
 import { BatchList } from './BatchList';
 import { ContinueWith } from './ContinueWith';
 import { ConvertResultPreview } from './ConvertResultPreview';
+import { JobProgress } from './JobProgress';
 import { PrintButton } from './PrintButton';
 import { t } from '../utils/i18n';
 
@@ -23,6 +24,7 @@ interface ResultCardProps {
   error: string | null;
   result: ConversionOutput | CompressionOutput | null;
   onReset: () => void;
+  onCancel: () => void;
   enableRichPreview?: boolean;
 }
 
@@ -46,6 +48,7 @@ export const ResultCard: React.FC<ResultCardProps> = ({
   error,
   result,
   onReset,
+  onCancel,
   enableRichPreview = false,
 }) => {
   const [chosen, setChosen] = useState<BatchEntry | null>(null);
@@ -90,23 +93,13 @@ export const ResultCard: React.FC<ResultCardProps> = ({
 
   if (processing) {
     return (
+      // Its place is often below the screen, so it stays at the bottom edge where Cancel can be reached.
       <div
-        className="rounded-xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-[#131A26]"
+        className="sticky bottom-4 z-20 rounded-xl border border-slate-200 bg-white p-6 shadow-lg dark:border-slate-800 dark:bg-[#131A26]"
         role="status"
         aria-live="polite"
       >
-        <div className="flex items-center justify-between text-sm font-medium text-slate-700 dark:text-slate-200">
-          <span>{statusMessage || t('Processing locally...')}</span>
-          <span className="font-mono tabular-nums text-rose-600 dark:text-rose-400">
-            {progress}%
-          </span>
-        </div>
-        <div className="mt-3 h-2.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
-          <div
-            className="h-full rounded-full bg-rose-600 transition-all duration-150"
-            style={{ width: `${Math.max(4, progress)}%` }}
-          />
-        </div>
+        <JobProgress message={statusMessage || t('Processing locally...')} progress={progress} onCancel={onCancel} big />
       </div>
     );
   }

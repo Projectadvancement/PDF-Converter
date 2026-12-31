@@ -4,6 +4,7 @@ import { errorText } from '../utils/errorText';
 import { detectSourceFormat, isImageFormat } from '../utils/formatters';
 import { t } from '../utils/i18n';
 import { type ConversionOutput, convertFiles } from '../utils/pdfEngine';
+import { JobStopped } from '../utils/errorText';
 import { ConvertResultPreview } from './ConvertResultPreview';
 
 /** Longer text files would freeze the page for seconds, only for a quick look. */
@@ -35,7 +36,10 @@ export const FilePreview: React.FC<FilePreviewProps> = ({ file, startPage, rotat
     const prepared =
       format === 'pdf' || isImageFormat(format)
         ? Promise.resolve({ blob: file, fileName: file.name, mimeType: format === 'pdf' ? 'application/pdf' : `image/${format}` })
-        : convertFiles([isCut ? new File([file.slice(0, MAX_TEXT_BYTES)], file.name) : file], format, 'pdf');
+        : convertFiles([isCut ? new File([file.slice(0, MAX_TEXT_BYTES)], file.name) : file], format, 'pdf', {}, () => {
+            // Closed before it was ready.
+            if (cancelled) throw new JobStopped();
+          });
     prepared
       .then((output) => !cancelled && setShown(output))
       .catch((err) => !cancelled && setError(errorText(err, t('Unable to generate preview.'))));

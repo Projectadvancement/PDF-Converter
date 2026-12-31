@@ -13,8 +13,9 @@ import {
 import { createSamplePdf } from '../utils/sampleGenerator';
 import { DropZone } from './DropZone';
 import { FileName } from './FileName';
+import { JobProgress } from './JobProgress';
 import { ProtectPreviewCard } from './ProtectPreviewCard';
-import { errorText } from '../utils/errorText';
+import { useJob } from '../utils/useJob';
 import { useNewName } from '../utils/useNewName';
 import { t } from '../utils/i18n';
 
@@ -39,10 +40,8 @@ export const PageNumbersTab: React.FC<PageNumbersTabProps> = ({ initialFile, onS
   const [fontSize, setFontSize] = useState<number>(11);
   const [colorHex, setColorHex] = useState<string>(PAGE_NUMBER_COLOR_CHOICES[0].hex);
 
-  const [processing, setProcessing] = useState<boolean>(false);
-  const [progress, setProgress] = useState<number>(0);
-  const [statusMsg, setStatusMsg] = useState<string>('');
   const [error, setError] = useState<string | null>(null);
+  const { processing, progress, statusMsg, run, cancel } = useJob(setError);
   const [result, setResult] = useState<ProtectOutputResult | null>(null);
   const { shownName, named, rename } = useNewName(sourceFile, setResult);
 
@@ -54,9 +53,6 @@ export const PageNumbersTab: React.FC<PageNumbersTabProps> = ({ initialFile, onS
   const handleReset = () => {
     setSourceFile(null);
     setResult(null);
-    setProcessing(false);
-    setProgress(0);
-    setStatusMsg('');
     setError(null);
   };
 
@@ -75,33 +71,13 @@ export const PageNumbersTab: React.FC<PageNumbersTabProps> = ({ initialFile, onS
   const handleApply = async () => {
     if (!sourceFile) return;
 
-    setProcessing(true);
-    setProgress(8);
-    setStatusMsg(t('Preparing page numbers...'));
-    setError(null);
     setResult(null);
-
-    try {
-      const output = await applyPageNumbersToPdf(
-        sourceFile,
-        {
-          position,
-          format,
-          skipCoverPage,
-          fontSize,
-          colorHex,
-        },
-        (pct, msg) => {
-          setProgress(pct);
-          setStatusMsg(msg);
-        }
-      );
-      setResult(named(output));
-    } catch (err) {
-      setError(errorText(err, t('Failed to stamp page numbers on PDF.')));
-    } finally {
-      setProcessing(false);
-    }
+    await run(
+      t('Preparing page numbers...'),
+      (report) => applyPageNumbersToPdf(sourceFile, { position, format, skipCoverPage, fontSize, colorHex }, report),
+      (output) => setResult(named(output)),
+      t('Failed to stamp page numbers on PDF.')
+    );
   };
 
   if (!sourceFile) {
@@ -155,12 +131,9 @@ export const PageNumbersTab: React.FC<PageNumbersTabProps> = ({ initialFile, onS
   })();
 
   return (
-    <div
-      inert={processing}
-      className="mx-auto grid max-w-5xl grid-cols-1 gap-6 lg:grid-cols-[320px_1fr]"
-    >
+    <div className="mx-auto grid max-w-5xl grid-cols-1 gap-6 lg:grid-cols-[320px_1fr]">
       {/* Left: File Banner + Placement Preview */}
-      <div className="space-y-4">
+      <div inert={processing} className="space-y-4">
         <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-[#131A26]">
           <div className="flex items-start justify-between gap-2">
             <div className="flex min-w-0 items-center gap-2.5">
@@ -233,6 +206,7 @@ export const PageNumbersTab: React.FC<PageNumbersTabProps> = ({ initialFile, onS
         </p>
 
         <div className="mt-5 space-y-5">
+          <div inert={processing} className="space-y-5">
           {/* 6-Position Selector */}
           <div>
             <span className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
@@ -366,6 +340,7 @@ export const PageNumbersTab: React.FC<PageNumbersTabProps> = ({ initialFile, onS
               className="h-4 w-4 rounded accent-rose-600"
             />
           </label>
+          </div>
 
           {error && (
             <div
@@ -376,22 +351,7 @@ export const PageNumbersTab: React.FC<PageNumbersTabProps> = ({ initialFile, onS
             </div>
           )}
 
-          {processing && (
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between text-xs font-medium text-slate-600 dark:text-slate-300">
-                <span>{statusMsg}</span>
-                <span className="font-mono tabular-nums text-rose-600 dark:text-rose-400">
-                  {progress}%
-                </span>
-              </div>
-              <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
-                <div
-                  className="h-full rounded-full bg-rose-600 transition-all duration-150"
-                  style={{ width: `${Math.max(4, progress)}%` }}
-                />
-              </div>
-            </div>
-          )}
+          {processing && <JobProgress message={statusMsg} progress={progress} onCancel={cancel} />}
 
           <button
             type="button"

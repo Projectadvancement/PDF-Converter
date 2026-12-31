@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, Eye, FileText, GripVertical, Layers, Plus, Trash2 } from 'lucide-react';
 import { detectSourceFormat, FORMAT_META, formatFileSize, MERGEABLE, stripExtension } from '../utils/formatters';
 import { type ConversionOutput, convertFiles, mergePdfFiles, readPdfCover } from '../utils/pdfEngine';
@@ -8,14 +8,21 @@ import { FileName } from './FileName';
 import { FilePreview } from './FilePreview';
 import { ResultCard } from './ResultCard';
 import { StepHeader } from './StepHeader';
+import { UndoButton } from './UndoButton';
 import { errorText } from '../utils/errorText';
+import { useJob } from '../utils/useJob';
+import { useUndo } from '../utils/useUndo';
 import { cleanName } from '../utils/renameFile';
 import { usePaste } from '../utils/usePaste';
 import { t } from '../utils/i18n';
 
-interface QueuedPdf {
+interface QueuedFile {
   id: string;
   file: File;
+}
+
+/** What the app found out about a file. Kept apart from the list, so that it is still there after Undo. */
+interface FileDetails {
   /** The file itself, or the PDF made from a photo or Word file. Missing while that is being made. */
   pdf?: File;
   pageCount?: number;
@@ -33,12 +40,19 @@ interface MergeToolProps {
 
 export const MergeTool: React.FC<MergeToolProps> = ({ initialFiles, onBack }) => {
   const addMoreId = useId();
-  const [items, setItems] = useState<QueuedPdf[]>([]);
+  const {
+    list: queue,
+    canUndo,
+    change: changeQueue,
+    changeAll: changeQueueAndSteps,
+    reset: resetQueue,
+    undo,
+  } = useUndo<QueuedFile>();
+  const [details, setDetails] = useState<Record<string, FileDetails>>({});
+  const items = queue.map((item) => ({ ...item, ...details[item.id] }));
   const [dragIndex, setDragIndex] = useState<number | null>(null);
-  const [processing, setProcessing] = useState(false);
-  const [progress, setProgress] = useState(0);
-  const [statusMsg, setStatusMsg] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const { processing, progress, statusMsg, run, cancel } = useJob(setError);
   const [skippedNote, setSkippedNote] = useState('');
   const [result, setResult] = useState<ConversionOutput | null>(null);
   const [previewed, setPreviewed] = useState<File | null>(null);
@@ -65,15 +79,19 @@ export const MergeTool: React.FC<MergeToolProps> = ({ initialFiles, onBack }) =>
         : ''
     );
 
-    const newEntries: QueuedPdf[] = usable.map((file) => ({
+    const newEntries = usable.map((file) => ({
       id: `${file.name}-${file.size}-${Math.random().toString(36).slice(2, 8)}`,
       file,
       pdf: detectSourceFormat(file.name, file.type) === 'pdf' ? file : undefined,
     }));
-    const update = (id: string, change: Partial<QueuedPdf>) =>
-      setItems((prev) => prev.map((item) => (item.id === id ? { ...item, ...change } : item)));
+    const update = (id: string, found: FileDetails) =>
+      setDetails((prev) => ({ ...prev, [id]: { ...prev[id], ...found } }));
 
-    setItems((prev) => [...prev, ...newEntries]);
+    for (const { id, pdf } of newEntries) update(id, { pdf });
+    const added = newEntries.map(({ id, file }) => ({ id, file }));
+    // The first files are the start, not a step: Undo must not empty the list.
+    if (queue.length === 0 && !canUndo) resetQueue(added);
+    else changeQueue((prev) => [...prev, ...added]);
 
     // Read page counts and first pages lazily without blocking UI
     for (const { id, file, pdf: ownPdf } of newEntries) {
@@ -85,7 +103,7 @@ export const MergeTool: React.FC<MergeToolProps> = ({ initialFiles, onBack }) =>
           update(id, { pdf, note });
         } catch (err) {
           const reason = errorText(err, t('"{name}" could not be turned into PDF.', { name: file.name }));
-          setItems((prev) => prev.filter((item) => item.id !== id));
+          changeQueueAndSteps((prev) => prev.filter((item) => item.id !== id));
           setError((prev) => [prev, reason].filter(Boolean).join('\n'));
           continue;
         }
@@ -116,7 +134,7 @@ export const MergeTool: React.FC<MergeToolProps> = ({ initialFiles, onBack }) =>
     const target = index + delta;
     if (target < 0 || target >= items.length) return;
     setResult(null);
-    setItems((prev) => {
+    changeQueue((prev) => {
       const next = [...prev];
       const [moved] = next.splice(index, 1);
       next.splice(target, 0, moved);
@@ -124,9 +142,16 @@ export const MergeTool: React.FC<MergeToolProps> = ({ initialFiles, onBack }) =>
     });
   };
 
+  // The typed name goes with the last file, and comes back with it.
+  const nameOf = useRef(new WeakMap<QueuedFile[], string>());
+  const forgetName = () => {
+    if (typedName) nameOf.current.set(queue, typedName);
+    setTypedName(undefined);
+  };
+
   const removeItem = (id: string) => {
-    if (items.length === 1) setTypedName(undefined);
-    setItems((prev) => prev.filter((item) => item.id !== id));
+    if (items.length === 1) forgetName();
+    changeQueue((prev) => prev.filter((item) => item.id !== id));
     setResult(null);
     setError(null);
   };
@@ -144,36 +169,28 @@ export const MergeTool: React.FC<MergeToolProps> = ({ initialFiles, onBack }) =>
       setError(t('Add at least 2 files to merge them together.'));
       return;
     }
-    setProcessing(true);
-    setProgress(5);
-    setStatusMsg(t('Starting merge...'));
-    setError(null);
     setResult(null);
-
-    try {
-      const output = await mergePdfFiles(
-        items.flatMap((i) => i.pdf ?? []),
-        (pct, msg) => {
-          setProgress(pct);
-          setStatusMsg(msg);
-        }
-      );
-      setResult({ ...output, fileName: newFileName });
-    } catch (err) {
-      setError(errorText(err, t('Failed to merge PDF files.')));
-    } finally {
-      setProcessing(false);
-    }
+    await run(
+      t('Starting merge...'),
+      (report) => mergePdfFiles(items.flatMap((i) => i.pdf ?? []), report),
+      (output) => setResult({ ...output, fileName: newFileName }),
+      t('Failed to merge PDF files.')
+    );
   };
 
   const handleReset = () => {
-    setItems([]);
-    setTypedName(undefined);
+    if (queue.length > 0) changeQueue(() => []);
+    forgetName();
     setSkippedNote('');
     setResult(null);
     setError(null);
-    setProgress(0);
-    setStatusMsg('');
+  };
+
+  const handleUndo = () => {
+    const step = undo();
+    if (step && queue.length === 0) setTypedName(nameOf.current.get(step));
+    setResult(null);
+    setError(null);
   };
 
   const preparing = items.some(({ pdf }) => !pdf);
@@ -192,6 +209,7 @@ export const MergeTool: React.FC<MergeToolProps> = ({ initialFiles, onBack }) =>
 
       <div className="space-y-6">
         {items.length === 0 ? (
+          <>
           <DropZone
             accept={ACCEPT}
             multiple
@@ -201,6 +219,13 @@ export const MergeTool: React.FC<MergeToolProps> = ({ initialFiles, onBack }) =>
             sampleLabel={t('Try with 2 Sample PDFs')}
             onUseSample={handleLoadSamples}
           />
+          {canUndo && (
+            <div className="flex flex-wrap items-center justify-center gap-3 text-xs text-slate-600 dark:text-slate-300">
+              {t('Removed by mistake?')}
+              <UndoButton onUndo={handleUndo} disabled={false} />
+            </div>
+          )}
+          </>
         ) : (
           <fieldset
             disabled={processing}
@@ -216,7 +241,7 @@ export const MergeTool: React.FC<MergeToolProps> = ({ initialFiles, onBack }) =>
                 </p>
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <label
                   htmlFor={addMoreId}
                   className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 transition-colors"
@@ -236,6 +261,7 @@ export const MergeTool: React.FC<MergeToolProps> = ({ initialFiles, onBack }) =>
                     e.target.value = '';
                   }}
                 />
+                <UndoButton onUndo={handleUndo} disabled={!canUndo || processing} />
                 <button
                   type="button"
                   onClick={handleReset}
@@ -265,7 +291,7 @@ export const MergeTool: React.FC<MergeToolProps> = ({ initialFiles, onBack }) =>
                   onDrop={() => {
                     if (dragIndex === null || dragIndex === idx) return;
                     setResult(null);
-                    setItems((prev) => {
+                    changeQueue((prev) => {
                       const next = [...prev];
                       const [moved] = next.splice(dragIndex, 1);
                       next.splice(idx, 0, moved);
@@ -393,6 +419,7 @@ export const MergeTool: React.FC<MergeToolProps> = ({ initialFiles, onBack }) =>
           error={error}
           result={result}
           onReset={handleReset}
+          onCancel={cancel}
           enableRichPreview
         />
       </div>

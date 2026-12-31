@@ -5,8 +5,9 @@ import { cleanPdf, type CleanResult } from '../utils/protectClean';
 import { createSamplePdf } from '../utils/sampleGenerator';
 import { DropZone } from './DropZone';
 import { FileName } from './FileName';
+import { JobProgress } from './JobProgress';
 import { ProtectPreviewCard } from './ProtectPreviewCard';
-import { errorText } from '../utils/errorText';
+import { useJob } from '../utils/useJob';
 import { useNewName } from '../utils/useNewName';
 import { t } from '../utils/i18n';
 
@@ -33,10 +34,8 @@ export const CleanTab: React.FC<CleanTabProps> = ({ initialFile, onStepChange })
   const [sourceFile, setSourceFile] = useState<File | null>(initialFile);
   const [choices, setChoices] = useState({ removeDetails: true, removeHiddenContent: true });
 
-  const [processing, setProcessing] = useState<boolean>(false);
-  const [progress, setProgress] = useState<number>(0);
-  const [statusMsg, setStatusMsg] = useState<string>('');
   const [error, setError] = useState<string | null>(null);
+  const { processing, progress, statusMsg, run, cancel } = useJob(setError);
   const [result, setResult] = useState<CleanResult | null>(null);
   const { shownName, named, rename } = useNewName(sourceFile, setResult);
 
@@ -48,9 +47,6 @@ export const CleanTab: React.FC<CleanTabProps> = ({ initialFile, onStepChange })
   const handleReset = () => {
     setSourceFile(null);
     setResult(null);
-    setProcessing(false);
-    setProgress(0);
-    setStatusMsg('');
     setError(null);
   };
 
@@ -69,23 +65,13 @@ export const CleanTab: React.FC<CleanTabProps> = ({ initialFile, onStepChange })
   const handleApply = async () => {
     if (!sourceFile) return;
 
-    setProcessing(true);
-    setProgress(8);
-    setStatusMsg(t('Preparing to clean...'));
-    setError(null);
     setResult(null);
-
-    try {
-      const output = await cleanPdf(sourceFile, choices, (pct, msg) => {
-        setProgress(pct);
-        setStatusMsg(msg);
-      });
-      setResult(named(output));
-    } catch (err) {
-      setError(errorText(err, t('Failed to clean this PDF.')));
-    } finally {
-      setProcessing(false);
-    }
+    await run(
+      t('Preparing to clean...'),
+      (report) => cleanPdf(sourceFile, choices, report),
+      (output) => setResult(named(output)),
+      t('Failed to clean this PDF.')
+    );
   };
 
   if (!sourceFile) {
@@ -157,12 +143,9 @@ export const CleanTab: React.FC<CleanTabProps> = ({ initialFile, onStepChange })
   const nothingChosen = !choices.removeDetails && !choices.removeHiddenContent;
 
   return (
-    <div
-      inert={processing}
-      className="mx-auto grid max-w-5xl grid-cols-1 gap-6 lg:grid-cols-[320px_1fr]"
-    >
+    <div className="mx-auto grid max-w-5xl grid-cols-1 gap-6 lg:grid-cols-[320px_1fr]">
       {/* Left: File Banner + Good to know */}
-      <div className="space-y-4">
+      <div inert={processing} className="space-y-4">
         <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-[#131A26]">
           <div className="flex items-start justify-between gap-2">
             <div className="flex min-w-0 items-center gap-2.5">
@@ -212,6 +195,7 @@ export const CleanTab: React.FC<CleanTabProps> = ({ initialFile, onStepChange })
         </p>
 
         <div className="mt-5 space-y-3">
+          <div inert={processing} className="space-y-3">
           {CHOICES.map((choice) => (
             <label
               key={choice.key}
@@ -231,6 +215,7 @@ export const CleanTab: React.FC<CleanTabProps> = ({ initialFile, onStepChange })
               />
             </label>
           ))}
+          </div>
 
           {error && (
             <div
@@ -241,22 +226,7 @@ export const CleanTab: React.FC<CleanTabProps> = ({ initialFile, onStepChange })
             </div>
           )}
 
-          {processing && (
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between text-xs font-medium text-slate-600 dark:text-slate-300">
-                <span>{statusMsg}</span>
-                <span className="font-mono tabular-nums text-rose-600 dark:text-rose-400">
-                  {progress}%
-                </span>
-              </div>
-              <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
-                <div
-                  className="h-full rounded-full bg-rose-600 transition-all duration-150"
-                  style={{ width: `${Math.max(4, progress)}%` }}
-                />
-              </div>
-            </div>
-          )}
+          {processing && <JobProgress message={statusMsg} progress={progress} onCancel={cancel} />}
 
           <button
             type="button"

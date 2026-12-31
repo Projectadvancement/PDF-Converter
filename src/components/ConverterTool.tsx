@@ -37,7 +37,7 @@ import { ResultCard } from './ResultCard';
 import { SelectedFiles } from './SelectedFiles';
 import { StepHeader } from './StepHeader';
 import { runBatch } from '../utils/batch';
-import { errorText } from '../utils/errorText';
+import { useJob } from '../utils/useJob';
 import { renameFile, renameResult } from '../utils/renameFile';
 import { t } from '../utils/i18n';
 
@@ -80,10 +80,8 @@ export const ConverterTool: React.FC<ConverterToolProps> = ({
   const [documentTier, setDocumentTier] = useState<DocumentQualityTier>('standard');
   const [imageOutputMode, setImageOutputMode] = useState<ImageOutputMode>('individual');
 
-  const [processing, setProcessing] = useState(false);
-  const [progress, setProgress] = useState(0);
-  const [statusMsg, setStatusMsg] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const { processing, progress, statusMsg, run, cancel } = useJob(setError);
   const [result, setResult] = useState<ConversionOutput | null>(null);
 
   useEffect(() => {
@@ -159,21 +157,13 @@ export const ConverterTool: React.FC<ConverterToolProps> = ({
 
   const handleConvert = async () => {
     if (files.length === 0) return;
-    setProcessing(true);
-    setProgress(8);
-    setStatusMsg(t('Starting conversion...'));
-    setError(null);
     setResult(null);
-
-    try {
-      const options = { imagePageSize, imageOutputMode, documentTier };
-      const report = (pct: number, msg: string) => {
-        setProgress(pct);
-        setStatusMsg(msg);
-      };
-      setResult(
+    const options = { imagePageSize, imageOutputMode, documentTier };
+    await run(
+      t('Starting conversion...'),
+      (report) =>
         isBatch
-          ? await runBatch(
+          ? runBatch(
               files,
               // Pictures come back loose, so that they do not end up in a ZIP inside the ZIP.
               (file, onProgress) =>
@@ -181,13 +171,10 @@ export const ConverterTool: React.FC<ConverterToolProps> = ({
               { zipName: 'converted-files.zip', zipPictures: imageOutputMode === 'zip' },
               report
             )
-          : await convertFiles(files, fromFormat, toFormat, options, report)
-      );
-    } catch (err) {
-      setError(errorText(err, t('Conversion failed.')));
-    } finally {
-      setProcessing(false);
-    }
+          : convertFiles(files, fromFormat, toFormat, options, report),
+      setResult,
+      t('Conversion failed.')
+    );
   };
 
   const handleRename = async (index: number, typed: string) => {
@@ -205,8 +192,6 @@ export const ConverterTool: React.FC<ConverterToolProps> = ({
     setSkippedNote('');
     setResult(null);
     setError(null);
-    setProgress(0);
-    setStatusMsg('');
   };
 
   const acceptAll = SOURCE_OPTIONS.map((format) => FORMAT_META[format].accept).join(',');
@@ -642,6 +627,7 @@ export const ConverterTool: React.FC<ConverterToolProps> = ({
           error={error}
           result={result}
           onReset={handleReset}
+          onCancel={cancel}
           enableRichPreview
         />
       </div>

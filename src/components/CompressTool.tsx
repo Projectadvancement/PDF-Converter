@@ -19,7 +19,7 @@ import { DropZone } from './DropZone';
 import { ResultCard } from './ResultCard';
 import { SelectedFiles } from './SelectedFiles';
 import { StepHeader } from './StepHeader';
-import { errorText } from '../utils/errorText';
+import { type Report, useJob } from '../utils/useJob';
 import { renameFile, renameResult } from '../utils/renameFile';
 import { t } from '../utils/i18n';
 
@@ -38,10 +38,8 @@ export const CompressTool: React.FC<CompressToolProps> = ({ initialFiles, startW
   const [level, setLevel] = useState<CompressionLevel>(DEFAULT_COMPRESSION_LEVEL);
   const [hasLimit, setHasLimit] = useState(startWithLimit);
   const [limitText, setLimitText] = useState('5');
-  const [processing, setProcessing] = useState(false);
-  const [progress, setProgress] = useState(0);
-  const [statusMsg, setStatusMsg] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const { processing, progress, statusMsg, run, cancel } = useJob(setError);
   const [result, setResult] = useState<ConversionOutput | CompressionOutput | null>(null);
 
   const addFiles = async (picked: File[]) => {
@@ -83,29 +81,18 @@ export const CompressTool: React.FC<CompressToolProps> = ({ initialFiles, startW
 
   const handleCompress = async () => {
     if (files.length === 0) return;
-    setProcessing(true);
-    setProgress(5);
-    setStatusMsg(t('Starting compression...'));
-    setError(null);
     setResult(null);
-
-    try {
-      const report = (pct: number, msg: string) => {
-        setProgress(pct);
-        setStatusMsg(msg);
-      };
-      const compress = (file: File, onProgress: typeof report) =>
-        compressPdfFile(file, level, onProgress, hasLimit ? limitMb : undefined);
-      setResult(
+    const compress = (file: File, onProgress: Report) =>
+      compressPdfFile(file, level, onProgress, hasLimit ? limitMb : undefined);
+    await run<ConversionOutput | CompressionOutput>(
+      t('Starting compression...'),
+      (report) =>
         files.length === 1
-          ? await compress(files[0], report)
-          : await runBatch(files, compress, { zipName: 'compressed-pdfs.zip' }, report)
-      );
-    } catch (err) {
-      setError(errorText(err, t('Failed to compress PDF.')));
-    } finally {
-      setProcessing(false);
-    }
+          ? compress(files[0], report)
+          : runBatch(files, compress, { zipName: 'compressed-pdfs.zip' }, report),
+      setResult,
+      t('Failed to compress PDF.')
+    );
   };
 
   const handleRename = async (index: number, typed: string) => {
@@ -126,8 +113,6 @@ export const CompressTool: React.FC<CompressToolProps> = ({ initialFiles, startW
     setSkippedNote('');
     setResult(null);
     setError(null);
-    setProgress(0);
-    setStatusMsg('');
   };
 
   const currentStep: 1 | 2 | 3 = result ? 3 : files.length > 0 ? 2 : 1;
@@ -288,6 +273,7 @@ export const CompressTool: React.FC<CompressToolProps> = ({ initialFiles, startW
           error={error}
           result={result}
           onReset={handleReset}
+          onCancel={cancel}
           enableRichPreview
         />
       </div>
