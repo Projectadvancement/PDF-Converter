@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { TriangleAlert } from 'lucide-react';
 import type { ExtremeQuestion } from '../utils/pdfEngine';
 import { formatFileSize } from '../utils/formatters';
-import { isVietnamese, t } from '../utils/i18n';
+import { t } from '../utils/i18n';
 import { RichText } from './RichText';
 
 /** The top left part of a page at its real size, because a whole page made small would look sharper than it is. */
@@ -72,7 +72,7 @@ export const ExtremeQuestionWindow: React.FC<{ question: ExtremeQuestion; isBatc
           {readableMb !== undefined && (
             <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-900/70 dark:bg-amber-950 dark:text-amber-200">
               <RichText
-                text={t('To keep every page readable, choose about **{size} MB** or more.', { size: String(readableMb).replace('.', isVietnamese ? ',' : '.') })}
+                text={t('To keep every page readable, choose about **{size} MB** or more.', { size: readableMb })}
               />
             </p>
           )}
