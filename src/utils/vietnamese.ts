@@ -294,8 +294,26 @@ export const VIETNAMESE = {
   Fits: 'Đạt',
   'Still too big': 'Chưa đạt',
   'This PDF was already under {limit}, so nothing was changed.': 'Tệp PDF này vốn đã dưới {limit} nên được giữ nguyên.',
-  'This PDF cannot get under {limit}. This is as close as the app gets: {size}. Splitting it into parts can help.':
-    'Không thể nén tệp PDF này xuống dưới {limit}. Mức gần nhất ứng dụng làm được là {size}. Bạn có thể tách tệp thành nhiều phần.',
+  'Checking how far this PDF has to shrink...': 'Đang xem tệp PDF này cần nén đến mức nào...',
+  'Turning page {page} of {total} into a small picture...': 'Đang chuyển trang {page}/{total} thành ảnh nhỏ...',
+  'Packing the rest of the file tighter...': 'Đang nén gọn phần còn lại của tệp...',
+  '{limit} is impossible for "{name}": even as tiny, blurry pictures its pages need more. The smallest limit that works is about {size}.':
+    'Không thể nén "{name}" xuống {limit}: dù mỗi trang chỉ còn là một ảnh nhỏ và mờ thì tệp vẫn lớn hơn mức đó. Mức nhỏ nhất có thể là khoảng {size}.',
+  'To get under {limit}, the pictures were squeezed extremely hard, so they are blurry. Keep your original file.':
+    'Để xuống dưới {limit}, hình ảnh đã bị nén cực mạnh nên sẽ bị mờ. Hãy giữ lại tệp gốc.',
+  'To get under {limit}, every page became a small, blurry picture, as you agreed. Words may be impossible to read. Keep your original file.':
+    'Để xuống dưới {limit}, mỗi trang đã trở thành một ảnh nhỏ và mờ như bạn đã đồng ý. Chữ có thể không đọc được nữa. Hãy giữ lại tệp gốc.',
+  '{limit} is extreme for this file': '{limit} là mức quá thấp cho tệp này',
+  'The app can do it, but only by squeezing this file as hard as it can. **Words and pictures may become so blurry that nobody can read them.** Your original file stays as it is.':
+    'Ứng dụng làm được, nhưng phải nén tệp này mạnh hết mức. **Chữ và hình ảnh có thể mờ đến mức không ai đọc được.** Tệp gốc của bạn vẫn được giữ nguyên.',
+  'The app still tries to keep the words sharp, so that only the pictures get blurry.':
+    'Ứng dụng vẫn cố giữ chữ rõ nét, khi đó chỉ có hình ảnh bị mờ.',
+  Now: 'Hiện tại',
+  'Afterwards, at worst': 'Sau khi nén, trường hợp xấu nhất',
+  'To keep every page readable, choose about **{size} MB** or more.': 'Để mọi trang vẫn đọc được, hãy chọn khoảng **{size} MB** trở lên.',
+  'Your answer counts for all files in this list.': 'Lựa chọn của bạn áp dụng cho tất cả các tệp trong danh sách.',
+  'Choose another size': 'Chọn mức khác',
+  'Squeeze it to {limit} anyway': 'Vẫn nén xuống {limit}',
   'To get under {limit}, pictures are less sharp than with Compact. Check below that you can still read everything.':
     'Để xuống dưới {limit}, hình ảnh kém nét hơn mức Tối đa. Hãy xem lại bên dưới để chắc là vẫn đọc được.',
   'Got under {limit} with this level: {level}.': 'Đã xuống dưới {limit} với mức nén: {level}.',

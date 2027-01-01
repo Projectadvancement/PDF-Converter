@@ -67,16 +67,20 @@ import {
   type TextSpan,
 } from './formatters';
 import {
+  ALL_STEPS,
+  COMPRESSION_PRESETS,
   type CompressionLevel,
   type CompressionPreset,
   LIMIT_STEPS,
+  StepRace,
   chooseBestCompressedCandidate,
-  findGentlestFit,
-  fitsLimit,
   getCompressionPreset,
+  isExtreme,
+  roundUpMb,
   safeLimitBytes,
 } from './compressionPresets';
-import { type ShownSizes, measurePictures, shrinkPdf } from './pdfShrink';
+import { type ShownSizes, PdfShrinker, measurePictures, shrinkCanvas } from './pdfShrink';
+import { toJpeg } from './jpeg';
 import { copyAttachments, copyBookmarks, copyPagesInto, hasAttachments } from './copyPages';
 import { readWordDocument } from './docxRead';
 import { renderWordToPdf } from './docxToPdf';
@@ -452,68 +456,353 @@ interface PdfContents {
   sizes: ShownSizes;
 }
 
+/** What the person is asked before a size limit makes pages hard to read. */
+export interface ExtremeQuestion {
+  fileName: string;
+  fileSize: number;
+  pageCount: number;
+  limit: string;
+  /** A page as it is now, and how it may look afterwards. */
+  before: Blob;
+  after: Blob;
+  /** How wide that page is at its real size, in screen pixels. */
+  pageWidth: number;
+  /** From this limit on, in MB, all pages stay readable. */
+  readableMb?: number;
+  /** The text may be able to stay text, and then only the pictures get blurry. */
+  mayKeepText: boolean;
+}
+
+export type AskExtreme = (question: ExtremeQuestion) => Promise<boolean>;
+
+const showMb = (mb: number) => t('{n} MB', { n: String(mb).replace('.', isVietnamese ? ',' : '.') });
+
 /** Compresses at one level, or with a `limitMb` at the best quality that gets the file under it. */
 export async function compressPdfFile(
   file: File,
   level: CompressionLevel,
   onProgress?: (pct: number, msg: string) => void,
-  limitMb?: number
+  limitMb?: number,
+  /** Says no to extreme changes if nobody can be asked. */
+  ask: AskExtreme = async () => false
 ): Promise<CompressionOutput> {
   if (limitMb === undefined) {
-    const contents = await inspectPdf(file, onProgress);
-    return compressInspectedPdf(file, contents, getCompressionPreset(level), onProgress);
+    // A locked file cannot be changed; the picture version or the original is used instead.
+    const shrinker = await PdfShrinker.open(file).catch(() => null);
+    const contents = await inspectPdf(file, shrinker, onProgress);
+    return compressAtLevel(file, contents, shrinker, getCompressionPreset(level), onProgress);
   }
-
-  const limit = t('{n} MB', { n: String(limitMb).replace('.', isVietnamese ? ',' : '.') });
-  const limitBytes = safeLimitBytes(limitMb);
-  if (file.size <= limitBytes) {
-    return {
-      blob: file.slice(0, file.size, 'application/pdf'),
-      fileName: `${stripExtension(file.name)}${isRenamed(file) ? '' : '-compressed'}.pdf`,
-      mimeType: 'application/pdf',
-      pageCount: await getPdfPageCount(file),
-      originalSize: file.size,
-      compressedSize: file.size,
-      savedBytes: 0,
-      savedPercent: 0,
-      limitMb,
-      note: t('This PDF was already under {limit}, so nothing was changed.', { limit }),
-    };
-  }
-
-  const contents = await inspectPdf(file, onProgress);
-  let shown = 40;
-  const attempt = (step: number, attempts: number, asPictures: boolean) =>
-    compressInspectedPdf(
-      file,
-      contents,
-      LIMIT_STEPS[step],
-      // Each try takes a third of what is left of the bar. The rare fourth and fifth never move it back.
-      (pct, msg) => onProgress?.((shown = Math.max(shown, Math.round(40 + ((attempts + (pct - 40) / 60) / 3) * 59))), msg),
-      asPictures
-    );
-  const keepsText = contents.hasText || contents.hasDrawing;
-  let { step, output } = await findGentlestFit(limitBytes, (at, attempts) => attempt(at, attempts, !keepsText));
-  // Only when nothing else fits does the text go, and only if that does get the file under the limit.
-  for (const last of [LIMIT_STEPS.length - 2, LIMIT_STEPS.length - 1]) {
-    if (!keepsText || output.compressedSize <= limitBytes) break;
-    const pictures = await attempt(last, 2, true);
-    if (pictures.compressedSize <= limitBytes) [step, output] = [last, pictures];
-  }
-
-  const note = !fitsLimit(output.compressedSize, limitMb)
-    ? t('This PDF cannot get under {limit}. This is as close as the app gets: {size}. Splitting it into parts can help.', {
-        limit,
-        size: formatFileSize(output.compressedSize),
-      })
-    : step === LIMIT_STEPS.length - 1
-      ? t('To get under {limit}, pictures are less sharp than with Compact. Check below that you can still read everything.', { limit })
-      : t('Got under {limit} with this level: {level}.', { limit, level: LIMIT_STEPS[step].title.replace(/ \(.*/, '') });
-  return { ...output, limitMb, note: [note, output.note].filter(Boolean).join(' ') };
+  if (file.size > safeLimitBytes(limitMb)) return compressUnderLimit(file, limitMb, onProgress, ask);
+  return {
+    blob: file.slice(0, file.size, 'application/pdf'),
+    fileName: `${stripExtension(file.name)}${isRenamed(file) ? '' : '-compressed'}.pdf`,
+    mimeType: 'application/pdf',
+    pageCount: await getPdfPageCount(file),
+    originalSize: file.size,
+    compressedSize: file.size,
+    savedBytes: 0,
+    savedPercent: 0,
+    limitMb,
+    note: t('This PDF was already under {limit}, so nothing was changed.', { limit: showMb(limitMb) }),
+  };
 }
 
-async function inspectPdf(file: File, onProgress?: (pct: number, msg: string) => void): Promise<PdfContents> {
+/** What a page that is one picture needs in the file besides that picture. */
+const PICTURE_PAGE_OVERHEAD = 350;
+const COMPACT = COMPRESSION_PRESETS.length - 1;
+const stepsFrom = (first: number) => ALL_STEPS.map((_, step) => step).filter((step) => step >= first);
+
+/**
+ * Gets a PDF under a size limit, whatever it takes. Text stays text as long as that is possible. When only
+ * hardly readable pages are small enough, the person decides first, before the long part of the work.
+ */
+async function compressUnderLimit(
+  file: File,
+  limitMb: number,
+  onProgress: ((pct: number, msg: string) => void) | undefined,
+  ask: AskExtreme
+): Promise<CompressionOutput> {
+  const limit = showMb(limitMb);
+  const limitBytes = safeLimitBytes(limitMb);
+  let shownPct = 0;
+  const report = (pct: number, msg: string) => onProgress?.((shownPct = Math.max(shownPct, Math.round(pct))), msg);
+  const finish = (blob: Blob, pageCount: number, notes: (string | undefined)[]): CompressionOutput => {
+    report(100, t('Done'));
+    return {
+      blob,
+      fileName: `${stripExtension(file.name)}${isRenamed(file) ? '' : '-compressed'}.pdf`,
+      mimeType: 'application/pdf',
+      pageCount,
+      originalSize: file.size,
+      compressedSize: blob.size,
+      savedBytes: file.size - blob.size,
+      savedPercent: Math.round(((file.size - blob.size) / file.size) * 100),
+      limitMb,
+      note: notes.filter(Boolean).join(' '),
+    };
+  };
+  const levelNote = (step: number) => t('Got under {limit} with this level: {level}.', { limit, level: ALL_STEPS[step].title.replace(/ \(.*/, '') });
+  const extremePagesNote = t('To get under {limit}, every page became a small, blurry picture, as you agreed. Words may be impossible to read. Keep your original file.', { limit });
+  const belowCompactNote = t('To get under {limit}, pictures are less sharp than with Compact. Check below that you can still read everything.', { limit });
+
+  report(6, t('Checking how far this PDF has to shrink...'));
+  await yieldToMain();
+  // A locked file cannot be changed, but its pages can still be saved as pictures.
+  let shrinker = await PdfShrinker.open(file).catch(() => null);
+  const signatureNote = shrinker?.isSigned
+    ? t('The digital signature in this PDF is no longer valid in the smaller file, so keep the original too.')
+    : undefined;
+
+  let samples: PageSamples | undefined;
+  let agreed = false;
+  const decide = async (gentleSize = Infinity, mayKeepText = false): Promise<void> => {
+    if (agreed) return;
+    samples ??= await samplePages(file, report);
+    const step = stepsFrom(LIMIT_STEPS.length).find((at) => samples!.sizes[at] <= limitBytes) ?? ALL_STEPS.length - 1;
+    const readableSize = Math.min(samples.sizes[LIMIT_STEPS.length - 1], gentleSize) * 1.1;
+    const question = {
+      fileName: file.name,
+      fileSize: file.size,
+      pageCount: samples.total,
+      limit,
+      before: samples.before,
+      after: samples.after[step],
+      pageWidth: samples.pageWidth,
+      readableMb: readableSize < file.size * 0.9 ? roundUpMb(readableSize) : undefined,
+      mayKeepText: mayKeepText && samples.hasText,
+    };
+    if (!(await ask(question))) throw new JobStopped();
+    agreed = true;
+  };
+  /** The app never starts on a limit that even pages of a thousand bytes cannot reach. */
+  const tooSmall = (smallest: number) =>
+    new AppError(
+      t('{limit} is impossible for "{name}": even as tiny, blurry pictures its pages need more. The smallest limit that works is about {size}.', {
+        limit,
+        name: file.name,
+        size: showMb(roundUpMb(smallest * 1.15)),
+      })
+    );
+  const looksPossibleAsPictures = (steps: number[], margin: number) => steps.some((step) => samples!.sizes[step] * margin <= limitBytes);
+
+  /** Called when only extreme steps are left. Tells whether the text can stay text. */
+  const mayGoOn = async (gentleSize?: number) => {
+    samples ??= await samplePages(file, report);
+    // Readable pages without text beat sharp text next to pictures that nobody can recognise.
+    if (looksPossibleAsPictures([COMPACT, COMPACT + 1], 1.15)) return false;
+    // Then it is not sure yet that there is any way, so the question waits until there is.
+    if (looksPossibleAsPictures([ALL_STEPS.length - 1], 0.9)) await decide(gentleSize, true);
+    return true;
+  };
+
+  let keepsText = true;
+  // Often this alone shows that nothing gentle will do, and then the question comes within seconds.
+  if (shrinker && shrinker.fixedSize < limitBytes && (shrinker.gentleSize < limitBytes || (await mayGoOn()))) {
+    const contents = await inspectPdf(file, shrinker, (pct, msg) => report(6 + pct * 0.5, msg));
+    keepsText = contents.hasText || contents.hasDrawing;
+    const race = await shrinker.shrinkPictures(
+      contents.sizes,
+      ALL_STEPS,
+      limitBytes,
+      (done, total) => report(26 + (done / total) * 30, t('Compressing picture {n} of {total}...', { n: done, total })),
+      mayGoOn
+    );
+    while (race.alive.length > 0) {
+      const [step] = race.alive;
+      if (isExtreme(step)) await decide();
+      const { blob, changedPictures } = await shrinker.save(step, (done, count) => report(56 + (done / count) * 8, t('Packing the rest of the file tighter...')));
+      if (blob.size > limitBytes) {
+        race.addToAll(Math.max(blob.size - race.totals[step], 1));
+        continue;
+      }
+      const textNote = changedPictures
+        ? contents.hasText
+          ? t('Only the pictures were compressed. The text stays sharp, and you can still select and search it.')
+          : undefined
+        : t('Nothing was lost in quality. No picture in this PDF could be made smaller, so its data was only packed tighter.');
+      return finish(blob, contents.total, [
+        !changedPictures
+          ? undefined
+          : isExtreme(step)
+            ? !contents.hasText
+              ? extremePagesNote
+              : t('To get under {limit}, the pictures were squeezed extremely hard, so they are blurry. Keep your original file.', { limit })
+            : step === LIMIT_STEPS.length - 1
+              ? belowCompactNote
+              : levelNote(step),
+        textNote,
+        signatureNote,
+      ]);
+    }
+  }
+  const canCopyExtras = shrinker !== null;
+  shrinker = null; // Frees its memory before the pages are drawn.
+
+  samples ??= await samplePages(file, report);
+  if (!looksPossibleAsPictures([ALL_STEPS.length - 1], 0.9)) throw tooSmall(samples.sizes[ALL_STEPS.length - 1]);
+  // Text is given up at Compact and below only. Steps that are far too large are not even started.
+  const gentle = stepsFrom(samples.hasText || keepsText ? COMPACT : 0).filter((step) => !isExtreme(step));
+  const first = gentle.find((step) => samples!.sizes[step] <= limitBytes * 1.5) ?? LIMIT_STEPS.length;
+  if (!looksPossibleAsPictures(gentle, 1)) await decide();
+
+  const from = Math.max(shownPct, 30);
+  const pages = await drawPagesForSteps(file, stepsFrom(first), limitBytes, (page, total) =>
+    report(from + (page / total) * (95 - from), t('Turning page {page} of {total} into a small picture...', { page, total }))
+  );
+  for (const { race } = pages; race.alive.length > 0; ) {
+    const [step] = race.alive;
+    if (isExtreme(step)) await decide();
+    const doc = await PDFDocument.create();
+    for (const { width, height, pictures } of pages.list) {
+      const embedded = await doc.embedJpg(await pictures[step].arrayBuffer());
+      doc.addPage([width, height]).drawImage(embedded, { x: 0, y: 0, width, height });
+    }
+    if (canCopyExtras) await copyExtras(doc, file);
+    const blob = await savePdf(doc);
+    if (blob.size > limitBytes) {
+      race.addToAll(Math.max(blob.size - race.totals[step], 1));
+      if (race.alive.length === 0) throw tooSmall(blob.size);
+      continue;
+    }
+    return finish(blob, pages.list.length, [
+      isExtreme(step)
+        ? extremePagesNote
+        : step === LIMIT_STEPS.length - 1
+          ? belowCompactNote
+          : levelNote(step),
+      isExtreme(step) ? undefined : pagesAsPicturesNote(pages.hasText, samples.hasDrawing),
+      signatureNote,
+    ]);
+  }
+  throw tooSmall(Math.max(pages.race.totals[ALL_STEPS.length - 1], limitBytes));
+}
+
+const pagesAsPicturesNote = (hasText: boolean, hasDrawing: boolean) =>
+  hasText
+    ? t('Pages were saved as pictures to make the file smaller, so text can no longer be selected or searched. Keep your original if you need that.')
+    : hasDrawing
+      ? t('Pages were saved as pictures to make the file smaller, so drawings get blurry when you zoom in. Keep your original if you need them sharp.')
+      : undefined;
+
+interface PageSamples {
+  total: number;
+  hasText: boolean;
+  hasDrawing: boolean;
+  /** How large the file would be at each step with its pages as pictures. */
+  sizes: number[];
+  before: Blob;
+  after: Blob[];
+  pageWidth: number;
+}
+
+const hasWords = async (page: pdfjsLib.PDFPageProxy) =>
+  (await page.getTextContent()).items.some((item) => 'str' in item && item.str.trim() !== '');
+
+/** A few pages, spread over the file, tell in seconds what the whole file would become. */
+async function samplePages(file: File, report: (pct: number, msg: string) => void): Promise<PageSamples> {
+  report(0, t('Checking how far this PDF has to shrink...'));
   const pdfJsDoc = await loadPdfJsDocument(file);
+  try {
+    const total = pdfJsDoc.numPages;
+    const count = Math.min(total, 8);
+    const sums = ALL_STEPS.map(() => 0);
+    let hasText = false;
+    let hasDrawing = false;
+    let fullest: Pick<PageSamples, 'before' | 'after' | 'pageWidth'> | undefined;
+    let most = 0;
+    for (let i = 0; i < count; i++) {
+      report(0, t('Checking how far this PDF has to shrink...'));
+      const page = await pdfJsDoc.getPage(1 + Math.floor(((i + 0.5) * total) / count));
+      hasText ||= await hasWords(page);
+      hasDrawing ||= await measurePictures(page, pdfjsLib.OPS as Record<string, number>, new Map());
+      const pageWidth = (page.getViewport({ scale: 1 }).width * 96) / 72;
+      const { pictures, before } = await drawPageForSteps(page, stepsFrom(COMPACT), true);
+      pictures.forEach((picture, step) => (sums[step] += picture.size + PICTURE_PAGE_OVERHEAD));
+      if (pictures[COMPACT].size > most) {
+        most = pictures[COMPACT].size;
+        fullest = { before: before!, after: pictures, pageWidth };
+      }
+      page.cleanup();
+      await yieldToMain();
+    }
+    // The gentler levels are not drawn. Twice the detail never takes less room, so Compact is their lower end.
+    const sizes = sums.map((sum, step) => ((step < COMPACT ? sums[COMPACT] : sum) * total) / count);
+    return { total, hasText, hasDrawing, sizes, ...fullest! };
+  } finally {
+    await closePdfJsDocument(pdfJsDoc);
+  }
+}
+
+async function savePage(canvas: HTMLCanvasElement, quality: number): Promise<Blob> {
+  const picture = await toJpeg(canvas, quality);
+  if (!picture) throw new AppError(t('Failed to encode canvas output.'));
+  return picture;
+}
+
+/** One page as a picture for each of these steps, from a single drawing at the largest of them. */
+async function drawPageForSteps(page: pdfjsLib.PDFPageProxy, steps: number[], withBefore = false) {
+  const canvas = document.createElement('canvas');
+  try {
+    const viewport = page.getViewport({ scale: fitRenderScale(page, ALL_STEPS[steps[0]].scale) });
+    canvas.width = Math.max(1, Math.round(viewport.width));
+    canvas.height = Math.max(1, Math.round(viewport.height));
+    const ctx = canvas.getContext('2d', { alpha: false, willReadFrequently: true });
+    if (!ctx) throw new AppError(t('Canvas 2D context unavailable.'));
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    await page.render({ canvas, canvasContext: ctx, viewport }).promise;
+    const pictures: Blob[] = [];
+    for (const step of steps) {
+      const share = ALL_STEPS[step].scale / ALL_STEPS[steps[0]].scale;
+      const small = shrinkCanvas(canvas, canvas.width * share, canvas.height * share);
+      pictures[step] = await savePage(small, ALL_STEPS[step].jpegQuality);
+      if (small !== canvas) releaseCanvas(small);
+    }
+    return { pictures, before: withBefore ? await savePage(canvas, 0.9) : undefined };
+  } finally {
+    releaseCanvas(canvas);
+  }
+}
+
+/** Every page as a picture, for all steps that can still get under the limit. */
+async function drawPagesForSteps(file: File, steps: number[], limit: number, onPage: (page: number, total: number) => void) {
+  const pdfJsDoc = await loadPdfJsDocument(file);
+  const race = new StepRace(steps, limit);
+  const list: { width: number; height: number; pictures: Blob[] }[] = [];
+  let hasText = false;
+  try {
+    for (let i = 1; i <= pdfJsDoc.numPages && race.alive.length > 0; i++) {
+      onPage(i, pdfJsDoc.numPages);
+      const page = await pdfJsDoc.getPage(i);
+      hasText ||= await hasWords(page);
+      const { width, height } = page.getViewport({ scale: 1 });
+      const { pictures } = await drawPageForSteps(page, race.alive);
+      for (const step of race.alive) race.add(step, pictures[step].size + PICTURE_PAGE_OVERHEAD);
+      list.push({ width, height, pictures });
+      page.cleanup();
+      const before = race.alive;
+      race.giveUp();
+      // What no step needs any more goes out of the memory.
+      for (const step of before) if (!race.alive.includes(step)) for (const done of list) delete done.pictures[step];
+      await yieldToMain();
+    }
+  } finally {
+    await closePdfJsDocument(pdfJsDoc);
+  }
+  return { race, list, hasText };
+}
+
+/** Takes over what a PDF has besides its pages: bookmarks, attachments and the title. */
+async function copyExtras(to: PDFDocument, file: File) {
+  const src = await loadPdfForEditing(file, { updateMetadata: false });
+  copyBookmarks(to, src, to.getPages());
+  copyAttachments(to, src);
+  const title = src.getTitle();
+  if (title) to.setTitle(title);
+}
+
+async function inspectPdf(file: File, shrinker: PdfShrinker | null, onProgress?: (pct: number, msg: string) => void): Promise<PdfContents> {
+  const pdfJsDoc = shrinker ? await openPdf(await shrinker.withoutPictures()).promise : await loadPdfJsDocument(file);
   const total = pdfJsDoc.numPages;
   let hasText = false;
   let hasDrawing = false;
@@ -537,13 +826,12 @@ async function inspectPdf(file: File, onProgress?: (pct: number, msg: string) =>
   return { total, hasText, hasDrawing, sizes };
 }
 
-async function compressInspectedPdf(
+async function compressAtLevel(
   file: File,
   { total, hasText, hasDrawing, sizes }: PdfContents,
+  shrinker: PdfShrinker | null,
   preset: CompressionPreset,
   onProgress?: (pct: number, msg: string) => void,
-  /** Set when aiming for a size limit, which decides by itself when pages may become pictures. */
-  asPictures?: boolean
 ): Promise<CompressionOutput> {
   const originalSize = file.size;
   const baseName = stripExtension(file.name);
@@ -551,10 +839,15 @@ async function compressInspectedPdf(
     t('Compressing page {page} of {total} (~{dpi} DPI)...', { page: i, total, dpi: preset.dpi });
   let rasterBlob: Blob | null = null;
 
-  // A locked file cannot be changed; the picture version or the original is used instead.
-  const shrunk = await shrinkPdf(file, sizes, preset, (done, count) =>
-    onProgress?.(Math.round(40 + (done / count) * 25), t('Compressing picture {n} of {total}...', { n: done, total: count }))
-  ).catch((error) => {
+  const shrink = async () => {
+    if (!shrinker) return null;
+    await shrinker.shrinkPictures(sizes, { 0: preset }, Infinity, (done, count) =>
+      onProgress?.(Math.round(40 + (done / count) * 25), t('Compressing picture {n} of {total}...', { n: done, total: count }))
+    );
+    const saved = await shrinker.save(0, (done, count) => onProgress?.(Math.round(65 + (done / count) * 5), t('Packing the rest of the file tighter...')));
+    return { ...saved, isSigned: shrinker.isSigned };
+  };
+  const shrunk = await shrink().catch((error) => {
     if (error instanceof JobStopped) throw error;
     return null;
   });
@@ -562,23 +855,17 @@ async function compressInspectedPdf(
   // Turning pages into pictures loses the text, links and forms, and drawings get blurry, so only the strongest
   // level tries that with them.
   const losesDetail = hasText || hasDrawing;
-  const allowsPictures = asPictures ?? (!losesDetail || preset.id === 'compact');
+  const allowsPictures = !losesDetail || preset.id === 'compact';
   if (allowsPictures || !shrunk) {
     const sizeToBeat = Math.min(originalSize, shrunk?.blob.size ?? Infinity);
     let pictures: PDFDocument | null;
     const pdfJsDoc = await loadPdfJsDocument(file);
     try {
-      pictures = await buildPicturePdf(pdfJsDoc, preset, sizeToBeat, (i) => onProgress?.(Math.round(65 + ((i - 1) / total) * 30), pageMessage(i)));
+      pictures = await buildPicturePdf(pdfJsDoc, preset, sizeToBeat, (i) => onProgress?.(Math.round(70 + ((i - 1) / total) * 25), pageMessage(i)));
     } finally {
       await closePdfJsDocument(pdfJsDoc);
     }
-    if (pictures && shrunk) {
-      const src = await loadPdfForEditing(file, { updateMetadata: false });
-      copyBookmarks(pictures, src, pictures.getPages());
-      copyAttachments(pictures, src);
-      const title = src.getTitle();
-      if (title) pictures.setTitle(title);
-    }
+    if (pictures && shrunk) await copyExtras(pictures, file);
     rasterBlob = pictures && (await savePdf(pictures));
   }
 
@@ -586,15 +873,11 @@ async function compressInspectedPdf(
     originalSize,
     rasterSize: rasterBlob?.size ?? Infinity,
     repackedSize: shrunk?.blob.size ?? Infinity,
-    losesDetail: losesDetail && !asPictures,
+    losesDetail,
   });
   const note =
     decision.kind === 'raster'
-      ? hasText
-        ? t('Pages were saved as pictures to make the file smaller, so text can no longer be selected or searched. Keep your original if you need that.')
-        : hasDrawing
-          ? t('Pages were saved as pictures to make the file smaller, so drawings get blurry when you zoom in. Keep your original if you need them sharp.')
-          : undefined
+      ? pagesAsPicturesNote(hasText, hasDrawing)
       : decision.savedBytes > 0
         ? shrunk?.changedPictures
           ? hasText
@@ -604,7 +887,7 @@ async function compressInspectedPdf(
         : t('Preserved your original PDF size — this file is already tightly packed and cannot be made smaller without inflating size.');
   // Many full fonts or detailed drawings: only pages as pictures can be much smaller.
   const hint =
-    losesDetail && !allowsPictures && asPictures === undefined && shrunk && decision.savedPercent < 10
+    losesDetail && !allowsPictures && shrunk && decision.savedPercent < 10
       ? t('If you need a smaller file, try Compact.')
       : undefined;
   const signatureNote =
@@ -656,7 +939,7 @@ async function buildPicturePdf(
       ctx.fillStyle = '#FFFFFF';
       ctx.fillRect(0, 0, canvas.width, canvas.height);
       await page.render({ canvas, canvasContext: ctx, viewport }).promise;
-      const picture = await canvasToBlob(canvas, 'image/jpeg', preset.jpegQuality);
+      const picture = await savePage(canvas, preset.jpegQuality);
       size += picture.size;
       if (size >= sizeToBeat) return null;
       const embedded = await outDoc.embedJpg(await picture.arrayBuffer());

@@ -4,12 +4,15 @@ import {
   COMPRESSION_PRESETS,
   DEFAULT_COMPRESSION_LEVEL,
   PDF_BASE_DPI,
+  ALL_STEPS,
   LIMIT_STEPS,
+  StepRace,
   chooseBestCompressedCandidate,
-  findGentlestFit,
   fitsLimit,
   getCompressionPreset,
+  isExtreme,
   parseSizeLimit,
+  roundUpMb,
   safeLimitBytes,
 } from './compressionPresets';
 
@@ -148,15 +151,24 @@ test('what the app aims for always counts as fitting', () => {
   assert.ok(!fitsLimit(5.01 * 1024 * 1024, 5));
 });
 
-test('a size limit takes the gentlest step that fits, in at most three tries', async () => {
-  const sizes = [90, 70, 50, 30, 10];
-  const find = async (limit: number) => {
-    let tries = 0;
-    const { step } = await findGentlestFit(limit, async (at) => (tries++, { compressedSize: sizes[at] }));
-    assert.ok(tries <= 3);
-    return step;
-  };
-  assert.equal(sizes.length, LIMIT_STEPS.length);
-  assert.deepEqual(await Promise.all([95, 90, 75, 50, 49, 10].map(find)), [0, 0, 1, 2, 3, 4]);
-  assert.equal(await find(5), 4); // Nothing fits: the smallest there is.
+test('all steps of a size limit run at once, and those over the limit are given up', () => {
+  const race = new StepRace([0, 1, 2], 100, (step) => (step === 0 ? 101 : 10));
+  assert.deepEqual(race.alive, [1, 2]);
+  race.add(1, 80);
+  race.add(2, 20);
+  race.giveUp();
+  assert.deepEqual(race.alive, [1, 2]);
+  race.addToAll(15);
+  assert.deepEqual(race.alive, [2]);
+  race.addToAll(60);
+  assert.deepEqual(race.alive, []);
+});
+
+test('every step is smaller than the one before, and the extreme ones come last', () => {
+  assert.ok(ALL_STEPS.every(({ dpi, jpegQuality }, at) => at === 0 || (dpi < ALL_STEPS[at - 1].dpi && jpegQuality <= ALL_STEPS[at - 1].jpegQuality)));
+  assert.ok(!isExtreme(LIMIT_STEPS.length - 1) && isExtreme(LIMIT_STEPS.length));
+});
+
+test('a suggested limit is never smaller than what the file needs', () => {
+  assert.deepEqual([120_000, 190_001, 1_200_000, 12_300_000].map(roundUpMb), [0.15, 0.2, 1.5, 13]);
 });

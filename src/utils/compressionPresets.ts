@@ -50,11 +50,51 @@ export const COMPRESSION_PRESETS: CompressionPreset[] = [
   },
 ];
 
-/** What a size limit tries, gentlest first. The last step goes below Compact, for files that fit no other way. */
+/** What a size limit tries first, gentlest first. The last step goes below Compact, but everything stays readable. */
 export const LIMIT_STEPS: CompressionPreset[] = [
   ...COMPRESSION_PRESETS,
   { ...COMPRESSION_PRESETS[3], dpi: 96, scale: 96 / PDF_BASE_DPI, jpegQuality: 0.6 },
 ];
+
+/** What comes after that, only once the person agreed: down to a page of about a thousand bytes. */
+const EXTREME_STEPS = [
+  [90, 0.52], [84, 0.45], [78, 0.4], [72, 0.35], [68, 0.31], [64, 0.28], [60, 0.26], [56, 0.24], [52, 0.22], [48, 0.2], [45, 0.19], [42, 0.18], [39, 0.17],
+  [36, 0.16], [33, 0.15], [30, 0.15], [27, 0.15], [24, 0.15], [20, 0.15], [16, 0.15], [12, 0.15], [7, 0.15],
+].map(([dpi, jpegQuality]): CompressionPreset => ({ ...COMPRESSION_PRESETS[3], dpi, scale: dpi / PDF_BASE_DPI, jpegQuality }));
+
+export const ALL_STEPS = [...LIMIT_STEPS, ...EXTREME_STEPS];
+
+export const isExtreme = (step: number) => step >= LIMIT_STEPS.length;
+
+/**
+ * Adds up how large the file gets at every step at the same time, so that one round over the file is enough.
+ * A step that is already over the limit is given up, which makes the rest of the round faster.
+ */
+export class StepRace {
+  /** Steps that can still fit, gentlest first. */
+  alive: number[];
+  readonly totals: number[] = [];
+
+  constructor(steps: number[], readonly limit: number, startSize: (step: number) => number = () => 0) {
+    for (const step of steps) this.totals[step] = startSize(step);
+    this.alive = steps;
+    this.giveUp();
+  }
+
+  add(step: number, bytes: number) {
+    this.totals[step] += bytes;
+  }
+
+  giveUp() {
+    this.alive = this.alive.filter((step) => this.totals[step] <= this.limit);
+  }
+
+  /** When the saved file turned out so much larger than the sum. */
+  addToAll(bytes: number) {
+    for (const step of this.alive) this.totals[step] += bytes;
+    this.giveUp();
+  }
+}
 
 /** "5" or "2,5" typed as a size in MB. */
 export function parseSizeLimit(text: string): number | undefined {
@@ -68,25 +108,12 @@ export const safeLimitBytes = (limitMb: number) => limitMb * 1_000_000;
 /** Windows, this app and most websites count a little more per MB, so that is what decides whether a file fits. */
 export const fitsLimit = (size: number, limitMb: number) => size <= limitMb * 1024 * 1024;
 
-/**
- * The gentlest step whose result fits under `limit`, or else the smallest result there is. Each step is
- * slow, so it starts in the middle: three tries are enough for five steps.
- */
-export async function findGentlestFit<T extends { compressedSize: number }>(
-  limit: number,
-  compress: (step: number, attempt: number) => Promise<T>
-): Promise<{ step: number; output: T }> {
-  let best: { step: number; output: T } | undefined;
-  for (let from = 0, to = LIMIT_STEPS.length - 1, attempt = 0; from <= to; attempt++) {
-    const step = (from + to) >> 1;
-    const output = await compress(step, attempt);
-    const fits = output.compressedSize <= limit;
-    if (!best || fits || output.compressedSize < best.output.compressedSize) best = { step, output };
-    if (fits) to = step - 1;
-    else from = step + 1;
-  }
-  return best!;
-}
+/** A size in MB that the person can type as the new limit, rounded up. */
+export const roundUpMb = (bytes: number): number => {
+  const mb = bytes / 1_000_000;
+  const unit = mb < 1 ? 20 : mb < 10 ? 2 : 1;
+  return Math.ceil(mb * unit) / unit;
+};
 
 export function getCompressionPreset(level: CompressionLevel): CompressionPreset {
   return (
