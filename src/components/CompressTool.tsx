@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Minimize2 } from 'lucide-react';
 import { runBatch } from '../utils/batch';
 import { formatFileSize } from '../utils/formatters';
@@ -11,11 +11,13 @@ import {
 import {
   type CompressionOutput,
   type ConversionOutput,
+  type ExtremeQuestion,
   compressPdfFile,
   getPdfPageCount,
 } from '../utils/pdfEngine';
 import { createSampleScannedPdf } from '../utils/sampleGenerator';
 import { DropZone } from './DropZone';
+import { ExtremeQuestionWindow } from './ExtremeQuestion';
 import { ResultCard } from './ResultCard';
 import { SelectedFiles } from './SelectedFiles';
 import { StepHeader } from './StepHeader';
@@ -73,6 +75,21 @@ export const CompressTool: React.FC<CompressToolProps> = ({ initialFiles, startW
     await addFiles([sample]);
   };
 
+  // The job waits for the answer to this question.
+  const [question, setQuestion] = useState<ExtremeQuestion | null>(null);
+  const answerRef = useRef<((goOn: boolean) => void) | null>(null);
+  const answer = useCallback(
+    (goOn: boolean) => {
+      if (!goOn) cancel();
+      setQuestion(null);
+      answerRef.current?.(goOn);
+      answerRef.current = null;
+    },
+    [cancel]
+  );
+  // A job must not wait forever, with the whole file in memory, for someone who left.
+  useEffect(() => () => answerRef.current?.(false), []);
+
   const limitMb = parseSizeLimit(limitText);
   const chooseLimit = (text = limitText) => {
     setLimitText(text);
@@ -83,8 +100,16 @@ export const CompressTool: React.FC<CompressToolProps> = ({ initialFiles, startW
   const handleCompress = async () => {
     if (files.length === 0) return;
     setResult(null);
+    let agreed = false;
+    const ask = async (next: ExtremeQuestion) => {
+      agreed ||= await new Promise<boolean>((resolve) => {
+        answerRef.current = resolve;
+        setQuestion(next);
+      });
+      return agreed;
+    };
     const compress = (file: File, onProgress: Report) =>
-      compressPdfFile(file, level, onProgress, hasLimit ? limitMb : undefined);
+      compressPdfFile(file, level, onProgress, hasLimit ? limitMb : undefined, ask);
     await run<ConversionOutput | CompressionOutput>(
       t('Starting compression...'),
       (report) =>
@@ -279,6 +304,7 @@ export const CompressTool: React.FC<CompressToolProps> = ({ initialFiles, startW
           enableRichPreview
         />
       </div>
+      {question && <ExtremeQuestionWindow question={question} isBatch={files.length > 1} onAnswer={answer} />}
     </section>
   );
 };
