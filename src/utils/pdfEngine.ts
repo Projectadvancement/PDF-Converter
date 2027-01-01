@@ -76,6 +76,7 @@ import {
   chooseBestCompressedCandidate,
   getCompressionPreset,
   isExtreme,
+  percentSaved,
   roundUpMb,
   safeLimitBytes,
 } from './compressionPresets';
@@ -104,7 +105,7 @@ import {
 } from './spreadsheetCells';
 import type { BatchEntry } from './batch';
 import { AppError, FileError, JobStopped, outOfMemoryText } from './errorText';
-import { isVietnamese, t } from './i18n';
+import { t } from './i18n';
 import { zipFiles } from './zipFiles';
 
 export class ScannedPdfError extends FileError {
@@ -475,7 +476,7 @@ export interface ExtremeQuestion {
 
 export type AskExtreme = (question: ExtremeQuestion) => Promise<boolean>;
 
-const showMb = (mb: number) => t('{n} MB', { n: String(mb).replace('.', isVietnamese ? ',' : '.') });
+const showMb = (mb: number) => t('{n} MB', { n: mb });
 
 /** Compresses at one level, or with a `limitMb` at the best quality that gets the file under it. */
 export async function compressPdfFile(
@@ -536,7 +537,7 @@ async function compressUnderLimit(
       originalSize: file.size,
       compressedSize: blob.size,
       savedBytes: file.size - blob.size,
-      savedPercent: Math.round(((file.size - blob.size) / file.size) * 100),
+      savedPercent: percentSaved(file.size - blob.size, file.size),
       limitMb,
       note: notes.filter(Boolean).join(' '),
     };

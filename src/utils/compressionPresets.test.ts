@@ -12,6 +12,7 @@ import {
   getCompressionPreset,
   isExtreme,
   parseSizeLimit,
+  percentSaved,
   roundUpMb,
   safeLimitBytes,
 } from './compressionPresets';
@@ -171,4 +172,9 @@ test('every step is smaller than the one before, and the extreme ones come last'
 
 test('a suggested limit is never smaller than what the file needs', () => {
   assert.deepEqual([120_000, 190_001, 1_200_000, 12_300_000].map(roundUpMb), [0.15, 0.2, 1.5, 13]);
+});
+
+test('the saved share never says 100% while the file still has a size', () => {
+  const shares = [[347.15, 348.8], [99_999, 100_000], [99.04, 100], [98.6, 100], [27.2, 100], [0, 100], [5, 0]];
+  assert.deepEqual(shares.map(([saved, size]) => percentSaved(saved, size)), [99.5, 99.9, 99, 99, 27, 0, 0]);
 });

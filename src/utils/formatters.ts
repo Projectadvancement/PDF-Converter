@@ -1,6 +1,6 @@
 import { type PageRules, type PdfTable, findColumns, findRuledTables } from './pdfTables';
 import type { TextLook } from './pdfLooks';
-import { isVietnamese, t } from './i18n';
+import { t } from './i18n';
 
 export type SourceFormat =
   | 'pdf'
@@ -145,8 +145,7 @@ export function formatFileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   const kb = bytes / 1024;
   const mb = kb / 1024;
-  const size = kb < 1024 ? `${kb.toFixed(kb < 10 ? 1 : 0)} KB` : `${mb.toFixed(mb < 10 ? 2 : 1)} MB`;
-  return isVietnamese ? size.replace('.', ',') : size;
+  return kb < 1024 ? `${kb.toFixed(kb < 10 ? 1 : 0)} KB` : `${mb.toFixed(mb < 10 ? 2 : 1)} MB`;
 }
 
 export function stripExtension(fileName: string): string {

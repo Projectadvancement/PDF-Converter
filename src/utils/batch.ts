@@ -1,3 +1,4 @@
+import { percentSaved } from './compressionPresets';
 import { errorText, FileError } from './errorText';
 import { type Trouble, troublesOf } from './fileTrouble';
 import { uniqueFileName } from './formatters';
@@ -92,7 +93,7 @@ export async function runBatch(
     originalSize: sum('originalSize'),
     compressedSize: sum('compressedSize'),
     savedBytes: sum('savedBytes'),
-    savedPercent: Math.round((sum('savedBytes') / sum('originalSize')) * 100),
+    savedPercent: percentSaved(sum('savedBytes'), sum('originalSize')),
     limitMb: compressed[0].limitMb,
   };
 }

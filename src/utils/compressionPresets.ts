@@ -122,6 +122,13 @@ export function getCompressionPreset(level: CompressionLevel): CompressionPreset
   );
 }
 
+/** Whole numbers, but never 100 while the file still has a size: from 99 on one more digit, rounded down. */
+export function percentSaved(savedBytes: number, originalSize: number): number {
+  if (originalSize <= 0) return 0;
+  const percent = (savedBytes / originalSize) * 100;
+  return percent < 99 ? Math.round(percent) : Math.min(99.9, Math.floor(percent * 10) / 10);
+}
+
 export interface CompressionCandidateDecision {
   kind: 'raster' | 'repacked' | 'original';
   finalSize: number;
@@ -141,8 +148,7 @@ export function chooseBestCompressedCandidate(params: {
   // Pages as pictures lose their text and sharp drawings, so that version must be clearly smaller.
   if (rasterSize < Math.min(originalSize, repackedSize) * (losesDetail ? 0.5 : 0.9)) {
     const savedBytes = originalSize - rasterSize;
-    const savedPercent =
-      originalSize > 0 ? Math.round((savedBytes / originalSize) * 100) : 0;
+    const savedPercent = percentSaved(savedBytes, originalSize);
     return {
       kind: 'raster',
       finalSize: rasterSize,
@@ -154,8 +160,7 @@ export function chooseBestCompressedCandidate(params: {
 
   if (repackedSize <= originalSize) {
     const savedBytes = originalSize - repackedSize;
-    const savedPercent =
-      originalSize > 0 ? Math.round((savedBytes / originalSize) * 100) : 0;
+    const savedPercent = percentSaved(savedBytes, originalSize);
     return {
       kind: 'repacked',
       finalSize: repackedSize,
