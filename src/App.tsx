@@ -40,8 +40,13 @@ function saveTheme(theme: 'dark' | 'light') {
   }
 }
 
+/** The tool that the browser's current history entry stands for. The main page's entry has none. */
+function toolInHistory(): ActiveTool {
+  return window.history.state?.tool ?? 'home';
+}
+
 export default function App() {
-  const [activeTool, setActiveTool] = useState<ActiveTool>('home');
+  const [activeTool, setActiveTool] = useState<ActiveTool>(toolInHistory);
   const [convertPreset, setConvertPreset] = useState<ConvertPreset>({ from: 'pdf', to: 'png' });
   const [toolStart, setToolStart] = useState<ToolStart>();
   // Files that one tool passes on to the next. The id gives the next tool a fresh start, even if it is the same one.
@@ -119,14 +124,39 @@ export default function App() {
     };
   }, [takesFiles]);
 
+  // A tool is always one step above the main page, whichever tools were open before it, so that the browser's
+  // Back button leads to the main page first, and only from there out of the app.
+  const showTool = (tool: ActiveTool) => {
+    const isInTool = toolInHistory() !== 'home';
+    if (tool !== 'home') {
+      window.history[isInTool ? 'replaceState' : 'pushState']({ tool }, '');
+    } else if (isInTool) {
+      // Going back takes a moment. Without its tool, this entry can't make a second click go back once more.
+      window.history.replaceState(null, '');
+      window.history.back();
+    }
+    setActiveTool(tool);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+  useEffect(() => {
+    const onBackOrForward = () => {
+      setPassedOn(null);
+      setActiveTool(toolInHistory());
+      window.scrollTo({ top: 0 });
+    };
+    // Otherwise the browser would scroll the main page down again, to where it was when the tool was opened.
+    window.history.scrollRestoration = 'manual';
+    window.addEventListener('popstate', onBackOrForward);
+    return () => window.removeEventListener('popstate', onBackOrForward);
+  }, []);
+
   const handleSelectTool = (tool: ActiveTool, preset?: ConvertPreset, start?: ToolStart) => {
     if (preset) {
       setConvertPreset(preset);
     }
     if (tool !== activeTool) setPassedOn(null);
     setToolStart(start);
-    setActiveTool(tool);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    showTool(tool);
   };
 
   const continueContext = useMemo(
@@ -137,8 +167,7 @@ export default function App() {
         // Photos from the home page should start with PDF, not with another kind of picture.
         if (detectSourceFormat(files[0].name, files[0].type) !== 'pdf') setConvertPreset({ from: 'jpg', to: 'pdf' });
         setToolStart(undefined);
-        setActiveTool(tool);
-        window.scrollTo({ top: 0, behavior: 'smooth' });
+        showTool(tool);
       },
     }),
     [activeTool]
